@@ -1,0 +1,7 @@
+target/
+**/node_modules
+/tmp
+.env
+frontend/dist
+frontend/dist-site
+.dev-host

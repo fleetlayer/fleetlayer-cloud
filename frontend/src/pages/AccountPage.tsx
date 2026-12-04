@@ -1,0 +1,327 @@
+import { forgeLabel } from '../lib/forges'
+import { useState } from 'react'
+import { TrashIcon } from '@phosphor-icons/react'
+import {
+  type Connection,
+  useConnections,
+  useCreateUserToken,
+  useDeleteUserToken,
+  useDisconnect,
+  useMe,
+  useUpdateNotifications,
+  useUserTokens,
+} from '../api/hooks'
+import { errorMessage } from '../api/client'
+import type { Notifications, Token } from '../api/types'
+import { LinkForgeButton } from '../components/LinkForgeButton'
+import { QueryState } from '../components/QueryState'
+import { Button, CodeBlock, CopyButton, Help, Pill } from '../components/ui'
+import { fullDate, timeAgo } from '../lib/format'
+import { mcpUrl } from '../lib/hosts'
+
+
+function mcpSnippet(token?: string) {
+  if (!token) return `claude mcp add --transport http visualci ${mcpUrl()}`
+  return `claude mcp add --transport http visualci ${mcpUrl()} \\
+  --header "Authorization: Bearer ${token}"`
+}
+
+/** The signed-in user's account: personal access tokens for coding agents (the MCP server) and scripts. */
+export function AccountPage() {
+  const me = useMe().data
+  const q = useUserTokens()
+  const create = useCreateUserToken()
+  const [name, setName] = useState('')
+  const [created, setCreated] = useState<string | null>(null)
+
+  return (
+    <div className="page">
+      <div className="page-head">
+        <div>
+          <h1>Account</h1>
+          {me && (
+            <p className="muted">
+              Signed in as {me.user.login ? `@${me.user.login}` : me.user.email}
+            </p>
+          )}
+        </div>
+      </div>
+
+      <div className="tokens">
+        <section>
+          <div className="section-head">
+            <h2>Connect a coding agent</h2>
+          </div>
+          <p className="muted">
+            <span className="mono">{mcpUrl()}</span>{' '}
+            <Help>Add this URL to any MCP client. It opens VisualCI’s sign-in. Tokens are for CI and scripts.</Help>
+          </p>
+          <CodeBlock code={mcpSnippet(created ?? undefined)} />
+        </section>
+
+        {me && (
+          <section>
+            <div className="section-head">
+              <h2>
+                Sign-in accounts{' '}
+                <Help>
+                  Your access to an organization follows your permission on its repositories there. Link every account
+                  you work with.
+                </Help>
+              </h2>
+              {me.forges.length > 0 && (
+                <div className="section-actions">
+                  {me.forges.map((f) => (
+                    <LinkForgeButton key={f} forge={f} returnTo="/account">
+                      Link {me.user.identities.some((i) => i.forge === f) ? 'another' : 'a'} {forgeLabel(f)} account
+                    </LinkForgeButton>
+                  ))}
+                </div>
+              )}
+            </div>
+            {me.user.identities.length === 0 ? (
+              <p className="muted">None linked. You signed in with {me.user.email}.</p>
+            ) : (
+              <div className="table-wrap">
+                <table className="tbl">
+                  <tbody>
+                    {me.user.identities.map((i) => (
+                      <tr key={`${i.forge}:${i.login}`}>
+                        <td className="mono">@{i.login}</td>
+                        <td className="muted">{forgeLabel(i.forge)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+        )}
+
+        <section>
+          <div className="section-head">
+            <h2>Connected apps</h2>
+          </div>
+          <ConnectedApps />
+        </section>
+
+        <section className="panel">
+          <h2>
+            Create a personal access token{' '}
+            <Help>Lets an agent or script do what you can here, in every organization, except billing.</Help>
+          </h2>
+          <form
+            className="input-row"
+            onSubmit={(e) => {
+              e.preventDefault()
+              create.mutate(name.trim() || 'Coding agent', {
+                onSuccess: ({ token }) => {
+                  setCreated(token)
+                  setName('')
+                },
+              })
+            }}
+          >
+            <label htmlFor="user-token-name" className="sr-only">
+              Token name
+            </label>
+            <input
+              id="user-token-name"
+              className="input"
+              placeholder="Claude Code on my laptop"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+            />
+            <Button type="submit" variant="primary" loading={create.isPending}>
+              Create token
+            </Button>
+          </form>
+          {create.isError && <p className="field-error">{errorMessage(create.error)}</p>}
+          {created && (
+            <div className="token-once" role="status">
+              <div className="token-once-head">
+                <strong>Copy this token now.</strong>
+                <span className="muted">It won’t be shown again.</span>
+              </div>
+              <div className="token-value">
+                <code className="mono">{created}</code>
+                <CopyButton text={created} />
+              </div>
+            </div>
+          )}
+        </section>
+
+        <section>
+          <div className="section-head">
+            <h2>Personal tokens</h2>
+          </div>
+          {!q.data ? (
+            <QueryState error={q.error} isPending={q.isPending} />
+          ) : (
+            <TokenTable tokens={q.data.tokens} />
+          )}
+        </section>
+
+        {me && <NotificationSettings notifications={me.notifications} />}
+      </div>
+    </div>
+  )
+}
+
+function TokenTable({ tokens }: { tokens: Token[] }) {
+  const remove = useDeleteUserToken()
+  const [confirming, setConfirming] = useState<number | null>(null)
+  return tokens.length === 0 ? (
+    <p className="muted">No tokens yet.</p>
+  ) : (
+    <div className="table-wrap">
+      <table className="tbl">
+        <thead>
+          <tr>
+            <th>Name</th>
+            <th>Token</th>
+            <th className="hide-sm">Last used</th>
+            <th className="hide-sm">Created</th>
+            <th className="num">
+              <span className="sr-only">Actions</span>
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          {tokens.map((t) => (
+            <tr key={t.id}>
+              <td>{t.name}</td>
+              <td className="mono muted">{t.prefix}…</td>
+              <td className="hide-sm muted">{timeAgo(t.last_used_at)}</td>
+              <td className="hide-sm muted" title={fullDate(t.created_at)}>
+                {timeAgo(t.created_at)}
+              </td>
+              <td className="num">
+                {confirming === t.id ? (
+                  <span className="confirm">
+                    <Button
+                      size="sm"
+                      variant="danger"
+                      loading={remove.isPending}
+                      onClick={() => remove.mutate(t.id, { onSuccess: () => setConfirming(null) })}
+                    >
+                      Delete token
+                    </Button>
+                    <Button size="sm" variant="ghost" onClick={() => setConfirming(null)}>
+                      Keep
+                    </Button>
+                  </span>
+                ) : (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    aria-label={`Delete ${t.name}`}
+                    onClick={() => setConfirming(t.id)}
+                  >
+                    <TrashIcon size={14} /> Delete
+                  </Button>
+                )}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  )
+}
+
+function ConnectedApps() {
+  const q = useConnections()
+  const disconnect = useDisconnect()
+  const [confirming, setConfirming] = useState<string | null>(null)
+  if (!q.data) return <QueryState error={q.error} isPending={q.isPending} />
+  const apps: Connection[] = q.data.connections
+  if (apps.length === 0) return <p className="muted">No apps connected.</p>
+  return (
+    <div className="table-wrap">
+      <table className="tbl">
+        <thead>
+          <tr>
+            <th>App</th>
+            <th className="hide-sm">Last used</th>
+            <th className="hide-sm">Connected</th>
+            <th className="num">
+              <span className="sr-only">Actions</span>
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          {apps.map((a) => (
+            <tr key={a.client_id}>
+              <td>
+                {a.name} {a.verified && <Pill tone="added">Verified</Pill>}
+              </td>
+              <td className="hide-sm muted">{timeAgo(a.last_used_at)}</td>
+              <td className="hide-sm muted" title={fullDate(a.connected_at)}>
+                {timeAgo(a.connected_at)}
+              </td>
+              <td className="num">
+                {confirming === a.client_id ? (
+                  <span className="confirm">
+                    <Button
+                      size="sm"
+                      variant="danger"
+                      loading={disconnect.isPending}
+                      onClick={() => disconnect.mutate(a.client_id, { onSuccess: () => setConfirming(null) })}
+                    >
+                      Disconnect
+                    </Button>
+                    <Button size="sm" variant="ghost" onClick={() => setConfirming(null)}>
+                      Keep
+                    </Button>
+                  </span>
+                ) : (
+                  <Button size="sm" variant="ghost" onClick={() => setConfirming(a.client_id)}>
+                    Disconnect
+                  </Button>
+                )}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  )
+}
+
+/** The emails a person can turn off. Security emails, billing problems and running out of credits always go. */
+function NotificationSettings({ notifications }: { notifications: Notifications }) {
+  const update = useUpdateNotifications()
+  const items: { key: keyof Notifications; label: string }[] = [
+    { key: 'low_credits', label: 'Low credits (80% and 95% used)' },
+    { key: 'receipts', label: 'Credit packs bought automatically, and plan changes' },
+  ]
+  return (
+    <section>
+      <div className="section-head">
+        <h2>
+          Notifications{' '}
+          <Help label="About notification emails">
+            For organizations you administer. Security emails, failed payments and running out of credits always go.
+          </Help>
+        </h2>
+      </div>
+      <div className="check-list">
+      {items.map((i) => (
+        <label className="check" key={i.key}>
+          <input
+            type="checkbox"
+            checked={notifications[i.key]}
+            disabled={update.isPending}
+            onChange={(e) => update.mutate({ [i.key]: e.target.checked })}
+          />
+          <span>
+            <strong>{i.label}</strong>
+          </span>
+        </label>
+      ))}
+      </div>
+      {update.isError && <p className="field-error">{errorMessage(update.error)}</p>}
+    </section>
+  )
+}

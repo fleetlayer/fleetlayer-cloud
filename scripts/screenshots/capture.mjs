@@ -1,0 +1,211 @@
+// VisualCI's own screenshots: the landing page, the docs home and the app, against app/ seeded with
+// `visualci-app screenshots:seed` (app/src/domain/demo.rs). Each page is taken at 1440 and 390 px
+// wide, light and dark, as `<page>/<width>-<theme>.png` under the output folder, for `visualci upload`.
+//
+//   node capture.mjs [--base-url http://127.0.0.1:5151] [--out out/shots] [--only <substring>]
+//
+// Pages must come out the same on every run of unchanged code (`node stable.mjs` checks): the browser's clock is frozen
+// at the seed's NOW, animations and transitions are off, and each shot waits for the network, fonts and images.
+import { mkdir, readFile } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
+import { chromium } from 'playwright'
+
+import { EMAIL, NOW, pages } from './pages.mjs'
+
+/** VisualCI's production gallery, as frontend/src/components/GalleryImage.tsx names it. */
+const GALLERY = 'https://app.visualci.com/g/docspring/visualci'
+const GALLERY_PATH = new URL(GALLERY).pathname
+
+const NO_MOTION = `*, *::before, *::after {
+  animation: none !important; transition: none !important; caret-color: transparent !important;
+  scroll-behavior: auto !important;
+}`
+
+function args() {
+  const out = { baseUrl: 'http://127.0.0.1:5151', out: 'out/shots', only: null }
+  const argv = process.argv.slice(2)
+  for (let i = 0; i < argv.length; i++) {
+    const key = argv[i].replace(/^--/, '').replace(/-(\w)/g, (_, c) => c.toUpperCase())
+    if (!(key in out)) throw new Error(`unknown option ${argv[i]}`)
+    out[key] = argv[++i]
+  }
+  return out
+}
+
+async function settle(page) {
+  await page.waitForLoadState('networkidle')
+  // Lazy images below the fold (or hidden by the other theme) never load on their own: load them all now, so a full-page
+  // shot doesn't catch them half-loaded.
+  const pending = await page.evaluate(async () => {
+    await document.fonts.ready
+    const waits = [...document.images].map((img) => {
+      img.loading = 'eager'
+      if (img.complete) return null
+      return new Promise((resolve) => {
+        img.addEventListener('load', resolve, { once: true })
+        img.addEventListener('error', resolve, { once: true })
+      })
+    })
+    const timeout = new Promise((resolve) => setTimeout(() => resolve('timeout'), 10_000))
+    const result = await Promise.race([Promise.all(waits), timeout])
+    return result === 'timeout' ? [...document.images].filter((i) => !i.complete).map((i) => i.src) : []
+  })
+  if (pending.length) throw new Error(`images still loading after 10s: ${pending.join(', ')}`)
+  await page.waitForLoadState('networkidle')
+  // Loading states that outlast network idle (a query retrying) would make a flaky shot: wait them out.
+  await page.waitForFunction(() => !document.querySelector('.spinner, .skeleton, [aria-busy="true"]'), null, { timeout: 15_000 })
+  // Two frames, so layout after the last image or font has painted.
+  await page.evaluate(
+    () =>
+      new Promise((r) => {
+        requestAnimationFrame(() => requestAnimationFrame(r))
+        setTimeout(r, 1000)
+      }),
+  )
+}
+
+/** A loaded image below the first screen (lazy, decoding="async") isn't painted in a full-page shot until it has been
+ * on screen: the landing page's gallery figure came out an empty frame. Each image is brought on screen, given a
+ * moment and decoded, then the page goes back to the top. Run last, after `unstick`. */
+async function paint(page) {
+  await page.evaluate(async () => {
+    for (const img of document.images) {
+      // Hidden ones (the other theme's copy) and those on the first screen need nothing
+      if (!img.getClientRects().length || img.getBoundingClientRect().bottom <= window.innerHeight) continue
+      img.decoding = 'sync'
+      // The window only: scrollIntoView also scrolls the image's own frame (a thumbnail's overflow: hidden box), and the
+      // shot then showed another part of the picture
+      window.scrollTo(0, img.getBoundingClientRect().top + window.scrollY - window.innerHeight / 2)
+      await new Promise((r) => setTimeout(r, 250))
+      await img.decode().catch(() => {})
+    }
+    window.scrollTo(0, 0)
+  })
+  await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))))
+}
+
+/** A full-page shot stitches the page as if the viewport were the whole page tall, so a sticky bar (the settings page's
+ * Save bar, the review bar) is drawn wherever the first viewport ended, over the content there. Sticky elements become
+ * static (they stay in the flow, at their own place in the page) and fixed ones absolute, so nothing covers anything. */
+async function unstick(page) {
+  await page.evaluate(() => {
+    for (const el of document.querySelectorAll('body *')) {
+      const pos = getComputedStyle(el).position
+      if (pos === 'sticky') el.style.setProperty('position', 'static', 'important')
+      else if (pos === 'fixed') el.style.setProperty('position', 'absolute', 'important')
+    }
+  })
+  await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))))
+}
+
+async function main() {
+  const opts = args()
+  // Software rasterising on one thread, one colour profile and greyscale text: with the GPU and partial raster, small SVG
+  // icons came out a few pixels different from run to run.
+  const browser = await chromium.launch({
+    ...(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : {}),
+    args: [
+      '--disable-gpu',
+      '--force-color-profile=srgb',
+      '--disable-partial-raster',
+      '--disable-skia-runtime-opts',
+      '--disable-lcd-text',
+      '--font-render-hinting=none',
+      '--num-raster-threads=1',
+    ],
+  })
+  const contexts = new Map()
+  const missing = new Set()
+  async function context(variant, signedIn, scale = 1) {
+    const key = `${variant}/${signedIn}/${scale}`
+    if (contexts.has(key)) return contexts.get(key)
+    const [width, theme] = variant.split('-')
+    const ctx = await browser.newContext({
+      baseURL: opts.baseUrl,
+      viewport: { width: Number(width), height: 900 },
+      deviceScaleFactor: scale,
+      colorScheme: theme,
+      reducedMotion: 'reduce',
+      locale: 'en-US',
+      timezoneId: 'UTC',
+    })
+    // The site's figures come from VisualCI's own production gallery (GalleryImage), which changes when its
+    // screenshots are approved: a screenshot of them would follow production. Never production here: each gallery
+    // image is this run's own screenshot of the same page, taken first (the app's pages go before the site's), from
+    // the seeded app. One this run hasn't taken (a renamed page) fails the capture.
+    await ctx.route(`${GALLERY}/**`, async (route) => {
+      const name = decodeURIComponent(new URL(route.request().url()).pathname.slice(GALLERY_PATH.length + 1))
+      const file = name.startsWith('screenshots/') ? join(opts.out, name.slice('screenshots/'.length)) : null
+      const body = file ? await readFile(file).catch(() => null) : null
+      if (!body) missing.add(name)
+      await (body ? route.fulfill({ status: 200, contentType: 'image/png', body }) : route.fulfill({ status: 404, body: '' }))
+    })
+    await ctx.addInitScript((css) => {
+      document.addEventListener('DOMContentLoaded', () => {
+        const style = document.createElement('style')
+        style.textContent = css
+        document.head.appendChild(style)
+      })
+    }, NO_MOTION)
+    // The clock reads NOW, without Playwright's fake timers: those also take over requestAnimationFrame and
+    // setTimeout, which the app and the waits below need running.
+    await ctx.addInitScript((now) => {
+      const fixed = new Date(now).getTime()
+      const RealDate = Date
+      class FixedDate extends RealDate {
+        constructor(...args) {
+          super(...(args.length ? args : [fixed]))
+        }
+        static now() {
+          return fixed
+        }
+      }
+      globalThis.Date = FixedDate
+    }, NOW)
+    if (signedIn) {
+      const res = await ctx.request.post('/auth/dev-login', { data: { email: EMAIL } })
+      if (!res.ok()) throw new Error(`dev-login: HTTP ${res.status()}`)
+    }
+    contexts.set(key, ctx)
+    return ctx
+  }
+
+  let count = 0
+  // The app's pages first: the site's figures show this run's screenshots of them (the gallery route above).
+  const ordered = pages().sort(([a], [b]) => Number(!a.startsWith('app/')) - Number(!b.startsWith('app/')))
+  for (const [name, target, signedIn, variants] of ordered) {
+    if (opts.only && !name.includes(opts.only)) continue
+    // Each screenshot at 1x (the baseline VisualCI compares). The app's, which the public gallery publishes, again at 2x
+    // (`<variant>-2x`) for high-density screens: visualci.com's own pages use it in their srcset.
+    const scales = name.startsWith('app/') ? [1, 2] : [1]
+    for (const [variant, scale] of variants.flatMap((v) => scales.map((x) => [v, x]))) {
+      const ctx = await context(variant, signedIn, scale)
+      const page = await ctx.newPage()
+      const api = async (path) => {
+        const res = await ctx.request.get(path)
+        if (!res.ok()) throw new Error(`${path}: HTTP ${res.status()}`)
+        return res.json()
+      }
+      const path = typeof target === 'function' ? await target(api) : target
+      const response = await page.goto(path, { waitUntil: 'load' })
+      if (!response || response.status() >= 400) throw new Error(`${name}: ${path} gave HTTP ${response?.status()}`)
+      await settle(page)
+      await unstick(page)
+      await paint(page)
+      const file = join(opts.out, `${name}/${variant}${scale === 2 ? '-2x' : ''}.png`)
+      await mkdir(dirname(file), { recursive: true })
+      await page.screenshot({ path: file, fullPage: true, animations: 'disabled', caret: 'hide' })
+      await page.close()
+      count++
+    }
+  }
+  await browser.close()
+  // Only a full run takes every page the site's figures show
+  if (missing.size && !opts.only) throw new Error(`the site shows gallery images this run didn't take: ${[...missing].join(', ')}`)
+  console.log(`${count} screenshots in ${opts.out}`)
+}
+
+main().catch((e) => {
+  console.error(e)
+  process.exit(1)
+})

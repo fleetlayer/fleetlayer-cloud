@@ -1,0 +1,208 @@
+//! Creating an organization (sc-8900, the auth side), ported from today's server: the person who creates it is its
+//! admin. At most five a day for anyone but staff (their own organization, made at sign-up, doesn't count).
+
+use laravel::auth::Authenticated;
+use laravel::db;
+use laravel::prelude::*;
+use serde_json::{Value, json};
+
+use super::Role;
+use crate::models::valid_slug;
+use crate::models::{Build, Organization, User};
+
+pub fn routes(route: &mut Router) {
+    route.post("/api/ui/orgs", create);
+    route.get("/api/ui/orgs/{org}", show);
+    route.get("/api/ui/org-exists/{slug}", exists);
+}
+
+/// Organizations someone may create in a day.
+pub const DAILY_CREATE_LIMIT: i64 = 5;
+/// An organization's name, in characters.
+pub const MAX_NAME: usize = 100;
+
+/// `Err(message)` when `user` may not create an organization named `name` now.
+///
+/// # Errors
+/// On a database error.
+pub async fn may_create(user: &User, name: &str) -> laravel::Result<Result<(), String>> {
+    let name = name.trim();
+    if name.is_empty() || name.chars().count() > MAX_NAME {
+        return Ok(Err(format!("an organization's name is 1 to {MAX_NAME} characters")));
+    }
+    if user.staff {
+        return Ok(Ok(()));
+    }
+    let user_id = user.id;
+    let row = db::query!(
+        "SELECT (SELECT count(*) FROM memberships WHERE user_id = {user_id} AND source = 'created' \
+                   AND created_at > now() - interval '24 hours') AS today, \
+                (created_at > now() - interval '24 hours') AS new_account \
+         FROM users WHERE id = {user_id}"
+    )
+    .select_one()
+    .await?
+    .ok_or_else(|| laravel::abort(401))?;
+    let today: i64 = row.try_get("today")?;
+    // Their own organization, made at sign-up, doesn't count.
+    let personal = i64::from(today > 0 && row.try_get::<bool>("new_account")?);
+    if today - personal >= DAILY_CREATE_LIMIT {
+        return Ok(Err(format!(
+            "you've created {DAILY_CREATE_LIMIT} organizations in the last 24 hours, the limit; try again tomorrow, or \
+             ask support@visualci.com for more"
+        )));
+    }
+    Ok(Ok(()))
+}
+
+#[laravel::input]
+#[validate(authenticated)]
+pub struct CreateInput {
+    #[validate(required, max_length(60))]
+    slug: String,
+    #[validate(required)]
+    name: String,
+}
+
+/// `POST /api/ui/orgs`: a new organization with the person as its admin.
+pub async fn create(
+    Authenticated(user): Authenticated<User>,
+    Valid(p): Valid<CreateInput>,
+) -> laravel::Result<Json<Value>> {
+    let slug = create_org(&user, &p.slug, &p.name).await?;
+    Ok(Json(json!({ "slug": slug })))
+}
+
+/// A new organization with `user` as its admin; returns its slug. Errors: 422 for a slug or name it refuses or over
+/// the daily limit, 409 for a slug that's taken.
+///
+/// # Errors
+/// Those, and database errors.
+pub async fn create_org(user: &User, slug: &str, name: &str) -> laravel::Result<String> {
+    let p = CreateInput { slug: slug.to_string(), name: name.to_string() };
+    if !valid_slug(&p.slug) {
+        return Err(laravel::abort_with(
+            422,
+            "slugs use lowercase letters, digits and dashes, and can't be a reserved word such as account or api",
+        ));
+    }
+    if let Err(e) = may_create(user, &p.name).await? {
+        return Err(laravel::abort_with(422, e));
+    }
+    let (slug, name, user_id) = (p.slug, p.name.trim().to_string(), user.id);
+    let created = db::transaction(async |tx| {
+        let org: Option<i64> = db::query!(
+            tx,
+            "INSERT INTO organizations (pid, slug, name, created_at, updated_at) \
+             VALUES (gen_random_uuid(), {slug}, {name}, now(), now()) ON CONFLICT (slug) DO NOTHING RETURNING id"
+        )
+        .scalar()
+        .await?;
+        if let Some(org) = org {
+            db::query!(
+                tx,
+                "INSERT INTO memberships (organization_id, user_id, role, source, created_at, updated_at) \
+                 VALUES ({org}, {user_id}, 'admin', 'created', now(), now())"
+            )
+            .insert()
+            .await?;
+        }
+        Ok(org)
+    })
+    .await?;
+    if created.is_none() {
+        return Err(laravel::abort_with(409, "that slug is taken"));
+    }
+    Ok(slug)
+}
+
+/// `GET /api/ui/org-exists/{slug}`: whether an organization has the slug, for the new-organization form.
+pub async fn exists(Params(slug): Params<String>) -> laravel::Result<Json<Value>> {
+    let found: Option<i64> = db::query!("SELECT id FROM organizations WHERE slug = {slug}").scalar().await?;
+    Ok(Json(json!({ "exists": found.is_some() })))
+}
+
+/// A build as the organization's page lists it: its project's newest.
+fn build_summary(b: &Build) -> Value {
+    json!({
+        "number": b.number, "name": b.name, "branch": b.branch, "commit_sha": b.commit_sha, "pr_number": b.pr_number,
+        "mode": b.mode, "environment": b.environment,
+        "environment_info": crate::domain::builds::environment_info_for(b, true),
+        "state": b.state, "review_state": b.review_state, "conclusion": b.conclusion,
+        "stats": crate::domain::builds::stats(b), "created_at": b.created_at.to_string(),
+    })
+}
+
+/// This month's credits per project, with how much came from the open source pool, for the Usage tab.
+async fn usage_by_project(org_id: i64) -> laravel::Result<Vec<Value>> {
+    let since = crate::domain::credits::month_start();
+    let rows = db::query!(
+        "SELECT p.slug, p.name, (p.open_source AND p.public AND NOT p.open_source_withdrawn) AS open_source, \
+           COALESCE(-SUM(t.amount), 0)::bigint AS credits, COALESCE(SUM(t.open_source_credits), 0)::bigint AS pool \
+         FROM projects p LEFT JOIN credit_transactions t ON t.project_id = p.id AND t.created_at >= {since} \
+           AND t.kind IN ('build', 'render', 'gallery') \
+         WHERE p.organization_id = {org_id} GROUP BY p.id ORDER BY credits DESC, p.slug"
+    )
+    .select()
+    .await?;
+    rows.iter()
+        .map(|r| {
+            Ok(json!({
+                "project": r.try_get::<String>("slug")?, "name": r.try_get::<String>("name")?,
+                "open_source": r.try_get::<bool>("open_source")?, "credits": r.try_get::<i64>("credits")?,
+                "open_source_credits": r.try_get::<i64>("pool")?,
+            }))
+        })
+        .collect()
+}
+
+/// `GET /api/ui/orgs/{org}`: the organization's page for a member: its projects with their newest build, the last 50
+/// charges, this month's usage (in all and by project), its members, and for admins its billing email and pending
+/// invitations. Self-managed GitLab is off until sc-8634, so its section is empty and hidden.
+pub async fn show(
+    Authenticated(user): Authenticated<User>,
+    Params(org): Params<String>,
+) -> laravel::Result<Json<Value>> {
+    let (org_id, _, role) = super::invitations::org_role(&user, &org).await?;
+    let org = Organization::find_or_fail(org_id).await?;
+    let admin = role == Role::Admin;
+    let projects: Vec<(i64, String, String)> =
+        db::query!("SELECT id, slug, name FROM projects WHERE organization_id = {org_id} ORDER BY slug")
+            .select()
+            .await?
+            .iter()
+            .map(|r| Ok((r.try_get("id")?, r.try_get("slug")?, r.try_get("name")?)))
+            .collect::<laravel::Result<_>>()?;
+    let mut list = Vec::new();
+    for (id, slug, name) in projects {
+        let last = crate::domain::builds::recent(id, None, false, 1).await?;
+        list.push(json!({ "slug": slug, "name": name, "last_build": last.first().map(build_summary) }));
+    }
+    let history: Vec<Value> = db::query!(
+        "SELECT -amount AS credits, kind, reference, \
+           to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS created_at FROM credit_transactions \
+         WHERE organization_id = {org_id} AND kind IN ('build', 'render', 'gallery') ORDER BY id DESC LIMIT 50"
+    )
+    .select()
+    .await?
+    .iter()
+    .map(|r| {
+        Ok(json!({
+            "credits": r.try_get::<i64>("credits")?, "kind": r.try_get::<String>("kind")?,
+            "reference": r.try_get::<Option<String>>("reference")?,
+            "created_at": r.try_get::<String>("created_at")?,
+        }))
+    })
+    .collect::<laravel::Result<_>>()?;
+    let invitations = if admin { super::invitations::pending(org_id).await? } else { Vec::new() };
+    Ok(Json(json!({
+        "slug": org.slug, "name": org.name, "role": role.as_str(),
+        "usage": crate::domain::credits::usage(&org).await?,
+        "subscribed": org.stripe_subscription_id.is_some(),
+        "billing_email": if admin { org.billing_email.clone() } else { None },
+        "projects": list, "history": history, "usage_by_project": usage_by_project(org_id).await?,
+        "members": super::invitations::members_json(org_id, admin).await?, "invitations": invitations,
+        "setup": super::setup::state(org_id, Some(user.pid)).await?,
+        "gitlab_instances": [], "gitlab_instances_enabled": false,
+    })))
+}

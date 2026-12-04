@@ -1,0 +1,206 @@
+import { useState } from 'react'
+import { Link, getRouteApi, useNavigate } from '@tanstack/react-router'
+import { PlusIcon } from '@phosphor-icons/react'
+import { useCreateProject, useMe, useOrg, useUpdateSetup } from '../api/hooks'
+import { CreateForm } from '../components/CreateForm'
+import { HeardAboutCard } from '../components/HeardAboutCard'
+import { GitlabInstances } from '../components/GitlabInstances'
+import { Members } from '../components/Members'
+import { SetupChecklist } from '../components/SetupChecklist'
+import { QueryState } from '../components/QueryState'
+import { BuildResult, Button, Empty, StatCounts } from '../components/ui'
+import { n, timeAgo } from '../lib/format'
+
+const route = getRouteApi('/_app/$org')
+
+export function OrgPage() {
+  const { org } = route.useParams()
+  const { setup: focus, installation } = route.useSearch()
+  const q = useOrg(org)
+  const create = useCreateProject(org)
+  const navigate = useNavigate()
+  const [creating, setCreating] = useState(false)
+  const me = useMe()
+  const reopen = useUpdateSetup(org)
+
+  if (!q.data) return <QueryState error={q.error} isPending={q.isPending} />
+  const o = q.data
+  const canCreate = o.role === 'admin'
+  const showSetup = !o.setup.complete && !o.setup.dismissed
+  const appInstalled = o.setup.steps.some((s) => s.key === 'install_github_app' && s.done)
+
+  return (
+    <div className="page">
+      <div className="page-head">
+        <div>
+          <h1>{o.name}</h1>
+          <p className="muted">
+            <span className="mono">{o.slug}</span> · your role: {o.role}
+          </p>
+        </div>
+        <Link to="/$org/billing" params={{ org }} className="balance-chip" title="Plan, usage and billing">
+          <span className="muted">{o.usage.plan.name}</span>
+          <span className="mono balance-chip-num">
+            {n(o.usage.credits_this_month)} / {n(o.usage.included_credits)}
+          </span>
+          <span className="muted">credits this month</span>
+        </Link>
+      </div>
+
+      {showSetup && (
+        <SetupChecklist
+          key={`${focus ?? ''}-${installation ?? ''}`}
+          org={org}
+          data={o}
+          focus={focus}
+          installation={installation}
+          onCreateProject={canCreate ? () => setCreating(true) : undefined}
+        />
+      )}
+
+      {/* "How did you hear about VisualCI?" waits until the GitHub App step is done (or setup steps aren't shown),
+          below the checklist, so a new person's first step is installing the App */}
+      {me.data?.heard_about_pending && me.data.heard_about_options && (!showSetup || appInstalled) && (
+        <HeardAboutCard options={me.data.heard_about_options} />
+      )}
+
+      <section>
+        <div className="section-head">
+          <h2>Projects</h2>
+          <div className="section-actions">
+            {!o.setup.complete && o.setup.dismissed && (
+              <Button size="sm" variant="ghost" loading={reopen.isPending} onClick={() => reopen.mutate(false)}>
+                Show setup steps
+              </Button>
+            )}
+            {canCreate && o.setup.github.length > 0 && (
+              <Link to="/$org/repositories" params={{ org }} className="btn btn-sm">
+                <PlusIcon size={14} weight="bold" /> Add repositories
+              </Link>
+            )}
+            {canCreate && !creating && o.projects.length > 0 && (
+              <Button size="sm" variant="ghost" onClick={() => setCreating(true)}>
+                <PlusIcon size={14} weight="bold" /> New project
+              </Button>
+            )}
+          </div>
+        </div>
+
+        {creating && (
+          <div className="panel">
+            <CreateForm
+              idPrefix="project"
+              submitLabel="Create project"
+              namePlaceholder="PDF acceptance"
+              slugPrefix={`app.visualci.com/${org}/`}
+              pending={create.isPending}
+              error={create.error}
+              onCancel={() => setCreating(false)}
+              onSubmit={(v) =>
+                create.mutate(v, {
+                  onSuccess: ({ slug }) =>
+                    navigate({ to: '/$org/$project', params: { org, project: slug }, search: { tab: 'tokens' } }),
+                })
+              }
+            />
+          </div>
+        )}
+
+        {o.projects.length === 0 && !creating ? (
+          // The GitHub App makes the projects: the empty state points at the same step as the checklist, and the
+          // hand-made path stays a small link (in the checklist's first step, or here when the checklist is hidden)
+          <Empty title="No projects yet">
+            {o.setup.github.length > 0 ? (
+              <>
+                <p className="muted">The GitHub App is installed. Pick the repositories to test: each one becomes a project.</p>
+                <Link to="/$org/repositories" params={{ org }} className="btn btn-primary">
+                  Pick repositories
+                </Link>
+              </>
+            ) : showSetup ? (
+              // The checklist's first step already offers the install: one action on the page
+              <p className="muted">Pick repositories after installing the GitHub App.</p>
+            ) : (
+              <>
+                <p className="muted">Install the GitHub App, then pick the repositories to test: each one becomes a project.</p>
+                <a className="btn btn-primary" href={o.setup.install_url}>
+                  Install on GitHub
+                </a>
+              </>
+            )}
+            {canCreate && !showSetup && (
+              <p className="muted">
+                Not on GitHub?{' '}
+                <button type="button" className="link-btn" onClick={() => setCreating(true)}>
+                  Create a project by hand
+                </button>
+                .
+              </p>
+            )}
+          </Empty>
+        ) : (
+          <div className="table-wrap">
+            <table className="tbl">
+              <thead>
+                <tr>
+                  <th>Project</th>
+                  <th>Last build</th>
+                  <th>Result</th>
+                  <th className="hide-sm">Snapshots</th>
+                  <th className="num">When</th>
+                </tr>
+              </thead>
+              <tbody>
+                {o.projects.map((p) => {
+                  const b = p.last_build
+                  return (
+                    <tr key={p.slug} className="row-clickable">
+                      <td>
+                        <Link to="/$org/$project" params={{ org, project: p.slug }} className="cell-link row-cover">
+                          <strong>{p.name}</strong>
+                          {p.name !== p.slug && <span className="mono muted"> {p.slug}</span>}
+                        </Link>
+                      </td>
+                      {b ? (
+                        <>
+                          <td>
+                            <Link
+                              to="/$org/$project/builds/$number"
+                              params={{ org, project: p.slug, number: b.number }}
+                              className="mono"
+                            >
+                              #{b.number}
+                            </Link>{' '}
+                            <span className="mono muted">{b.branch}</span>
+                          </td>
+                          <td>
+                            <BuildResult build={b} />
+                          </td>
+                          <td className="hide-sm">
+                            <StatCounts stats={b.stats} limit={2} />
+                          </td>
+                          <td className="num muted" title={b.created_at}>
+                            {timeAgo(b.created_at)}
+                          </td>
+                        </>
+                      ) : (
+                        <td colSpan={4} className="muted">
+                          No builds yet
+                        </td>
+                      )}
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+
+      <Members org={org} members={o.members} invitations={o.invitations} isAdmin={o.role === 'admin'} />
+      {(o.gitlab_instances_enabled || (o.gitlab_instances ?? []).length > 0) && (
+        <GitlabInstances org={org} instances={o.gitlab_instances ?? []} isAdmin={o.role === 'admin' && o.gitlab_instances_enabled} />
+      )}
+    </div>
+  )
+}

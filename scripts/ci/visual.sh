@@ -1,0 +1,137 @@
+#!/usr/bin/env bash
+# VisualCI tests itself: seed a database, start the app (app/, the Laravel Rust app production runs) against it, take
+# screenshots of the landing page, the docs home and the app, and send them to VisualCI in one build with the Vitest
+# component snapshots, the request tests' JSON snapshots and a few files the site serves to agents. CI runs it in the
+# `visual` job (.github/workflows/ci.yml); it also runs on a build box with Postgres and S3 storage (RustFS) up.
+#
+#   scripts/ci/visual.sh capture    seed, serve, take screenshots and component snapshots into tmp/visual
+#   scripts/ci/visual.sh upload     send tmp/visual (and $VISUAL_JSON_DIR) to VisualCI as one build, and finalize it
+#
+# Needs: target/debug/visualci-app and target/debug/visualci (cargo build), frontend/dist (pnpm build), and
+# scripts/screenshots/node_modules with Playwright's Chromium. Settings: PORT (5151), DATABASE_URL (a database this
+# script drops and recreates), VISUALCI_S3_ENDPOINT and VISUALCI_S3_BUCKET (made if missing), VISUAL_JSON_DIR (the request tests' JSON
+# snapshots), VISUALCI_TOKEN.
+set -euo pipefail
+
+root=$(cd "$(dirname "$0")/../.." && pwd)
+out=$root/tmp/visual
+run=$root/tmp/visual-app
+port=${PORT:-5151}
+export DATABASE_URL=${DATABASE_URL:-postgres://loco:loco@127.0.0.1:55433/visualci_screenshots}
+s3=${VISUALCI_S3_ENDPOINT:-http://127.0.0.1:59000}
+bucket=${VISUALCI_S3_BUCKET:-visualci-screenshots}
+app=${VISUALCI_APP_BIN:-$root/target/debug/visualci-app}
+cli=$root/target/debug/visualci
+
+# The bucket, as production's R2 bucket exists (the app makes none): the AWS CLI where it's installed (GitHub's
+# runners), else its image.
+make_bucket() {
+  local keys=(-e AWS_ACCESS_KEY_ID=visualci -e AWS_SECRET_ACCESS_KEY=visualci-dev-secret -e AWS_DEFAULT_REGION=us-east-1)
+  for _ in $(seq 1 10); do
+    if command -v aws >/dev/null; then
+      if AWS_ACCESS_KEY_ID=visualci AWS_SECRET_ACCESS_KEY=visualci-dev-secret AWS_DEFAULT_REGION=us-east-1 \
+        aws --endpoint-url "$s3" s3api head-bucket --bucket "$bucket" >/dev/null 2>&1 ||
+        AWS_ACCESS_KEY_ID=visualci AWS_SECRET_ACCESS_KEY=visualci-dev-secret AWS_DEFAULT_REGION=us-east-1 \
+          aws --endpoint-url "$s3" s3 mb "s3://$bucket" >/dev/null 2>&1; then
+        return 0
+      fi
+    elif docker run --rm --network host "${keys[@]}" amazon/aws-cli:2.17.0 --endpoint-url "$s3" \
+      s3api head-bucket --bucket "$bucket" >/dev/null 2>&1 ||
+      docker run --rm --network host "${keys[@]}" amazon/aws-cli:2.17.0 --endpoint-url "$s3" \
+        s3 mb "s3://$bucket" >/dev/null 2>&1; then
+      return 0
+    fi
+    sleep 2
+  done
+  echo "couldn't make the bucket $bucket at $s3" >&2
+  exit 1
+}
+
+capture() {
+  rm -rf "$out" "$run"
+  mkdir -p "$out" "$run/storage/app" "$run/storage/framework" "$run/storage/logs"
+  # The app serves the built React app and the site from its public folder.
+  ln -sfn "$root/frontend/dist" "$run/public"
+  # A fresh database every time, so the seeded ids are the same.
+  local db=${DATABASE_URL##*/}
+  psql "${DATABASE_URL%/*}/postgres" -qc "DROP DATABASE IF EXISTS $db WITH (FORCE)"
+  psql "${DATABASE_URL%/*}/postgres" -qc "CREATE DATABASE $db"
+  make_bucket
+  cat >"$run/env" <<EOF
+APP_ENV=local
+APP_DEBUG=false
+APP_URL=http://127.0.0.1:$port
+APP_BASE_PATH=$run
+SERVER_HOST=127.0.0.1
+SERVER_PORT=$port
+LOG_CHANNEL=stderr
+DB_CONNECTION=pgsql
+DATABASE_URL=$DATABASE_URL
+CACHE_STORE=database
+SESSION_DRIVER=database
+QUEUE_CONNECTION=database
+VISUALCI_S3_ENDPOINT=$s3
+VISUALCI_S3_PUBLIC_ENDPOINT=$s3
+VISUALCI_S3_BUCKET=$bucket
+VISUALCI_S3_ACCESS_KEY_ID=visualci
+VISUALCI_S3_SECRET_ACCESS_KEY=visualci-dev-secret
+VISUALCI_RENDERER_TOKEN=visual-renderer-token
+VISUALCI_RENDERER_VERSION=$(cat "$root/docker/renderer.version")
+VISUALCI_DEV_LOGIN=true
+VISUALCI_NOW=2026-11-20T15:00:00Z
+EOF
+  set -a
+  . "$run/env"
+  set +a
+  echo "APP_KEY=$("$app" key:generate --show 2>/dev/null | tail -1)" >>"$run/env"
+  set -a
+  . "$run/env"
+  set +a
+  "$app" migrate --force >"$out/seed.log" 2>&1 || { cat "$out/seed.log"; exit 1; }
+  "$app" screenshots:seed >>"$out/seed.log" 2>&1 || { cat "$out/seed.log"; exit 1; }
+  (cd "$run" && exec "$app" serve >"$out/server.log" 2>&1) &
+  server_pid=$!
+  (cd "$run" && exec "$app" queue:work >"$out/worker.log" 2>&1) &
+  worker_pid=$!
+  trap 'kill $server_pid $worker_pid 2>/dev/null || true' EXIT
+  for _ in $(seq 1 60); do
+    curl -fsS "http://127.0.0.1:$port/up" >/dev/null 2>&1 && break
+    sleep 1
+  done
+  curl -fsS "http://127.0.0.1:$port/up" >/dev/null || { tail -50 "$out/server.log"; exit 1; }
+  (cd "$root/scripts/screenshots" && node capture.mjs --base-url "http://127.0.0.1:$port" --out "$out/screenshots")
+  (cd "$root/scripts/screenshots" && node checks.mjs --base-url "http://127.0.0.1:$port")
+  # Files the site serves to agents.
+  mkdir -p "$out/site/docs"
+  curl -fsS "http://127.0.0.1:$port/llms.txt" -o "$out/site/llms.txt"
+  curl -fsS "http://127.0.0.1:$port/docs/quick-start.md" -o "$out/site/docs/quick-start.md"
+  if curl -fsS "http://127.0.0.1:$port/visualci.schema.json" -o "$out/site/visualci.schema.json" 2>/dev/null; then :; else
+    rm -f "$out/site/visualci.schema.json"
+  fi
+  # Component snapshots, written fresh: the baselines are on VisualCI.
+  cd "$root/frontend"
+  find src -name __snapshots__ -type d -prune -exec rm -rf {} +
+  npx vitest run -u
+}
+
+upload() {
+  : "${VISUALCI_TOKEN:?VISUALCI_TOKEN is needed to upload}"
+  local id
+  id=$("$cli" build create)
+  export VISUALCI_BUILD_ID=$id
+  "$cli" upload "$out/screenshots" --prefix screenshots/ --platform chrome-linux
+  "$cli" upload "$out/site" --prefix site/
+  # `upload` skips .md files in a directory, so the docs page goes up by name.
+  "$cli" snapshot site/docs/quick-start "$out/site/docs/quick-start.md" --format text
+  "$cli" upload "$root/frontend/src" --from vitest --prefix components/
+  if [ -n "${VISUAL_JSON_DIR:-}" ] && [ -d "$VISUAL_JSON_DIR" ]; then
+    "$cli" upload "$VISUAL_JSON_DIR" --prefix json/ --format json
+  fi
+  "$cli" build finalize
+}
+
+case ${1:-} in
+  capture) capture ;;
+  upload) upload ;;
+  *) sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2 ;;
+esac

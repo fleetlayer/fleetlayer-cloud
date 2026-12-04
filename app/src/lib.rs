@@ -1,0 +1,124 @@
+//! VisualCI's server on Laravel Rust. Who owns which module, and the seams between them, are in sc-8900.
+
+pub mod auth;
+pub mod billing;
+pub mod config;
+pub mod console;
+pub mod domain;
+pub mod events;
+pub mod forge;
+pub mod heartbeat;
+pub mod http;
+pub mod jobs;
+pub mod listeners;
+pub mod live;
+pub mod mcp;
+pub mod models;
+pub mod notify;
+#[path = "../database/seeders/mod.rs"]
+pub mod seeders;
+pub mod skills;
+pub mod storage;
+pub mod testing;
+
+use laravel::Application;
+use laravel::foundation::ApplicationBuilder;
+
+pub fn configure() -> ApplicationBuilder {
+    Application::configure()
+        .with_migrations(laravel::db::migrations!("database/migrations"))
+        .with_providers(|providers| {
+            providers.add(auth::oauth::provider());
+        })
+        .with_auth(|auth, _| {
+            auth.session::<models::Users>();
+        })
+        // Every VisualCI setting, from the environment (config.rs)
+        .with_config(config::install)
+        .with_services(|app| {
+            app.social().extend("gitlab", |config| forge::gitlab::Driver {
+                url: config.section::<config::Gitlab>().url.clone(),
+            });
+        })
+        .booted(async |app| {
+            let config = app.config();
+            let production = config.app.env.is_production();
+            config::check(config)?;
+            config::report(config);
+            auth::oauth::check(
+                config.section::<oauth_provider_laravel::OAuthConfig>(),
+                config.section::<config::HostUrls>(),
+                production,
+            )?;
+            http::hosts::check(config.section::<config::HostUrls>(), production)?;
+            forge::check_github(config)?;
+            billing::check(config.section::<config::Stripe>(), production)?;
+            http::security::check(config, production)?;
+            config.section::<config::DevLogin>().check(&config.app.env)?;
+            Ok(())
+        })
+        .with_middleware(|middleware, config| {
+            let proxies = config.section::<config::Network>().trusted_proxies.clone();
+            if let Err(e) = middleware.try_trust_proxies(proxies) {
+                tracing::error!(error = %e, "VISUALCI_TRUSTED_PROXIES: trusting no proxies");
+            }
+            middleware.prepend(http::hosts::route_by_host);
+            // The site's signed-in hint is read by its script: plain, not encrypted
+            middleware.replace(laravel::cookie::EncryptCookies::except([auth::sign_in::SIGNED_IN_HINT]));
+            // Laravel's TrustHosts would trust APP_URL's host alone, refusing the API and MCP hosts and the pods' own
+            // addresses (probes). `route_by_host` is the host check instead: each configured host reaches only its
+            // own paths, and in production any other host only `/up` and the renderers' paths.
+            middleware.trust_hosts(["*"]);
+            // The development sign-in (refused in production and unless VISUALCI_DEV_LOGIN is on) is posted by CI's screenshot
+            // scripts, which send no Sec-Fetch-Site and hold no CSRF token yet
+            middleware.replace(laravel::http::middleware::PreventRequestForgery::new().except(["auth/dev-login"]));
+            // The OAuth consent step grants `admin` to staff alone, on the admin endpoint alone (needs the session)
+            middleware.web(|web| {
+                web.append(auth::oauth::consent_scopes);
+            });
+            // Outermost, so every response gets the security headers, the host check's 404s included
+            middleware.prepend(http::security::security_headers);
+        })
+        .with_routing(|routing, config| {
+            // The development sign-in exists only in local and testing, with VISUALCI_DEV_LOGIN on
+            if config::DevLogin::routable(config) {
+                routing.web(|route| {
+                    route.post("/auth/dev-login", auth::sign_in::dev_login);
+                });
+            }
+            routing
+                .web(auth::routes)
+                .web(http::ui::routes)
+                .api(http::api::routes)
+                .routes(|route| {
+                    route.post("/webhooks/stripe", billing::webhook::handle);
+                    route.get("/status", http::status::status);
+                    // MCP clients: a person's OAuth token (the guard joins with the OAuth server, #57) or a personal
+                    // or project token.
+                    route.any("/mcp", mcp::handle);
+                    // Staff's ops agents: an OAuth token with the `admin` scope, for a staff user (mcp::admin)
+                    route.any("/mcp/admin", mcp::admin::handle);
+                    // GitHub sends deliveries of up to 25 MB
+                    route
+                        .post("/webhooks/github", forge::webhooks::github)
+                        .middleware(laravel::http::middleware::LimitBody::megabytes(25));
+                })
+                .routes(http::renderer::routes)
+                .routes(http::gallery::routes)
+                .health("/up");
+        })
+        .with_commands(|commands, _| {
+            commands.add::<console::retention::RetentionPrune>();
+            commands.add::<console::retention::GroupsCheck>();
+            commands.add::<console::demo::DemoReset>();
+            commands.add::<console::demo::ScreenshotsSeed>();
+            commands.add::<console::staff::UserSetStaff>();
+            commands.add::<console::staff::OrgAddMember>();
+            commands.add::<console::staff::OrgSetPlan>();
+            commands.add::<console::staff::GithubLinkInstallation>();
+            commands.add::<console::staff::OrgDelete>();
+            commands.add::<console::staff::StripeSetup>();
+            commands.add::<console::credits::OrgSetCredits>();
+            commands.add::<console::credits::OverrideReminders>();
+        })
+}
