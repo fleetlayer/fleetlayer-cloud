@@ -1,3 +1,4 @@
+// From VisualCI (Apache-2.0), changed: no credit rates, open source pool or usage by project.
 import { useState } from 'react'
 import { Link, useParams } from '@tanstack/react-router'
 import {
@@ -32,8 +33,7 @@ const TABS: { id: BillingTab; label: string; to: string; admin?: boolean }[] = [
 ]
 
 const kindLabel: Record<string, string> = {
-  build: 'Build',
-  render: 'Build',
+  usage: 'Usage',
   purchase: 'Credit pack',
 }
 
@@ -44,7 +44,7 @@ function shortDate(iso: string | null) {
 
 function planLine(p: Plan) {
   const included = `${n(p.included_credits)} credits a month`
-  return p.credit_packs ? `${included}, then credit packs` : `${included}, then builds pause until the 1st`
+  return p.credit_packs ? `${included}, then credit packs` : `${included}, then work pauses until the 1st`
 }
 
 export function BillingPage({ tab }: { tab: BillingTab }) {
@@ -59,19 +59,13 @@ export function BillingPage({ tab }: { tab: BillingTab }) {
   const u = o.usage
   const canPay = o.role === 'admin'
   const share = Math.min(1, u.credits_this_month / Math.max(1, u.included_credits))
-  const rates: [string, number][] = [
-    ['Snapshot checked (every snapshot a build sends, changed or not)', u.rates.snapshot_check],
-    ['Text diff (JSON, HTML, plain text)', u.rates.text_diff],
-    ['Image diff (a page or a screenshot)', u.rates.image_diff],
-    ['PDF page drawn', u.rates.rendered_page],
-  ]
 
   return (
     <div className="page">
       <div className="page-head">
         <div>
           <h1>
-            Billing <Help>Builds use credits for their work: a snapshot check costs least, a drawn PDF page most.</Help>
+            Billing <Help>Work your organization runs uses credits: the plan’s each month, then credit packs.</Help>
           </h1>
         </div>
       </div>
@@ -115,28 +109,6 @@ export function BillingPage({ tab }: { tab: BillingTab }) {
           </div>
           )}
           <div className="muted hint">Renews {shortDate(u.renews_at)}</div>
-          {(u.open_source.projects > 0 || u.open_source.used > 0) && (
-            <div className="pool">
-              <div className="muted">
-                Open source: <span className="mono">{n(u.open_source.used)}</span> of {n(u.open_source.pool)}{' '}
-                <Help label="About open source credits">
-                  Projects whose GitHub repository is public with an OSI-approved licence, and that are public here, use
-                  these free credits first, on any plan. Then they use the plan’s.
-                </Help>
-              </div>
-              <div
-                className="meter"
-                role="meter"
-                aria-label="Open source credits used this month"
-                aria-valuemin={0}
-                aria-valuemax={u.open_source.pool}
-                aria-valuenow={u.open_source.used}
-                data-full={u.open_source.used >= u.open_source.pool || undefined}
-              >
-                <span style={{ width: `${Math.min(1, u.open_source.used / u.open_source.pool) * 100}%` }} />
-              </div>
-            </div>
-          )}
           {(u.plan.credit_packs || u.pack_credits > 0) && (
             <div className="muted">
               <span className="mono">{n(u.pack_credits)}</span> pack credits
@@ -145,8 +117,8 @@ export function BillingPage({ tab }: { tab: BillingTab }) {
           {u.out_of_credits && (
             <p className="notice" data-tone="removed">
               {u.plan.credit_packs
-                ? 'This month’s credits and your pack credits are used up, so new builds aren’t compared. Buy a pack below, or raise the limit on automatic reloads.'
-                : 'This month’s free credits are used up, so new builds aren’t compared until it renews. Team includes 1,000,000 a month.'}
+                ? 'This month’s credits and your pack credits are used up, so new work is paused. Buy a pack below, or raise the limit on automatic reloads.'
+                : 'This month’s free credits are used up, so new work is paused until it renews. Team includes 1,000,000 a month.'}
             </p>
           )}
           {u.billing_problem && (
@@ -210,7 +182,6 @@ export function BillingPage({ tab }: { tab: BillingTab }) {
               {plans.data.stripe_enabled && !canPay && (
                 <p className="muted hint">Only admins can change the plan.</p>
               )}
-              <p className="muted hint">Self-hosting is free: VisualCI is open source under <span className="nowrap">Apache-2.0</span>.</p>
               {checkout.isError && <p className="field-error">{errorMessage(checkout.error)}</p>}
               {portal.isError && <p className="field-error">{errorMessage(portal.error)}</p>}
             </>
@@ -227,60 +198,10 @@ export function BillingPage({ tab }: { tab: BillingTab }) {
       <>
       <section>
         <div className="section-head">
-          <h2>What things cost</h2>
-        </div>
-        <div className="table-wrap">
-          <table className="tbl">
-            <tbody>
-              {rates.map(([label, credits]) => (
-                <tr key={label}>
-                  <td>{label}</td>
-                  <td className="num mono nowrap">
-                    {credits} {credits === 1 ? 'credit' : 'credits'}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </section>
-
-      {o.usage_by_project.length > 0 && (
-        <section>
-          <div className="section-head">
-            <h2>By project</h2>
-          </div>
-          <div className="table-wrap">
-            <table className="tbl">
-              <thead>
-                <tr>
-                  <th>Project</th>
-                  <th className="num">Credits this month</th>
-                  <th className="num hide-sm">From open source credits</th>
-                </tr>
-              </thead>
-              <tbody>
-                {o.usage_by_project.map((p) => (
-                  <tr key={p.project}>
-                    <td>
-                      {p.name} {p.open_source && <Pill tone="accent">open source</Pill>}
-                    </td>
-                    <td className="num mono">{n(p.credits)}</td>
-                    <td className="num mono hide-sm">{n(p.open_source_credits)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </section>
-      )}
-
-      <section>
-        <div className="section-head">
           <h2>Usage</h2>
         </div>
         {o.history.length === 0 ? (
-          <p className="muted">No builds yet.</p>
+          <p className="muted">No usage yet.</p>
         ) : (
           <div className="table-wrap">
             <table className="tbl">

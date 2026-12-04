@@ -1,8 +1,7 @@
-//! Security headers on every response (sc-8900, ported from today's server): `nosniff`, a referrer policy, no framing,
-//! and a Content-Security-Policy that lets the app's pages run only VisualCI's own scripts (and Plausible's and
-//! Cloudflare's analytics), so script injected into a page or served from the app's origin by mistake doesn't run. A
-//! route that sets its own headers (the gallery's sandbox) keeps them, and the gallery's images may be embedded
-//! anywhere (`/g/`: CORS and CORP cross-origin).
+//! Security headers on every response: `nosniff`, a referrer policy, no framing, and a Content-Security-Policy that
+//! lets the app's pages run only our own scripts (and Plausible's and Cloudflare's analytics), so script injected into
+//! a page or served from the app's origin by mistake doesn't run. A route that sets its own headers keeps them. From
+//! VisualCI (Apache-2.0, changed: no gallery or blob store).
 //!
 //! The app's `index.html` has inline scripts (the theme, before the page draws; Plausible's queue in production).
 //! Their SHA-256 hashes are read at boot from the built page the server serves, `public/index.html` under the
@@ -77,13 +76,6 @@ pub fn policy(hashes: &[String], storage: Option<&str>) -> String {
     )
 }
 
-/// An origin (`scheme://host[:port]`) from a URL.
-fn origin(url: &str) -> Option<String> {
-    let (scheme, rest) = url.trim().split_once("://")?;
-    let authority = rest.split('/').next().filter(|a| !a.is_empty())?;
-    Some(format!("{}://{}", scheme.to_ascii_lowercase(), authority.to_ascii_lowercase()))
-}
-
 /// The policy for the page at `page`, or a message when it's missing or has no inline scripts to allow.
 ///
 /// # Errors
@@ -102,8 +94,7 @@ pub fn policy_for(page: &std::path::Path, storage: Option<&str>) -> Result<Strin
 /// # Errors
 /// In production, when the page is missing or has no inline scripts to allow; elsewhere that's only logged.
 pub fn check(config: &laravel::config::Config, production: bool) -> laravel::Result<()> {
-    // The storage's public endpoint, for the policy's images
-    let storage = config.section::<crate::config::Storage>().public_endpoint.as_deref().and_then(origin);
+    let storage: Option<String> = None;
     let page = config.app.public_path("index.html");
     if let Ok(html) = std::fs::read_to_string(&page) {
         let _ = INDEX.set(html);
@@ -123,18 +114,13 @@ pub fn check(config: &laravel::config::Config, production: bool) -> laravel::Res
 /// Global middleware: adds the headers a response doesn't already have, and drops `x-powered-by`.
 #[middleware]
 pub async fn security_headers(request: Request, next: Next) -> Response {
-    let gallery = request.path().starts_with("/g/");
     let assets = request.path().starts_with("/assets/");
     let mut response = next.run(request).await;
     let h = response.headers_mut();
     h.remove("x-powered-by");
-    if gallery {
-        h.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, HeaderValue::from_static("*"));
-        h.insert("cross-origin-resource-policy", HeaderValue::from_static("cross-origin"));
-    }
     h.entry(header::X_CONTENT_TYPE_OPTIONS).or_insert(HeaderValue::from_static("nosniff"));
     h.entry(header::REFERRER_POLICY).or_insert(HeaderValue::from_static("strict-origin-when-cross-origin"));
-    // Laravel's own default is SAMEORIGIN; VisualCI's pages are never framed (the policy's `frame-ancestors 'none'`)
+    // Laravel's own default is SAMEORIGIN; our pages are never framed (the policy's `frame-ancestors 'none'`)
     h.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
     // A page is always checked again (a stale one after a deploy would load assets that are gone); the built assets,
     // named by their content's hash, never change
@@ -180,13 +166,12 @@ mod tests {
         assert!(p.contains("img-src 'self' data: blob: https: http://docspring-dev.hs:5190;"), "{p}");
         assert!(p.contains("frame-ancestors 'none'"));
         assert!(!p.contains("unsafe-eval") && !p.contains("form-action"));
-        assert_eq!(origin("http://Docspring-Dev.hs:5190/bucket").as_deref(), Some("http://docspring-dev.hs:5190"));
     }
 
     #[test]
     fn a_page_without_inline_scripts_has_no_policy() {
         assert!(policy_for(std::path::Path::new("/nonexistent/index.html"), None).is_err());
-        let dir = std::env::temp_dir().join(format!("visualci-csp-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("fleetlayer-csp-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let page = dir.join("index.html");
         std::fs::write(&page, "<html><script src=\"/assets/app.js\"></script></html>").unwrap();

@@ -48,7 +48,7 @@ async fn staff_see_sign_ups_and_emails_and_resolve_failures(app: Application) ->
     Ok(())
 }
 
-/// "What do you need from VisualCI?" becomes feedback of kind `request`, which staff read with the rest.
+/// "What do you need from Fleetlayer?" becomes feedback of kind `request`, which staff read with the rest.
 #[laravel::test]
 async fn requests_reach_staffs_feedback_list(app: Application) -> laravel::Result<()> {
     let grace =

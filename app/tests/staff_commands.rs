@@ -34,56 +34,20 @@ async fn user_set_staff_turns_staff_on_and_off(app: Application) -> laravel::Res
     Ok(())
 }
 
-/// Taking staff away revokes their admin connections (tokens and a code not yet exchanged), and only those.
+/// user:create makes a verified account (sign-ups are closed while the waitlist runs), staff if asked.
 #[laravel::test]
-async fn user_set_staff_false_revokes_admin_connections(app: Application) -> laravel::Result<()> {
-    let ada = person("Ada", "ada@example.com").await?;
-    let subject = ada.pid.to_string();
-    let row = |family: &str, n: &str, scope: &str| {
-        let (family, scope, access, refresh) =
-            (family.to_string(), scope.to_string(), format!("access-{n}"), format!("refresh-{n}"));
-        let subject = subject.clone();
-        async move {
-            db::query!(
-                "INSERT INTO oauth_tokens (family_id, client_key, client_id, subject, access_hash, refresh_hash, \
-                   resource, scope, created_at, access_expires_at, refresh_expires_at) \
-                 VALUES ({family}, 'k', 'c', {subject}, {access}, {refresh}, 'https://mcp.test/mcp', {scope}, 1, \
-                   9999999999999999, 9999999999999999)"
-            )
-            .insert()
-            .await
-        }
-    };
-    row("fam-admin", "1", "admin").await?;
-    row("fam-mcp", "2", "mcp").await?;
-    db::query!(
-        "INSERT INTO oauth_codes (code_hash, family_id, client_key, client_id, subject, redirect_uri, code_challenge, \
-           resource, scope, created_at, expires_at) \
-         VALUES ('code-1', 'fam-code', 'k', 'c', {subject}, 'http://127.0.0.1/cb', 'x', 'https://mcp.test/mcp/admin', \
-           'admin', 1, 9999999999999999)"
-    )
-    .insert()
-    .await?;
-    app.command("user:set-staff --email ada@example.com --staff true").await.assert_successful();
-    app.command("user:set-staff --email ada@example.com --staff false")
+async fn user_create_makes_a_verified_account(app: Application) -> laravel::Result<()> {
+    app.command("user:create --email ada@example.com --name Ada --staff")
         .await
         .assert_successful()
-        .assert_output_contains("2 admin connections revoked");
-    let revoked = |family: &'static str| async move {
-        let at: Option<Option<i64>> =
-            db::query!("SELECT revoked_at FROM oauth_families WHERE family_id = {family}").scalar().await?;
-        Ok::<bool, laravel::Error>(at.flatten().is_some())
-    };
-    assert!(revoked("fam-admin").await? && revoked("fam-code").await?, "the admin token and the pending code");
-    assert!(!revoked("fam-mcp").await?, "their mcp connection stays");
-    let token_revoked: Option<Option<i64>> =
-        db::query!("SELECT revoked_at FROM oauth_tokens WHERE family_id = 'fam-admin'").scalar().await?;
-    assert!(token_revoked.flatten().is_some());
-    // Again: nothing left to revoke
-    app.command("user:set-staff --email ada@example.com --staff false")
+        .assert_output_contains("ada@example.com: account made, staff");
+    let ada = User::query().filter(User::email.eq("ada@example.com")).first().await?.expect("made");
+    assert!(ada.staff, "{ada:?}");
+    app.command("user:create --email ada@example.com --name Ada")
         .await
         .assert_successful()
-        .assert_output_contains("0 admin connections revoked");
+        .assert_output_contains("ada@example.com has an account already");
+    app.command("user:create --email bob@example.com").await.assert_failed();
     Ok(())
 }
 
@@ -123,16 +87,16 @@ async fn org_add_member_adds_or_changes_a_role_as_staff(app: Application) -> lar
         .unwrap_or(0);
     assert_eq!(joined, 1, "told once, when they joined");
 
-    // A forge membership is taken over: the role changes and the source becomes staff, so the sync leaves it alone
+    // An invited membership is taken over: the role changes and the source becomes staff
     db::query!(
-        "INSERT INTO memberships (organization_id, user_id, role, source, synced_at, created_at, updated_at) \
-         VALUES ({acme_id}, {bea_id}, 'read', 'github', now(), now(), now())"
+        "INSERT INTO memberships (organization_id, user_id, role, source, created_at, updated_at) \
+         VALUES ({acme_id}, {bea_id}, 'read', 'invite', now(), now())"
     )
     .insert()
     .await?;
     app.command("org:add-member --org acme --user @beacodes --role admin").await.assert_successful();
     let m = membership(bea.id).await?.expect("a membership");
-    assert_eq!((m.role.as_str(), m.source.as_str(), m.synced_at.is_none()), ("admin", "staff", true));
+    assert_eq!((m.role.as_str(), m.source.as_str()), ("admin", "staff"));
 
     app.command("org:add-member --org acme --user ada@example.com --role owner")
         .await
@@ -173,14 +137,6 @@ async fn org_set_plan_puts_an_organization_on_a_plan(app: Application) -> larave
 #[laravel::test]
 async fn org_delete_deletes_only_an_empty_organization(app: Application) -> laravel::Result<()> {
     let ada = person("Ada", "ada@example.com").await?;
-    let busy = org("busy").await?;
-    create!(app::models::Project { pid: laravel::str::uuid7(), organization_id: busy.id, slug: "docs", name: "Docs" })
-        .await?;
-    app.command("org:delete --org busy")
-        .await
-        .assert_failed()
-        .assert_error_output_contains("busy has 1 projects; not deleting it");
-
     let paying = org("paying").await?;
     let paying_id = paying.id;
     db::query!("UPDATE organizations SET stripe_subscription_id = 'sub_1' WHERE id = {paying_id}").update().await?;
@@ -213,56 +169,5 @@ async fn org_delete_deletes_only_an_empty_organization(app: Application) -> lara
 #[laravel::test]
 async fn stripe_setup_needs_stripe(app: Application) -> laravel::Result<()> {
     app.command("stripe:setup").await.assert_failed().assert_error_output_contains("Stripe isn't configured");
-    Ok(())
-}
-
-/// github:link-installation records an installation as set up for an organization (the checklist then counts the
-/// App as installed there), refuses one set up elsewhere, and audits each run.
-#[laravel::test]
-async fn github_link_installation_links_audits_and_refuses_a_move(app: Application) -> laravel::Result<()> {
-    let ada = person("Ada", "ada@example.com").await?;
-    let acme = org("acme").await?;
-    let other = org("other").await?;
-    let link = "github:link-installation --installation 187 --org acme --account-id 320 --account-login Acme \
-                --account-type Organization --set-up-by ada@example.com --reason cutover";
-    for _ in 0..2 {
-        app.command(link)
-            .await
-            .assert_successful()
-            .assert_output_contains("installation 187 (Acme) is set up for acme");
-    }
-    let (org_id, set_up_by, login): (Option<i64>, Option<i64>, String) = {
-        let row = db::query!(
-            "SELECT organization_id, set_up_by, account_login FROM github_installations WHERE installation_id = '187'"
-        )
-        .select_one()
-        .await?
-        .unwrap();
-        (row.try_get("organization_id")?, row.try_get("set_up_by")?, row.try_get("account_login")?)
-    };
-    assert_eq!((org_id, set_up_by, login.as_str()), (Some(acme.id), Some(ada.id), "Acme"));
-    let audits: Option<i64> = db::query!(
-        "SELECT COUNT(*) FROM admin_audit WHERE tool = 'github:link-installation' AND reason = 'cutover' \
-           AND arguments->>'org' = 'acme' AND client = 'console' AND ok"
-    )
-    .scalar()
-    .await?;
-    assert_eq!(audits, Some(2));
-    let steps = app::auth::setup::state(acme.id, None).await?;
-    assert_eq!(steps["steps"][0], json!({ "key": "install_github_app", "done": true }));
-
-    app.command(&link.replace("--org acme", "--org other"))
-        .await
-        .assert_failed()
-        .assert_error_output_contains("installation 187 is set up for acme");
-    let other_id = other.id;
-    let moved: Option<i64> =
-        db::query!("SELECT COUNT(*) FROM github_installations WHERE organization_id = {other_id}").scalar().await?;
-    assert_eq!(moved, Some(0));
-    app.command(&link.replace("Organization", "Team")).await.assert_failed();
-    app.command(&link.replace("ada@example.com", "nobody"))
-        .await
-        .assert_failed()
-        .assert_error_output_contains("no user");
     Ok(())
 }

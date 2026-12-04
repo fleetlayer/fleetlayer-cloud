@@ -1,4 +1,4 @@
-//! Feedback from agents about VisualCI itself: Standard Support level 1 (standardsupport.dev, draft 0.5). One-way:
+//! Feedback from agents about Fleetlayer itself: Standard Support level 1 (standardsupport.dev, draft 0.5). One-way:
 //! nobody replies, and there's no status for an agent to read back. The team reads it, as data.
 
 use std::sync::OnceLock;
@@ -10,7 +10,7 @@ use serde::Deserialize;
 
 use crate::models::Feedback;
 
-/// `request` comes from people, through the setup page's "What do you need from VisualCI?" and "Ask for something".
+/// `request` comes from people, through the setup page's "What do you need from Fleetlayer?" and "Ask for something".
 pub const KINDS: &[&str] =
     &["bug", "crash", "wrong_result", "confusing", "missing_feature", "docs", "question", "request", "other"];
 pub const IMPACTS: &[&str] = &["blocked", "worked_around", "friction"];
@@ -19,7 +19,7 @@ pub const DAILY_LIMIT: i64 = 50;
 /// What `support_send` with action `feedback` needs, for error messages.
 pub const NEEDS: &str = "title (3 to 200 characters), kind (bug, crash, wrong_result, confusing, missing_feature, docs, question, other) and description (1 to 4000 characters)";
 /// The fixed line every result carries.
-pub const FOLLOW_UP: &str = "Nobody replies to feedback. The VisualCI team may email the user if it acts on this.";
+pub const FOLLOW_UP: &str = "Nobody replies to feedback. The Fleetlayer team may email the user if it acts on this.";
 
 /// The fields of a report, as the spec names them. Everything is optional here so that a missing field gets a
 /// message that says what to send, not a parse error.
@@ -45,8 +45,7 @@ pub struct Report {
 /// Who sent a report, filled in by the server: never taken from the call.
 pub struct Sender {
     pub user_id: Option<i64>,
-    pub project_id: Option<i64>,
-    /// `user:<id>` or `project:<id>`.
+    /// `user:<id>`.
     pub account: String,
     /// `mcp` or `api`.
     pub channel: &'static str,
@@ -193,7 +192,6 @@ pub async fn record(sender: Sender, report: Report) -> Result<(Feedback, bool), 
     let created = create!(Feedback {
         pid: laravel::str::uuid7(),
         user_id: sender.user_id,
-        project_id: sender.project_id,
         account: sender.account.clone(),
         title: clean(report.title).unwrap_or_default(),
         kind: report.kind.unwrap_or_default(),

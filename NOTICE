@@ -1,0 +1,12 @@
+Fleetlayer cloud
+
+This product began as a copy of VisualCI (https://github.com/DocSpring/visualci), licensed under the Apache License,
+Version 2.0, at commit b7f25189:
+
+  VisualCI
+  Copyright 2026 DocSpring, Inc.
+
+Files carried over from VisualCI and changed since say so in a comment near their top ("From VisualCI
+(Apache-2.0), changed: ..."). VisualCI's visual testing (the CLI, the renderer, projects, builds and snapshots, the
+MCP server) was removed; what remains is its Laravel Rust starter kit: accounts, organizations, billing, email,
+jobs, tests and CI.

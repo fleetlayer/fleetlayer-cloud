@@ -1,8 +1,7 @@
-//! Staff commands, run in a web pod (`visualci-app <command>`), ported from the Loco server's tasks with the same
-//! arguments and behaviour: make someone staff, add someone to an organization, put an organization on a plan, delete
-//! an empty organization, and set up the Stripe catalog; and link a GitHub App installation to an organization. Each
-//! refuses clearly (an error naming what's wrong) where the old task did, and running one again with the same
-//! arguments changes nothing more.
+//! Staff commands, run in a web pod (`fleetlayer-cloud <command>`): make an account, make someone staff, add someone
+//! to an organization, put an organization on a plan, delete an empty organization, and set up the Stripe catalog.
+//! Each refuses clearly (an error naming what's wrong), and running one again with the same arguments changes nothing
+//! more. From VisualCI (Apache-2.0, changed: `user:create` is new; the OAuth and GitHub App commands are gone).
 
 use laravel::console::{Console, clap, command};
 use laravel::db;
@@ -34,9 +33,55 @@ fn stripe_key(why: &str) -> laravel::Result<String> {
         .ok_or_else(|| refuse(why))
 }
 
-/// `user:set-staff --email <address> --staff <true|false>`: make a user staff, or not. Staff read every
-/// organization's data through the admin MCP server (`/mcp/admin`) and the staff pages. Only Nathan and DocSpring's own
-/// agents. Taking staff away also revokes their admin connections ([`revoke_admin_connections`]).
+/// `user:create --email <address> --name <name> [--staff]`: make an account while sign-ups are closed, such as the
+/// team's own. The address counts as verified: signing in with GitHub, with that address verified there, then finds
+/// this account. An account that exists already is left alone (and made staff, with `--staff`).
+#[derive(clap::Parser)]
+#[command(name = "user:create")]
+pub struct UserCreate {
+    /// The user's email address.
+    #[arg(long)]
+    email: String,
+    /// Their name.
+    #[arg(long)]
+    name: String,
+    /// Make them staff: they see the staff pages, the waitlist among them.
+    #[arg(long)]
+    staff: bool,
+}
+
+#[command]
+impl UserCreate {
+    async fn handle(self, console: &mut Console) -> laravel::Result<()> {
+        let email = self.email.trim().to_lowercase();
+        if !email.contains('@') || self.name.trim().is_empty() {
+            return Err(refuse("give an email address and a name"));
+        }
+        let existing: Option<i64> = db::query!("SELECT id FROM users WHERE lower(email) = {email}").scalar().await?;
+        let staff = self.staff;
+        if let Some(id) = existing {
+            if staff {
+                db::query!("UPDATE users SET staff = true, updated_at = now() WHERE id = {id}").update().await?;
+            }
+            console.line(format!("{email} has an account already{}", if staff { "; staff true" } else { "" }));
+            return Ok(());
+        }
+        let user = laravel::model::create!(User {
+            pid: laravel::str::uuid7(),
+            name: self.name.trim().to_string(),
+            email: email.clone(),
+            email_verified_at: Some(laravel::now()),
+            staff: staff,
+        })
+        .await?;
+        crate::auth::sign_in::SignedUp { user_id: user.id, via: "console".to_string() }.dispatch().await?;
+        console.line(format!("{email}: account made{}", if staff { ", staff" } else { "" }));
+        Ok(())
+    }
+}
+
+/// `user:set-staff --email <address> --staff <true|false>`: make a user staff, or not. Staff see the staff pages
+/// (sign-ups, the waitlist, the email outbox, feedback).
 #[derive(clap::Parser)]
 #[command(name = "user:set-staff")]
 pub struct UserSetStaff {
@@ -52,60 +97,21 @@ pub struct UserSetStaff {
 impl UserSetStaff {
     async fn handle(self, console: &mut Console) -> laravel::Result<()> {
         let (email, staff) = (self.email.trim().to_lowercase(), self.staff);
-        let updated: Option<(i64, String)> = db::query!(
-            "UPDATE users SET staff = {staff}, updated_at = now() WHERE lower(email) = {email} RETURNING id, pid::text"
+        let updated: Option<i64> = db::query!(
+            "UPDATE users SET staff = {staff}, updated_at = now() WHERE lower(email) = {email} RETURNING id"
         )
-        .select()
-        .await?
-        .first()
-        .map(|r| Ok::<_, laravel::Error>((r.try_get("id")?, r.try_get("pid")?)))
-        .transpose()?;
-        let Some((_, pid)) = updated else { return Err(refuse(format!("no user {}", self.email))) };
-        if staff {
-            console.line(format!("{}: staff true", self.email));
-        } else {
-            let revoked = revoke_admin_connections(&pid).await?;
-            console.line(format!("{}: staff false; {revoked} admin connections revoked", self.email));
+        .scalar()
+        .await?;
+        if updated.is_none() {
+            return Err(refuse(format!("no user {}", self.email)));
         }
+        console.line(format!("{}: staff {staff}", self.email));
         Ok(())
     }
 }
 
-/// Ends every OAuth connection of someone's that holds the `admin` scope (the admin MCP endpoint): its access and
-/// refresh tokens stop working, and a code not yet exchanged can't be. The endpoint also checks `users.staff` on
-/// every call; this makes the tokens themselves useless. Their other connections (`mcp`) are left alone. Returns
-/// how many connections it ended.
-///
-/// # Errors
-/// On a database error.
-pub async fn revoke_admin_connections(subject: &str) -> laravel::Result<u64> {
-    let now = laravel::now().timestamp().as_microsecond();
-    let families: Vec<String> = db::query!(
-        "SELECT family_id FROM oauth_tokens WHERE subject = {subject} AND ' ' || scope || ' ' LIKE '% admin %' \
-           AND revoked_at IS NULL \
-         UNION SELECT family_id FROM oauth_codes WHERE subject = {subject} AND ' ' || scope || ' ' LIKE '% admin %' \
-           AND used_at IS NULL AND NOT EXISTS (SELECT 1 FROM oauth_families f \
-             WHERE f.family_id = oauth_codes.family_id AND f.revoked_at IS NOT NULL)"
-    )
-    .select_as::<String>()
-    .await?;
-    for family in &families {
-        db::query!(
-            "INSERT INTO oauth_families (family_id, revoked_at) VALUES ({family}, {now}) \
-             ON CONFLICT (family_id) DO UPDATE SET revoked_at = COALESCE(oauth_families.revoked_at, excluded.revoked_at)"
-        )
-        .insert()
-        .await?;
-        db::query!("UPDATE oauth_tokens SET revoked_at = {now} WHERE family_id = {family} AND revoked_at IS NULL")
-            .update()
-            .await?;
-    }
-    Ok(families.len() as u64)
-}
-
 /// `org:add-member --org <slug> --user <email or forge login> [--role admin|member|read]`: add an existing user to an
-/// organization, or change their role there, as staff (`memberships.source = staff`, which the forge's sync never
-/// changes). For support: someone whose forge permission doesn't cover them. The role defaults to `member`. Someone new
+/// organization, or change their role there, as staff (`memberships.source = staff`). For support. The role defaults to `member`. Someone new
 /// to the organization is told, as an invitation's joiner is.
 #[derive(clap::Parser)]
 #[command(name = "org:add-member")]
@@ -150,7 +156,7 @@ impl OrgAddMember {
             MembershipChanged::now(org_id, user_id, Some(role)).dispatch().await?;
         } else {
             db::query!(
-                "UPDATE memberships SET role = {role_name}, source = 'staff', synced_at = NULL, updated_at = now() \
+                "UPDATE memberships SET role = {role_name}, source = 'staff', updated_at = now() \
                  WHERE organization_id = {org_id} AND user_id = {user_id}"
             )
             .update()
@@ -189,8 +195,8 @@ impl OrgSetPlan {
     }
 }
 
-/// `org:delete --org <slug>`: delete an empty organization (a test or a mistake) and its Stripe customer. It refuses
-/// an organization with projects, a subscription or any Stripe invoice: those have data or money attached and need a
+/// `org:delete --org <slug>`: delete an organization (a test or a mistake) and its Stripe customer. It refuses an
+/// organization with a subscription or any Stripe invoice: those have data or money attached and need a
 /// person's decision, not a command.
 #[derive(clap::Parser)]
 #[command(name = "org:delete")]
@@ -206,11 +212,6 @@ impl OrgDelete {
         let slug = &self.org;
         let org = organization(slug).await?;
         let id = org.id;
-        let projects: i64 =
-            db::query!("SELECT COUNT(*) FROM projects WHERE organization_id = {id}").scalar().await?.unwrap_or(0);
-        if projects > 0 {
-            return Err(refuse(format!("{slug} has {projects} projects; not deleting it")));
-        }
         if org.stripe_subscription_id.is_some() {
             return Err(refuse(format!("{slug} has a Stripe subscription; not deleting it")));
         }
@@ -237,7 +238,7 @@ impl OrgDelete {
     }
 }
 
-/// `stripe:setup`: create or update VisualCI's Stripe products, prices (Team monthly, the credit pack) and customer
+/// `stripe:setup`: create or update Fleetlayer's Stripe products, prices (Team monthly, the credit pack) and customer
 /// portal configuration. The app does the same the first time it needs them, so this is for checking a new Stripe
 /// account, or applying a price change before anyone pays.
 #[derive(clap::Parser)]
@@ -247,120 +248,12 @@ pub struct StripeSetup;
 #[command]
 impl StripeSetup {
     async fn handle(self, console: &mut Console) -> laravel::Result<()> {
-        let key = stripe_key("Stripe isn't configured (VISUALCI_STRIPE_SECRET_KEY)")?;
+        let key = stripe_key("Stripe isn't configured (FLEETLAYER_STRIPE_SECRET_KEY)")?;
         let catalog = stripe::ensure_catalog(&key).await?;
         console.line(format!(
             "Team price {}, credit pack price {}, portal configuration {}",
             catalog.team_price, catalog.pack_price, catalog.portal_configuration
         ));
-        Ok(())
-    }
-}
-
-/// `github:link-installation --installation <id> --org <slug> --account-id <id> --account-login <login>
-/// --account-type <Organization|User> [--set-up-by <email or GitHub login>] --reason "<why>"`: record that an
-/// installation of the GitHub App is set up for an organization, as setting it up in the app would, for an
-/// organization made by hand (production's docspring at cutover). The account is GitHub's (`gh api orgs/<login>` or
-/// `users/<login>` gives its `id`). It refuses an installation already set up for another organization, and writes an
-/// `admin_audit` row (client `console`). Running it again changes nothing more.
-#[derive(clap::Parser)]
-#[command(name = "github:link-installation")]
-pub struct GithubLinkInstallation {
-    /// GitHub's ID for the installation.
-    #[arg(long)]
-    installation: String,
-    /// The organization's slug.
-    #[arg(long)]
-    org: String,
-    /// GitHub's ID for the account the App is installed on.
-    #[arg(long)]
-    account_id: String,
-    /// The account's login.
-    #[arg(long)]
-    account_login: String,
-    /// `Organization` or `User`.
-    #[arg(long)]
-    account_type: String,
-    /// Who set it up: a user's email or GitHub login.
-    #[arg(long)]
-    set_up_by: Option<String>,
-    /// Why, for the audit log.
-    #[arg(long)]
-    reason: String,
-}
-
-#[command]
-impl GithubLinkInstallation {
-    async fn handle(self, console: &mut Console) -> laravel::Result<()> {
-        if !["Organization", "User"].contains(&self.account_type.as_str()) {
-            return Err(refuse("account-type must be Organization or User"));
-        }
-        let all_digits = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_digit());
-        if !all_digits(&self.installation) || !all_digits(&self.account_id) {
-            return Err(refuse("installation and account-id are GitHub's numeric IDs"));
-        }
-        if self.reason.trim().is_empty() {
-            return Err(refuse("give a reason"));
-        }
-        let org = organization(&self.org).await?;
-        let set_up_by: Option<i64> = match &self.set_up_by {
-            Some(who) => {
-                let who = who.to_lowercase();
-                let found: Option<Option<i64>> = db::query!(
-                    "SELECT COALESCE((SELECT user_id FROM identities WHERE forge = 'github' AND site = '' \
-                       AND lower(login) = {who} ORDER BY id LIMIT 1), \
-                     (SELECT id FROM users WHERE lower(email) = {who} LIMIT 1))"
-                )
-                .scalar()
-                .await?;
-                Some(found.flatten().ok_or_else(|| refuse(format!("no user with the email or GitHub login {who}")))?)
-            }
-            None => None,
-        };
-        let (id, account_id, login, kind, org_id) = (
-            self.installation.clone(),
-            self.account_id.clone(),
-            self.account_login.clone(),
-            self.account_type.clone(),
-            org.id,
-        );
-        let elsewhere: Option<String> = db::query!(
-            "SELECT o.slug FROM github_installations g JOIN organizations o ON o.id = g.organization_id \
-             WHERE g.installation_id = {id} AND g.organization_id <> {org_id}"
-        )
-        .scalar()
-        .await?;
-        if let Some(slug) = elsewhere {
-            return Err(refuse(format!("installation {id} is set up for {slug}: not moving it")));
-        }
-        let arguments = serde_json::json!({
-            "installation": id, "org": org.slug, "account_id": account_id, "account_login": login,
-            "account_type": kind, "set_up_by": self.set_up_by,
-        })
-        .to_string();
-        let reason = self.reason.clone();
-        db::transaction(async |_| {
-            db::query!(
-                "INSERT INTO github_installations (installation_id, account_id, account_login, account_type, \
-                   organization_id, set_up_by) \
-                 VALUES ({id}, {account_id}, {login}, {kind}, {org_id}, {set_up_by}) \
-                 ON CONFLICT (installation_id) DO UPDATE SET organization_id = EXCLUDED.organization_id, \
-                   set_up_by = COALESCE(github_installations.set_up_by, EXCLUDED.set_up_by), \
-                   account_id = EXCLUDED.account_id, account_login = EXCLUDED.account_login, \
-                   account_type = EXCLUDED.account_type, deleted_at = NULL, updated_at = now()"
-            )
-            .insert()
-            .await?;
-            db::query!(
-                "INSERT INTO admin_audit (user_id, client, agent, tool, arguments, reason, ok) \
-                 VALUES (NULL, 'console', NULL, 'github:link-installation', {arguments}::jsonb, {reason}, true)"
-            )
-            .insert()
-            .await?;
-            Ok(())
-        })
-        .await?;
-        console.line(format!("installation {} ({}) is set up for {}", self.installation, self.account_login, org.slug));
         Ok(())
     }
 }

@@ -1,4 +1,0 @@
-{
-  "description": "x: kind must be one of [\"document\", \"image\", \"text\"]",
-  "error": "Bad Request"
-}

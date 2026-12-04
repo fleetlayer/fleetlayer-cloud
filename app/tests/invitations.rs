@@ -1,5 +1,5 @@
 //! Invitations wait for their invitee to accept; only admins invite and manage members; an organization keeps an
-//! admin; the forge's memberships stay the forge's; invitation emails are limited per day.
+//! admin; invitation emails are limited per day.
 
 use app::models::User;
 use laravel::db;
@@ -113,7 +113,7 @@ async fn only_admins_invite_and_an_invitation_never_lowers_a_role(app: Applicati
     let member = person("Ada", "ada@example.com").await?;
     let outsider = person("Eve", "eve@example.com").await?;
     join(acme, &admin, "admin", "created").await?;
-    join(acme, &member, "member", "github").await?;
+    join(acme, &member, "member", "invite").await?;
     for (who, status) in [(&member, 403), (&outsider, 404)] {
         app.post("/api/ui/orgs/acme/invitations")
             .acting_as(who)
@@ -168,21 +168,13 @@ async fn admins_manage_members_and_the_organization_keeps_an_admin(app: Applicat
     let acme = org("acme").await?;
     let admin = person("Grace", "grace@example.com").await?;
     let ada = person("Ada", "ada@example.com").await?;
-    let forge = person("Linus", "linus@example.com").await?;
     join(acme, &admin, "admin", "created").await?;
     join(acme, &ada, "member", "invite").await?;
-    join(acme, &forge, "member", "github").await?;
 
     app.patch(format!("/api/ui/orgs/acme/members/{}", admin.pid))
         .acting_as(&admin)
         .header("sec-fetch-site", "same-origin")
         .json(json!({ "role": "member" }))
-        .await
-        .assert_status(422);
-    app.patch(format!("/api/ui/orgs/acme/members/{}", forge.pid))
-        .acting_as(&admin)
-        .header("sec-fetch-site", "same-origin")
-        .json(json!({ "role": "read" }))
         .await
         .assert_status(422);
     app.patch(format!("/api/ui/orgs/acme/members/{}", ada.pid))

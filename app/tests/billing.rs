@@ -14,7 +14,7 @@ use sha2::Sha256;
 const SECRET: &str = "whsec_test";
 
 fn stripe() -> Application {
-    app::testing::configure().with_env("VISUALCI_STRIPE_WEBHOOK_SECRET", SECRET).create()
+    app::testing::configure().with_env("FLEETLAYER_STRIPE_WEBHOOK_SECRET", SECRET).create()
 }
 
 fn signed(body: &str, t: i64) -> String {
@@ -107,7 +107,10 @@ async fn a_paid_pack_is_credited_once(app: Application) -> laravel::Result<()> {
 
 fn with_stripe_key() -> Application {
     app::testing::configure()
-        .with_envs([("VISUALCI_STRIPE_SECRET_KEY", "sk_test_x"), ("VISUALCI_APP_URL", "https://app.visualci.test")])
+        .with_envs([
+            ("FLEETLAYER_STRIPE_SECRET_KEY", "sk_test_x"),
+            ("FLEETLAYER_APP_URL", "https://app.fleetlayer.test"),
+        ])
         .create()
 }
 
@@ -166,7 +169,7 @@ fn production_never_runs_on_a_test_key() {
 
 fn stripe_test_key() -> Application {
     app::testing::configure()
-        .with_envs([("VISUALCI_STRIPE_WEBHOOK_SECRET", SECRET), ("VISUALCI_STRIPE_SECRET_KEY", "sk_test_x")])
+        .with_envs([("FLEETLAYER_STRIPE_WEBHOOK_SECRET", SECRET), ("FLEETLAYER_STRIPE_SECRET_KEY", "sk_test_x")])
         .create()
 }
 

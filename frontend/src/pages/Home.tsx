@@ -1,37 +1,33 @@
+// From VisualCI (Apache-2.0), changed: no landing page; the server shows the waitlist at `/` to visitors without a session.
 import { Navigate, getRouteApi } from '@tanstack/react-router'
 import { useEffect } from 'react'
 import { useMe } from '../api/hooks'
 import { AppShell } from '../components/AppShell'
 import { Spinner } from '../components/ui'
-import { leaveFor, onAppHost, siteUrl } from '../lib/hosts'
-import { Landing } from './Landing'
+import { leaveFor } from '../lib/hosts'
 import { OrgsPage } from './OrgsPage'
 
 const route = getRouteApi('/')
 
 /**
- * `/` is the landing page when signed out, on the site's host or a single-origin server (never on the app's own host).
- * Signed in with one organization, it goes straight to that organization (where setup starts), replacing this entry so
- * Back doesn't bounce; with several, or `?all=1`, it lists them.
+ * `/` signed in: with one organization, straight to it, replacing this entry so Back doesn't bounce; with several, or
+ * `?all=1`, the list. Signed out, the server answers `/` with its waitlist page, so the app only sees that when a
+ * session ended while the page was open: it reloads `/` for the server's page.
  */
 export function Home() {
   const me = useMe()
   const { all } = route.useSearch()
-  // Signed out on the app's own host: the site. The landing page shows only on the site (and on a single-origin dev
-  // server or self-hosted install); the server sends a signed-out `/` there too, so this is only for a session that
-  // ended while the page was open.
-  const leave = !me.isPending && !me.data && onAppHost()
+  const signedOut = !me.isPending && !me.data
   useEffect(() => {
-    if (leave) leaveFor(siteUrl('/'))
-  }, [leave])
-  if (me.isPending || leave) {
+    if (signedOut) leaveFor('/')
+  }, [signedOut])
+  if (me.isPending || !me.data) {
     return (
       <div className="splash">
         <Spinner />
       </div>
     )
   }
-  if (!me.data) return <Landing />
   if (me.data.organizations.length === 1 && !all) {
     return <Navigate to="/$org" params={{ org: me.data.organizations[0].slug }} replace />
   }

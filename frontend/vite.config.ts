@@ -1,36 +1,22 @@
+// From VisualCI (Apache-2.0), changed: the app's page only (no landing page, docs or prerendering).
 import { defineConfig, loadEnv } from 'vite'
 import react from '@vitejs/plugin-react'
 import { analytics } from './analytics'
-import { hasBlog } from './scripts/has-blog.mjs'
-import { buildHosts } from './scripts/hosts.mjs'
 
-// The app (app/) listens on `SERVER_PORT`, so this proxy reads the same
-// variable (5250, VisualCI's development port, when it isn't set). Hardcoding
+// The app (app/) listens on `SERVER_PORT`, so this proxy reads the same variable (5250 when it isn't set). Hardcoding
 // it would silently send every request to 5250 the moment anyone overrides it.
 //
-// `loadEnv` is Vite's own reader; the empty prefix takes shell variables too.
-// It is used here for the dev server and the analytics switch only: nothing is exposed to the client.
-export default defineConfig(({ mode, isSsrBuild }) => {
+// `loadEnv` is Vite's own reader; the empty prefix takes shell variables too. It is used here for the dev server and
+// the analytics switch only: nothing is exposed to the client.
+export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, '..', '')
   const backend = `http://127.0.0.1:${env.SERVER_PORT || '5250'}`
 
   return {
-    plugins: [react(), analytics(env.VISUALCI_ANALYTICS === '1')],
-    define: {
-      __VISUALCI_BLOG__: JSON.stringify(hasBlog(env.VISUALCI_BLOG_DRAFTS === '1')),
-      // The hosts the server-rendered site links to (scripts/hosts.mjs); the browser reads the meta tags instead
-      __VISUALCI_HOSTS__: JSON.stringify(buildHosts(env)),
-    },
-    // Three pages: the app (index.html), the landing page (landing.html) and the docs template (docs.html), which
-    // scripts/prerender.mjs fills with server-rendered HTML. The SSR build (`vite build --ssr`) has one entry for each
-    // prerendered page.
+    plugins: [react(), analytics(env.FLEETLAYER_ANALYTICS === '1')],
     build: {
-      ...(isSsrBuild ? {} : { outDir: 'dist' }),
-      rollupOptions: {
-        input: isSsrBuild
-          ? ({ 'landing-server': 'src/landing-server.tsx', 'docs-server': 'src/docs-server.tsx' } as Record<string, string>)
-          : ({ main: 'index.html', landing: 'landing.html', docs: 'docs.html' } as Record<string, string>),
-      },
+      outDir: 'dist',
+      rollupOptions: { input: { main: 'index.html' } },
     },
     server: {
       port: Number(env.VITE_PORT || 5173),
@@ -41,10 +27,7 @@ export default defineConfig(({ mode, isSsrBuild }) => {
         '/api': backend,
         '/auth': backend,
         '/status': backend,
-        '/g/': backend,
-        // Images from MinIO for a browser on another machine (the server's VISUALCI_S3_PUBLIC_ENDPOINT is this origin): the
-        // bucket's path goes to MinIO with the Host header kept, since presigned URLs are signed for this host.
-        [`/${env.VISUALCI_S3_BUCKET || 'visualci-development'}/`]: { target: env.VISUALCI_S3_ENDPOINT || 'http://127.0.0.1:59000', changeOrigin: false },
+        '/staff/waitlist.csv': backend,
       },
     },
   }

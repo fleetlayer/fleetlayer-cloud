@@ -1,8 +1,7 @@
-//! Invitations and members (sc-8900, the auth side), ported from today's server. An admin invites someone by email
-//! or GitHub login; the invitation waits for its invitee to accept or decline it in the app, whether or not they
-//! already have an account, so nobody joins an organization, or shows among its members, without saying so. Admins
-//! change members' roles or remove them, except where the forge decides the membership, and an organization always
-//! keeps an admin.
+//! Invitations and members. An admin invites someone by email or GitHub login; the invitation waits for its invitee
+//! to accept or decline it in the app, whether or not they already have an account, so nobody joins an organization,
+//! or shows among its members, without saying so. Admins change members' roles or remove them, and an organization
+//! always keeps an admin. From VisualCI (Apache-2.0, changed: no memberships follow repository permissions).
 
 use laravel::auth::Authenticated;
 use laravel::db;
@@ -27,7 +26,7 @@ pub fn routes(route: &mut Router) {
 }
 
 /// Invitation emails an organization may send in a day, and one address may receive from all organizations: inviting,
-/// withdrawing and inviting again would otherwise send mail without end, from VisualCI's own domain.
+/// withdrawing and inviting again would otherwise send mail without end, from our own domain.
 pub const DAILY_PER_ORGANIZATION: i64 = 50;
 pub const DAILY_PER_RECIPIENT: i64 = 3;
 
@@ -64,8 +63,7 @@ impl Invitee {
         }
     }
 
-    /// The account it's for when one exists already: a verified email, or a login on github.com or gitlab.com (a
-    /// self-managed instance's logins are its own).
+    /// The account it's for when one exists already: a verified email, or a login on github.com.
     ///
     /// # Errors
     /// On a database error.
@@ -200,7 +198,6 @@ pub async fn members_json(org_id: i64, with_emails: bool) -> laravel::Result<Vec
            'identities', COALESCE((SELECT json_agg(json_build_object('forge', forge, 'login', login) ORDER BY id) \
               FROM identities WHERE user_id = u.id), '[]'::json), \
            'role', m.role, 'source', m.source, \
-           'synced_at', to_char(m.synced_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), \
            'since', to_char(m.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'))::text AS j \
          FROM memberships m JOIN users u ON u.id = m.user_id WHERE m.organization_id = {org_id} \
          ORDER BY CASE m.role WHEN 'admin' THEN 0 WHEN 'member' THEN 1 ELSE 2 END, u.name"
@@ -357,8 +354,7 @@ pub async fn invite_to(org_id: i64, by: &User, invitee: &str, role: &str) -> lar
 }
 
 /// `POST /api/ui/invitations/{id}/accept`: join with its role, or keep a higher one already held (an invitation
-/// never lowers a role: otherwise an admin could demote the last admin, or take a forge-derived membership out of the
-/// forge's hands by inviting downwards).
+/// never lowers a role: otherwise an admin could demote the last admin by inviting downwards).
 pub async fn accept(
     Authenticated(user): Authenticated<User>,
     Params(id): Params<String>,
@@ -367,12 +363,10 @@ pub async fn accept(
     let (user_id, role_name) = (user.id, role.as_str());
     let joined = db::transaction(async |tx| {
         // Still pending? Withdrawn meanwhile, or accepted by a double click: nothing to do.
-        let pending: Option<i64> = db::query!(
-            tx,
-            "SELECT id FROM invitations WHERE id = {invitation} AND accepted_at IS NULL FOR UPDATE"
-        )
-        .scalar()
-        .await?;
+        let pending: Option<i64> =
+            db::query!(tx, "SELECT id FROM invitations WHERE id = {invitation} AND accepted_at IS NULL FOR UPDATE")
+                .scalar()
+                .await?;
         if pending.is_none() {
             return Ok(None);
         }
@@ -396,7 +390,7 @@ pub async fn accept(
             Some(r) if r < role => {
                 db::query!(
                     tx,
-                    "UPDATE memberships SET role = {role_name}, source = 'invite', synced_at = NULL, updated_at = now() \
+                    "UPDATE memberships SET role = {role_name}, source = 'invite', updated_at = now() \
                      WHERE organization_id = {org_id} AND user_id = {user_id}"
                 )
                 .update()
@@ -449,25 +443,17 @@ pub async fn withdraw(
     Ok(Json(json!({ "ok": true })))
 }
 
-/// The membership of user `pid` in an organization the person administers: its organization and user IDs. A
-/// membership the forge decides can't be changed here.
+/// The membership of user `pid` in an organization the person administers: its organization and user IDs.
 async fn managed(user: &User, org: &str, pid: &str) -> laravel::Result<(i64, i64)> {
     let (org_id, _) = admin_org(user, org, "manage members").await?;
     let pid = uuid(pid)?;
     let row = db::query!(
-        "SELECT m.user_id, m.source FROM memberships m JOIN users u ON u.id = m.user_id \
+        "SELECT m.user_id FROM memberships m JOIN users u ON u.id = m.user_id \
          WHERE m.organization_id = {org_id} AND u.pid = {pid}::uuid"
     )
     .select_one()
     .await?
     .ok_or_else(|| laravel::abort(404))?;
-    let source: String = row.try_get("source")?;
-    if let Some(forge) = ForgeKind::parse(&source) {
-        return Err(laravel::abort_with(
-            422,
-            format!("this access comes from {}: change their permission on the repository there", forge.label()),
-        ));
-    }
     Ok((org_id, row.try_get("user_id")?))
 }
 

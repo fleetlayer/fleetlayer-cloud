@@ -1,20 +1,18 @@
 #!/usr/bin/env python3
-"""Rewrite the visualci kustomization's commit line and image digests: set_digests.py <file> <commit> <app> <renderer>.
+"""Rewrite the fleetlayer-cloud kustomization's commit line and image digest: set_digests.py <file> <commit> <app>.
 
-The app is visualci-app, the Laravel Rust app in app/ (since the sc-8900 cutover)."""
+From VisualCI (Apache-2.0), changed: one image."""
 import re
 import sys
 
-path, commit, app, renderer = sys.argv[1:5]
-for d in (app, renderer):
-    if not d.startswith("sha256:"):
-        sys.exit(f"not a digest: {d!r}")
+path, commit, app = sys.argv[1:4]
+if not app.startswith("sha256:"):
+    sys.exit(f"not a digest: {app!r}")
 text = open(path).read()
-text = re.sub(r"^# visualci commit: [0-9a-f]{40}$", f"# visualci commit: {commit}", text, flags=re.M)
-for name, digest in (("visualci-app", app), ("visualci-renderer", renderer)):
-    text, n = re.subn(
-        rf"(- name: ghcr\.io/docspring/{name}\n\s+digest: )sha256:[0-9a-f]+", rf"\g<1>{digest}", text
-    )
-    if n != 1:
-        sys.exit(f"{path}: no digest line for {name}")
+text = re.sub(r"^# fleetlayer-cloud commit: [0-9a-f]{40}$", f"# fleetlayer-cloud commit: {commit}", text, flags=re.M)
+text, n = re.subn(
+    r"(- name: ghcr\.io/fleetlayer/fleetlayer-cloud\n\s+digest: )sha256:[0-9a-f]+", rf"\g<1>{app}", text
+)
+if n != 1:
+    sys.exit(f"{path}: no digest line for fleetlayer-cloud")
 open(path, "w").write(text)

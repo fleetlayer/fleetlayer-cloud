@@ -5,6 +5,7 @@ import { useCreateOrg, useMe } from '../api/hooks'
 import { CreateForm } from '../components/CreateForm'
 import { HeardAboutCard } from '../components/HeardAboutCard'
 import { Button } from '../components/ui'
+import { appHost } from '../lib/hosts'
 
 export function OrgsPage() {
   const me = useMe().data!
@@ -58,7 +59,7 @@ export function OrgsPage() {
             idPrefix="org"
             submitLabel="Create organization"
             namePlaceholder="Northwind Labs"
-            slugPrefix="app.visualci.com/"
+            slugPrefix={`${appHost()}/`}
             pending={create.isPending}
             error={create.error}
             onCancel={orgs.length > 0 ? () => setCreating(false) : undefined}

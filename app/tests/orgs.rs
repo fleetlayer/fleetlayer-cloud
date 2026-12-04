@@ -46,7 +46,6 @@ async fn members_see_the_organizations_page(app: Application) -> laravel::Result
     let org = fixtures::organization("acme").await?;
     fixtures::member(&org, &ada, "admin").await?;
     fixtures::member(&org, &bob, "member").await?;
-    fixtures::project(&org, "web").await?;
     let org_id = org.id;
     db::query!("UPDATE organizations SET billing_email = 'billing@acme.test' WHERE id = {org_id}").update().await?;
 
@@ -54,11 +53,7 @@ async fn members_see_the_organizations_page(app: Application) -> laravel::Result
     page.assert_ok()
         .assert_json_path("slug", "acme")
         .assert_json_path("role", "admin")
-        .assert_json_path("billing_email", "billing@acme.test")
-        .assert_json_path("projects.0.slug", "web")
-        .assert_json_path("projects.0.last_build", json!(null))
-        .assert_json_path("usage_by_project.0.project", "web")
-        .assert_json_path("gitlab_instances_enabled", false);
+        .assert_json_path("billing_email", "billing@acme.test");
     assert_eq!(page.json()["members"].as_array().map(Vec::len), Some(2));
     assert!(page.json()["usage"]["plan"]["name"].is_string(), "{}", page.json()["usage"]);
 

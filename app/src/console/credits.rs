@@ -11,7 +11,7 @@ use crate::domain::credit_overrides::{self, Actor, Change};
 /// `credit_override_audit` as `console`, with the reason. Setting the same values again records it again and changes
 /// nothing else.
 ///
-/// `visualci-app org:set-credits --org acme --credits 3000000 --until 2027-06-01 --label "Open source sponsorship"
+/// `fleetlayer-cloud org:set-credits --org acme --credits 3000000 --until 2027-06-01 --label "Open source sponsorship"
 /// --reason "big open source project, agreed with marketing"`
 #[derive(clap::Parser)]
 #[command(name = "org:set-credits")]
@@ -71,7 +71,7 @@ impl OrgSetCredits {
 }
 
 /// `credits:override-reminders`, daily: email the admins of organizations whose credit override ends within a week,
-/// once per end date ([`credit_overrides::remind`]). Pushes its result to `VISUALCI_CREDIT_OVERRIDES_HEARTBEAT_URL`
+/// once per end date ([`credit_overrides::remind`]). Pushes its result to `FLEETLAYER_CREDIT_OVERRIDES_HEARTBEAT_URL`
 /// (and `_TOKEN`): Gatus alerts on a failed run and on a day with no run.
 #[derive(clap::Parser)]
 #[command(name = "credits:override-reminders")]

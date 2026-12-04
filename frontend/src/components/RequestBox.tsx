@@ -1,10 +1,11 @@
+// From VisualCI (Apache-2.0), changed: Fleetlayer's wording.
 import { useId, useState } from 'react'
 import { useSendRequest } from '../api/hooks'
 import { errorMessage } from '../api/client'
 import { Button } from './ui'
 
-/** "What do you need from VisualCI?": a plain text box the team reads and answers by email. */
-export function RequestBox({ title = 'What do you need from VisualCI?' }: { title?: string }) {
+/** "What do you need from Fleetlayer?": a plain text box the team reads and answers by email. */
+export function RequestBox({ title = 'What do you need from Fleetlayer?' }: { title?: string }) {
   const id = useId()
   const send = useSendRequest()
   const [text, setText] = useState('')
@@ -27,7 +28,7 @@ export function RequestBox({ title = 'What do you need from VisualCI?' }: { titl
       <h3>
         <label htmlFor={id}>{title}</label>
       </h3>
-      <p className="muted">Your CI, your test tools, anything missing. We’ll work with you and build it.</p>
+      <p className="muted">Your agents, your tools, anything missing. We’ll work with you and build it.</p>
       <textarea id={id} className="input" rows={3} value={text} onChange={(e) => setText(e.target.value)} />
       {send.isError && <p className="field-error">{errorMessage(send.error)}</p>}
       <div className="request-actions">

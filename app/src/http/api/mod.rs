@@ -1,30 +1,20 @@
-//! The REST API, under `/api` (`/api/v1/...`): the CLI's and client libraries'. Answers and errors keep today's JSON
-//! (the golden files in tests/golden): errors are `{"error": <kind>, "description": <message>}`, and an unreadable body
-//! is a 422 `{"error": "invalid body: …"}`.
+//! The REST API, under `/api` (`/api/v1/...`), for scripts and agents with a personal token. Errors are
+//! `{"error": <kind>, "description": <message>}`, and an unreadable body is a 422 `{"error": "invalid body: …"}`. From
+//! VisualCI (Apache-2.0, changed: the builds API is gone).
 
-pub mod builds;
-pub mod downloads;
 pub mod support;
 
-use axum::extract::FromRequestParts;
 use axum::http::StatusCode;
-use axum::http::request::Parts;
 use laravel::prelude::*;
 use serde_json::json;
 
-use crate::auth::{Principal, Role};
-use crate::models::{Organization, Project};
-
 pub fn routes(route: &mut Router) {
     route.get("/v1/version", async || {
-        Json(json!({ "visualci": env!("CARGO_PKG_VERSION"), "laravel": laravel::VERSION }))
+        Json(json!({ "fleetlayer_cloud": env!("CARGO_PKG_VERSION"), "laravel": laravel::VERSION }))
     });
     route.get("/v1/whoami", crate::auth::whoami);
-    builds::routes(route);
     route.post("/v1/support/feedback", support::feedback);
-    downloads::routes(route);
     crate::auth::device::api_routes(route);
-    super::live::api_routes(route);
     route.fallback(async || laravel::abort(404));
 }
 
@@ -81,7 +71,7 @@ impl ApiError {
             tracing::warn!("API request: every database connection is busy");
             return Self {
                 status: StatusCode::SERVICE_UNAVAILABLE,
-                body: json!({ "error": "busy", "description": "VisualCI is busy right now: retry in a few seconds." }),
+                body: json!({ "error": "busy", "description": "Fleetlayer is busy right now: retry in a few seconds." }),
             };
         }
         tracing::error!(error = %e, "API request failed");
@@ -95,16 +85,6 @@ impl ApiError {
 impl From<laravel::Error> for ApiError {
     fn from(e: laravel::Error) -> Self {
         Self::server(&e)
-    }
-}
-
-impl From<Result<crate::domain::builds::Invalid, laravel::Error>> for ApiError {
-    fn from(e: Result<crate::domain::builds::Invalid, laravel::Error>) -> Self {
-        match e {
-            Ok(crate::domain::builds::Invalid::Message(m)) => Self::bad_request(m),
-            Ok(crate::domain::builds::Invalid::Conflict(m)) => Self::conflict(m),
-            Err(e) => Self::server(&e),
-        }
     }
 }
 
@@ -130,73 +110,4 @@ impl<T: serde::de::DeserializeOwned, S: Send + Sync> axum::extract::FromRequest<
         let bytes = axum::body::Bytes::from_request(request, state).await.map_err(|e| e.into_response())?;
         serde_json::from_slice(&bytes).map(Body).map_err(|e| ApiError::unreadable(&e).into_response())
     }
-}
-
-/// The header that names the project (`org/project`) when the token is a person's rather than a project's.
-pub const PROJECT_HEADER: &str = "x-visualci-project";
-
-/// The project a CI request is for: a project token's own, or for a personal token the project the
-/// `X-VisualCI-Project` header names, when its person may send builds there (member or admin).
-pub struct ApiProject {
-    pub project: Project,
-    pub organization: Organization,
-    pub principal: Principal,
-}
-
-impl<S: Send + Sync> FromRequestParts<S> for ApiProject {
-    type Rejection = ApiError;
-
-    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
-        let token = parts
-            .headers
-            .get(axum::http::header::AUTHORIZATION)
-            .and_then(|v| v.to_str().ok())
-            .and_then(|v| v.strip_prefix("Bearer "))
-            .map(str::trim)
-            .unwrap_or_default()
-            .to_string();
-        let principal = Principal::from_request_parts(parts, state).await.map_err(|_| {
-            ApiError::unauthorized(if token.is_empty() {
-                "missing project token"
-            } else if token.starts_with("vcu_") {
-                "invalid personal access token"
-            } else {
-                "invalid project token"
-            })
-        })?;
-        let project = match &principal {
-            Principal::Project { project_id, .. } => {
-                Project::find(*project_id).await?.ok_or_else(ApiError::not_found)?
-            }
-            Principal::User { .. } => {
-                let named = parts.headers.get(PROJECT_HEADER).and_then(|v| v.to_str().ok()).ok_or_else(|| {
-                    ApiError::bad_request(
-                        "a personal access token needs the project: set `project: org/project` in visualci.yml or \
-                         pass --project",
-                    )
-                })?;
-                let (org, slug) =
-                    named.split_once('/').ok_or_else(|| ApiError::bad_request("the project is org/project"))?;
-                let project = project_by_slugs(org, slug).await?.ok_or_else(ApiError::not_found)?;
-                match principal.role_in(&project).await? {
-                    Some(role) if role >= Role::Member => project,
-                    Some(_) => return Err(ApiError::unauthorized("read-only members can't send builds")),
-                    None => return Err(ApiError::not_found()),
-                }
-            }
-        };
-        let organization = Organization::find(project.organization_id).await?.ok_or_else(ApiError::not_found)?;
-        Ok(Self { project, organization, principal })
-    }
-}
-
-/// A project by its organization's slug and its own.
-///
-/// # Errors
-/// On a database error.
-pub async fn project_by_slugs(org: &str, slug: &str) -> laravel::Result<Option<Project>> {
-    let Some(organization) = Organization::query().filter(Organization::slug.eq(org)).first().await? else {
-        return Ok(None);
-    };
-    Project::query().filter(Project::organization_id.eq(organization.id) & Project::slug.eq(slug)).first().await
 }

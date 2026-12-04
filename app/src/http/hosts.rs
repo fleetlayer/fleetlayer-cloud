@@ -1,17 +1,14 @@
-//! Routing by hostname, ported from today's server (sc-8900). One server answers for the app, API and MCP hosts, and
-//! each serves only its own paths:
+//! Routing by hostname. One server answers for the app and API hosts, and each serves only its own paths. From
+//! VisualCI (Apache-2.0, changed: no MCP host).
 //!
-//! - the app (`app.visualci.com`): the React app, sign-in and the app's own `/api/ui` calls.
-//! - the API (`api.visualci.com`): `/api/v1` for the CLI and clients, the webhooks and `/status`.
-//! - the MCP server (`mcp.visualci.com`): `/mcp` and the OAuth endpoints MCP clients call.
+//! - the app (`app.fleetlayer.ai`): the waitlist, the React app, sign-in and the app's own `/api/ui` calls.
+//! - the API (`api.fleetlayer.ai`): `/api/v1` for the CLI and clients, the webhooks and `/status`.
 //!
-//! The site (`visualci.com`) is a static Cloudflare Worker; a request for it that reaches the server anyway gets a 404,
-//! and so does any path a host doesn't serve. The app's `/` sends a signed-out visitor to the site (`app_shell`, which
-//! reads the session). `/up` answers on every host.
+//! The site (`fleetlayer.ai`) is static and hosted elsewhere; a request for it that reaches the server anyway gets a
+//! 404, and so does any path a host doesn't serve. `/up` answers on every host.
 //!
-//! In production, a request for any other host (a pod's own address for probes, the cluster-internal address the
-//! renderers use) reaches only `/up` and the renderers' `/internal` paths. Elsewhere (a dev server) it gets every path,
-//! and so does everything when the hosts aren't configured.
+//! In production, a request for any other host (a pod's own address for probes) reaches only `/up`. Elsewhere (a dev
+//! server) it gets every path, and so does everything when the hosts aren't configured.
 
 use laravel::config::Section;
 use laravel::http::{Next, Request, Response, middleware};
@@ -23,7 +20,6 @@ pub enum Host {
     Site,
     App,
     Api,
-    Mcp,
 }
 
 /// A URL's host name, lowercased.
@@ -36,10 +32,10 @@ fn name_of(url: &str) -> Option<String> {
 }
 
 impl HostUrls {
-    /// Which of the four hosts a request's host name is, when they're all configured.
+    /// Which of the three hosts a request's host name is, when they're all configured.
     #[must_use]
     pub fn classify(&self, name: &str) -> Option<Host> {
-        let all = [(Host::Site, &self.site), (Host::App, &self.app), (Host::Api, &self.api), (Host::Mcp, &self.mcp)];
+        let all = [(Host::Site, &self.site), (Host::App, &self.app), (Host::Api, &self.api)];
         if all.iter().any(|(_, url)| url.is_none()) {
             return None;
         }
@@ -52,7 +48,7 @@ impl HostUrls {
         self.site.as_deref().unwrap_or("").trim_end_matches('/')
     }
 
-    /// The web app's address for links in emails and redirects: `VISUALCI_APP_URL`, else `http://localhost`.
+    /// The web app's address for links in emails and redirects: `FLEETLAYER_APP_URL`, else `http://localhost`.
     #[must_use]
     pub fn app_url(&self) -> &str {
         self.app.as_deref().filter(|u| !u.trim().is_empty()).unwrap_or("http://localhost").trim_end_matches('/')
@@ -63,16 +59,8 @@ fn under(path: &str, prefix: &str) -> bool {
     path == prefix || path.strip_prefix(prefix).is_some_and(|rest| rest.starts_with('/'))
 }
 
-/// The OAuth paths an MCP client calls itself, on the MCP host. The authorization endpoint, `/oauth/authorize`, is the
-/// app's.
-fn is_oauth_server_path(path: &str) -> bool {
-    under(path, "/.well-known/oauth-authorization-server")
-        || under(path, "/.well-known/oauth-protected-resource")
-        || matches!(path, "/oauth/register" | "/oauth/token" | "/oauth/revoke" | "/oauth/introspect")
-}
-
 fn is_site_path(path: &str) -> bool {
-    path == "/" || under(path, "/docs") || matches!(path, "/llms.txt" | "/llms-full.txt" | "/install.sh")
+    under(path, "/docs") || matches!(path, "/llms.txt" | "/llms-full.txt" | "/install.sh")
 }
 
 /// Whether `host` serves `path`.
@@ -82,17 +70,14 @@ pub fn serves(host: Host, path: &str) -> bool {
     match host {
         Host::Site => false,
         Host::Api => health || under(path, "/api/v1") || under(path, "/webhooks") || path == "/status",
-        Host::Mcp => health || under(path, "/mcp") || is_oauth_server_path(path),
         // The app's client-side routes (`/account`, `/<org>/...`) can be any path, so the app serves everything that
         // isn't another host's.
         Host::App => {
             path == "/"
                 || !(is_site_path(path)
-                    || is_oauth_server_path(path)
                     || under(path, "/api/v1")
                     || under(path, "/webhooks")
                     || under(path, "/internal")
-                    || under(path, "/mcp")
                     || path == "/status")
         }
     }
@@ -127,30 +112,26 @@ pub fn normalized(path: &str) -> String {
     if out.is_empty() { "/".to_string() } else { out }
 }
 
-/// In production, either none of the four host URLs is set (one host serves everything: a self-hosted VisualCI, whose
-/// URLs all come from `APP_URL`) or all four are, each with a host name and no two the same. Setting only some would
+/// In production, either none of the three host URLs is set (one host serves everything, whose URLs all come from
+/// `APP_URL`) or all three are, each with a host name and no two the same. Setting only some would
 /// leave the others' paths on every host, and a URL without a host, or a repeated one, would route nothing to it.
 /// Called at boot.
 ///
 /// # Errors
-/// In production, when only some are set, or one has no host name (`app.visualci.com` without `https://`) or repeats
+/// In production, when only some are set, or one has no host name (`app.fleetlayer.ai` without `https://`) or repeats
 /// another.
 pub fn check(hosts: &HostUrls, production: bool) -> laravel::Result<()> {
     let set = |u: &Option<String>| u.as_deref().is_some_and(|u| !u.trim().is_empty());
-    if !production || ![&hosts.site, &hosts.app, &hosts.api, &hosts.mcp].into_iter().any(set) {
+    if !production || ![&hosts.site, &hosts.app, &hosts.api].into_iter().any(set) {
         return Ok(());
     }
-    let urls = [
-        ("VISUALCI_SITE_URL", &hosts.site),
-        ("VISUALCI_APP_URL", &hosts.app),
-        ("VISUALCI_API_URL", &hosts.api),
-        ("VISUALCI_MCP_URL", &hosts.mcp),
-    ];
+    let urls =
+        [("FLEETLAYER_SITE_URL", &hosts.site), ("FLEETLAYER_APP_URL", &hosts.app), ("FLEETLAYER_API_URL", &hosts.api)];
     let mut problems = Vec::new();
     let mut seen: Vec<(String, &str)> = Vec::new();
     for (name, url) in urls {
         match url.as_deref().map(str::trim).filter(|u| !u.is_empty()) {
-            None => problems.push(format!("{name} isn't set (set all four host URLs, or none for one host)")),
+            None => problems.push(format!("{name} isn't set (set all three host URLs, or none for one host)")),
             Some(url) => match name_of(url) {
                 None => problems.push(format!("{name} has no host name ({url:?}: it needs https://)")),
                 Some(host) => match seen.iter().find(|(h, _)| *h == host) {
@@ -168,15 +149,14 @@ pub fn check(hosts: &HostUrls, production: bool) -> laravel::Result<()> {
 
 /// Whether every host's URL is set.
 fn configured(hosts: &HostUrls) -> bool {
-    [&hosts.site, &hosts.app, &hosts.api, &hosts.mcp].iter().all(|u| u.as_deref().is_some_and(|u| !u.trim().is_empty()))
+    [&hosts.site, &hosts.app, &hosts.api].iter().all(|u| u.as_deref().is_some_and(|u| !u.trim().is_empty()))
 }
 
-/// What a request for any other host may reach in production: the health check (probes on a pod's own address) and
-/// the renderers' paths (the cluster-internal address they call). Anything else is a 404, so a host header nobody
-/// configured can't reach the app's, the API's or the MCP server's routes.
+/// What a request for any other host may reach in production: the health check (probes on a pod's own address).
+/// Anything else is a 404, so a host header nobody configured can't reach the app's or the API's routes.
 #[must_use]
 pub fn unknown_host_serves(path: &str) -> bool {
-    path == "/up" || under(path, "/internal")
+    path == "/up"
 }
 
 /// Global middleware: each host serves only its own paths.
@@ -198,8 +178,8 @@ pub async fn route_by_host(hosts: Section<HostUrls>, request: Request, next: Nex
 fn not_found(hosts: &HostUrls) -> Response {
     let site = hosts.site();
     let page = format!(
-        "<!doctype html><meta charset=\"utf-8\"><title>Not found · VisualCI</title>\
-         <p>There's nothing here. See <a href=\"{site}/\">VisualCI</a> or <a href=\"{site}/docs/\">the docs</a>.</p>\n"
+        "<!doctype html><meta charset=\"utf-8\"><title>Not found · Fleetlayer</title>\
+         <p>There's nothing here. See <a href=\"{site}/\">Fleetlayer</a> or <a href=\"{site}/docs/\">the docs</a>.</p>\n"
     );
     Response::new(laravel::view::Html::raw(page)).with_status(404).with_header("cache-control", "no-store")
 }
@@ -210,30 +190,28 @@ mod tests {
 
     #[test]
     fn each_host_serves_only_its_own_paths() {
-        for path in ["/", "/docs/", "/llms.txt", "/account", "/api/v1/builds", "/mcp", "/status"] {
+        for path in ["/", "/docs/", "/llms.txt", "/account", "/api/v1/whoami", "/status"] {
             assert!(!serves(Host::Site, path), "site {path}");
         }
-        for path in ["/", "/account", "/docspring/pdfs/builds/2", "/auth/github/callback", "/api/ui/me", "/assets/x.js"]
+        for path in
+            ["/", "/account", "/acme/billing", "/auth/github/callback", "/api/ui/me", "/assets/x.js", "/waitlist"]
         {
             assert!(serves(Host::App, path), "app {path}");
         }
-        for path in ["/docs/", "/llms.txt", "/install.sh", "/api/v1/builds", "/mcp", "/webhooks/stripe"] {
+        for path in ["/docs/", "/llms.txt", "/install.sh", "/api/v1/whoami", "/webhooks/stripe", "/status"] {
             assert!(!serves(Host::App, path), "app {path}");
         }
-        assert!(serves(Host::App, "/mcpx"));
-        for path in ["/api/v1/builds/x", "/webhooks/stripe", "/status", "/up"] {
+        for path in ["/api/v1/whoami", "/webhooks/stripe", "/status", "/up"] {
             assert!(serves(Host::Api, path), "api {path}");
         }
-        for path in ["/", "/mcp", "/api/ui/me", "/favicon.ico", "/internal/renderer/claim"] {
+        for path in ["/", "/api/ui/me", "/favicon.ico", "/waitlist"] {
             assert!(!serves(Host::Api, path), "api {path}");
         }
-        assert!(serves(Host::Mcp, "/mcp") && serves(Host::Mcp, "/up"));
-        assert!(!serves(Host::Mcp, "/") && !serves(Host::Mcp, "/api/v1/builds"));
     }
 
     #[test]
     fn odd_paths_are_judged_as_what_they_reach() {
-        for odd in ["/%61pi/v1/builds", "//api/v1/builds", "/API/v1", "/api//v1/x", "/%2Fapi/v1"] {
+        for odd in ["/%61pi/v1/whoami", "//api/v1/whoami", "/API/v1", "/api//v1/x", "/%2Fapi/v1"] {
             let path = normalized(odd);
             assert!(!serves(Host::App, &path), "{odd} ({path}) on the app host");
             assert!(serves(Host::Api, &path), "{odd} ({path}) on the API host");
@@ -243,26 +221,25 @@ mod tests {
     }
 
     #[test]
-    fn production_needs_all_four_urls() {
+    fn production_needs_all_three_urls() {
         let urls = |app: Option<&str>| HostUrls {
-            site: Some("https://visualci.com".into()),
+            site: Some("https://fleetlayer.ai".into()),
             app: app.map(str::to_string),
-            api: Some("https://api.visualci.com".into()),
-            mcp: Some("https://mcp.visualci.com".into()),
+            api: Some("https://api.fleetlayer.ai".into()),
         };
         assert!(check(&urls(None), true).is_err(), "only some of them");
         assert!(check(&urls(None), false).is_ok(), "development serves every path");
-        let none = HostUrls { site: None, app: None, api: None, mcp: None };
+        let none = HostUrls { site: None, app: None, api: None };
         assert!(check(&none, true).is_ok(), "one host serves everything");
-        assert!(check(&urls(Some("https://app.visualci.com")), true).is_ok());
+        assert!(check(&urls(Some("https://app.fleetlayer.ai")), true).is_ok());
         // A bare host name, or the same host twice, would route nothing to it
-        assert!(check(&urls(Some("app.visualci.com")), true).is_err());
-        assert!(check(&urls(Some("https://api.visualci.com")), true).is_err());
+        assert!(check(&urls(Some("app.fleetlayer.ai")), true).is_err());
+        assert!(check(&urls(Some("https://api.fleetlayer.ai")), true).is_err());
     }
 
     #[test]
     fn host_names_come_from_the_urls() {
-        assert_eq!(name_of("https://App.VisualCI.com/").as_deref(), Some("app.visualci.com"));
+        assert_eq!(name_of("https://App.Fleetlayer.ai/").as_deref(), Some("app.fleetlayer.ai"));
         assert_eq!(name_of("http://docspring-dev.hs:5250").as_deref(), Some("docspring-dev.hs"));
         assert_eq!(name_of("not a url"), None);
     }

@@ -3,7 +3,7 @@ import { errorMessage } from '../api/client'
 import { slugify } from '../lib/format'
 import { Button, Field } from './ui'
 
-/** Name + slug form for organizations and projects. The slug follows the name until edited. */
+/** Name + slug form for organizations. The slug follows the name until edited. */
 export function CreateForm({
   idPrefix,
   submitLabel,

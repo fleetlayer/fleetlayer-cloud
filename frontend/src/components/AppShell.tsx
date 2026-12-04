@@ -1,13 +1,12 @@
+// From VisualCI (Apache-2.0), changed: no project, build or snapshot crumbs, demo banner or public projects.
 import { useEffect, useRef, type MouseEvent, type ReactNode } from 'react'
 import { Link, Outlet, useNavigate, useParams } from '@tanstack/react-router'
-import { ChatTextIcon, CreditCardIcon, KeyIcon, MonitorIcon, MoonIcon, PaperPlaneTiltIcon, SignOutIcon, SunIcon, UsersIcon } from '@phosphor-icons/react'
-import { useInvitationAnswer, useLogout, useMe, useProject, useSnapshot } from '../api/hooks'
+import { ChatTextIcon, CreditCardIcon, KeyIcon, ListChecksIcon, MonitorIcon, MoonIcon, PaperPlaneTiltIcon, SignOutIcon, SunIcon, UsersIcon } from '@phosphor-icons/react'
+import { useInvitationAnswer, useLogout, useMe } from '../api/hooks'
 import { errorMessage } from '../api/client'
 import { useTheme, type ThemePref } from '../lib/theme'
 import { Avatar, Button, ErrorBox, Spinner } from './ui'
 import { Logo } from './Logo'
-import { appUrl } from '../lib/hosts'
-import { isDemoPath } from '../lib/demo'
 import { SignIn } from './SignIn'
 
 const nextTheme: Record<ThemePref, ThemePref> = { system: 'light', light: 'dark', dark: 'system' }
@@ -35,7 +34,7 @@ function billingOrg(me: NonNullable<ReturnType<typeof useMe>['data']>, current: 
     slug ? me.organizations.find((o) => o.slug === slug && o.role === 'admin')?.slug : undefined
   let last: string | null = null
   try {
-    last = window.localStorage.getItem('vci-last-org')
+    last = window.localStorage.getItem('fleetlayer-last-org')
   } catch {
     // Storage blocked: fall through.
   }
@@ -49,7 +48,7 @@ export function UserMenu() {
   useEffect(() => {
     if (!current) return
     try {
-      window.localStorage.setItem('vci-last-org', current)
+      window.localStorage.setItem('fleetlayer-last-org', current)
     } catch {
       // Storage blocked: the menu falls back to the first organization.
     }
@@ -99,6 +98,9 @@ export function UserMenu() {
             <Link to="/staff" className="menu-item">
               <UsersIcon size={15} aria-hidden /> Sign-ups (staff)
             </Link>
+            <Link to="/staff/waitlist" className="menu-item">
+              <ListChecksIcon size={15} aria-hidden /> Waitlist (staff)
+            </Link>
             <Link to="/staff/feedback" className="menu-item">
               <ChatTextIcon size={15} aria-hidden /> Feedback (staff)
             </Link>
@@ -112,54 +114,19 @@ export function UserMenu() {
   )
 }
 
-function SnapshotCrumb({ org, project, number, id }: { org: string; project: string; number: number; id: string }) {
-  const snap = useSnapshot(org, project, number, id).data
-  return <span className="crumb-current mono">{snap?.snapshot.name ?? 'Snapshot'}</span>
-}
-
 function Crumbs() {
-  const p = useParams({ strict: false }) as { org?: string; project?: string; number?: number; id?: string }
-  const items: ReactNode[] = []
-  if (p.org) {
-    items.push(
-      <Link key="org" to="/$org" params={{ org: p.org }} activeOptions={{ exact: true }}>
-        {p.org}
-      </Link>,
-    )
-  }
-  if (p.org && p.project && p.project !== undefined) {
-    items.push(
-      <Link key="project" to="/$org/$project" params={{ org: p.org, project: p.project }} activeOptions={{ exact: true }}>
-        {p.project}
-      </Link>,
-    )
-  }
-  if (p.org && p.project && p.number !== undefined) {
-    items.push(
-      <Link
-        key="build"
-        to="/$org/$project/builds/$number"
-        params={{ org: p.org, project: p.project, number: p.number }}
-        activeOptions={{ exact: true }}
-      >
-        #{p.number}
-      </Link>,
-    )
-  }
-  if (p.org && p.project && p.number !== undefined && p.id) {
-    items.push(<SnapshotCrumb key="snap" org={p.org} project={p.project} number={p.number} id={p.id} />)
-  }
-  if (items.length === 0) return null
+  const p = useParams({ strict: false }) as { org?: string }
+  if (!p.org) return null
   return (
     <nav className="crumbs" aria-label="Breadcrumb">
-      {items.map((item, i) => (
-        <span key={i} className="crumb">
-          <span className="crumb-sep" aria-hidden>
-            /
-          </span>
-          {item}
+      <span className="crumb">
+        <span className="crumb-sep" aria-hidden>
+          /
         </span>
-      ))}
+        <Link to="/$org" params={{ org: p.org }} activeOptions={{ exact: true }}>
+          {p.org}
+        </Link>
+      </span>
     </nav>
   )
 }
@@ -175,7 +142,6 @@ export function AppShell({ children }: { children: ReactNode }) {
           <UserMenu />
         </div>
       </header>
-      {isDemoPath(window.location.pathname) && <DemoBanner />}
       <InvitationsBanner />
       <main className="app-main">{children}</main>
     </div>
@@ -233,40 +199,9 @@ function InvitationsBanner() {
   )
 }
 
-/** On the public demo: what it is, and the way to try it on your own tests. */
-function DemoBanner() {
-  const me = useMe().data
-  return (
-    <div className="demo-banner" role="note">
-      <span>
-        <strong>VisualCI’s demo.</strong> Read-only, reset every night.
-      </span>
-      {!me && (
-        <a href={appUrl(`/auth/github?return_to=${encodeURIComponent('/')}`)} className="btn btn-primary btn-sm">
-          Try it on your tests
-        </a>
-      )}
-    </div>
-  )
-}
-
-/** Top-level paths that are pages of their own, not organizations. */
-const NOT_ORGS = new Set(['account', 'staff', 'device', 'oauth', 'g'])
-
-/** The project a path is in (`/acme/web/builds/3` → acme/web), for letting signed-out visitors see public projects. */
-export function projectOfPath(path: string): { org: string; project: string } | null {
-  const [org, project] = path.split('/').filter(Boolean)
-  if (!org || !project || NOT_ORGS.has(org) || project === 'billing') return null
-  return { org, project }
-}
-
 export function AppGate() {
   const me = useMe()
-  const path = projectOfPath(window.location.pathname)
-  const signedOut = !me.isPending && !me.isError && !me.data
-  // Signed out on a project's page: a public project (the demo, an open source project) can be read without an account.
-  const probe = useProject(path?.org ?? '', path?.project ?? '', { enabled: signedOut && !!path })
-  if (me.isPending || (signedOut && path && probe.isPending)) {
+  if (me.isPending) {
     return (
       <div className="splash">
         <Spinner />
@@ -278,13 +213,6 @@ export function AppGate() {
       <div className="gate">
         <ErrorBox error={me.error} title="Couldn’t reach the server" />
       </div>
-    )
-  }
-  if (!me.data && probe.data?.public) {
-    return (
-      <AppShell>
-        <Outlet />
-      </AppShell>
     )
   }
   if (!me.data) {

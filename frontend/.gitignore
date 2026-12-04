@@ -30,8 +30,5 @@ dist/
 .env.production.local
 .env.test.local
 
-# Component snapshots: the baselines live on VisualCI (vitest.config.ts).
+# Component snapshots (vitest.config.ts).
 __snapshots__/
-
-# Built from crates/visualci-wasm by scripts/wasm.mjs.
-public/visualci-pdf.wasm

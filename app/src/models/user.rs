@@ -56,7 +56,7 @@ impl laravel::auth::UserProvider for Users {
     }
 
     async fn update_password(&self, _user: &User, _password: &PasswordHash) -> laravel::Result<()> {
-        Err(laravel::Error::msg("VisualCI has no passwords: people sign in with GitHub or GitLab"))
+        Err(laravel::Error::msg("Fleetlayer has no passwords: people sign in with GitHub or GitLab"))
     }
 
     async fn update_remember_token(&self, _user: &User, _token: &str) -> laravel::Result<()> {

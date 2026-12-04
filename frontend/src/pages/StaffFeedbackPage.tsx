@@ -4,7 +4,7 @@ import { Empty, Pill } from '../components/ui'
 import type { StaffFeedback } from '../api/types'
 import { fullDate, timeAgo } from '../lib/format'
 
-/** Staff only: the feedback agents send about VisualCI, newest first. Each piece is also emailed to support. */
+/** Staff only: the feedback agents send about Fleetlayer, newest first. Each piece is also emailed to support. */
 export function StaffFeedbackPage() {
   const q = useStaffFeedback()
   if (!q.data) return <QueryState error={q.error} isPending={q.isPending} />
@@ -23,7 +23,7 @@ export function StaffFeedbackPage() {
 }
 
 function Item({ f }: { f: StaffFeedback }) {
-  const from = f.user ? `${f.user.name ?? ''} <${f.user.email}>`.trim() : f.project ? `${f.project} (project token)` : 'unknown'
+  const from = f.user ? `${f.user.name ?? ''} <${f.user.email}>`.trim() : 'unknown'
   const details: [string, string | null][] = [
     ['Impact', f.impact],
     ['Task', f.task],

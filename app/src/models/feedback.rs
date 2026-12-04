@@ -8,7 +8,6 @@ pub struct Feedback {
     pub id: i64,
     pub pid: Uuid,
     pub user_id: Option<i64>,
-    pub project_id: Option<i64>,
     pub account: String,
     pub title: String,
     pub kind: String,

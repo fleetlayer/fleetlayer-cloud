@@ -1,6 +1,6 @@
 //! The answers recorded from the Loco server's request tests, as the port's contract: the same request must answer the
 //! same JSON once run-to-run noise (ids, slugs, tokens, times, signatures) is replaced by numbered placeholders. CI's
-//! visual job sends these files to VisualCI as its `json/` snapshots.
+//! visual job sends these files to Fleetlayer as its `json/` snapshots.
 
 use std::collections::HashMap;
 use std::sync::LazyLock;
@@ -8,7 +8,7 @@ use std::sync::LazyLock;
 use regex::Regex;
 
 /// Assert that `value` matches the golden file `tests/golden/<kind>/<test>/<name>.json`. With
-/// `VISUALCI_GOLDEN_UPDATE=1`, write it instead (an answer changed on purpose; review the diff).
+/// `FLEETLAYER_GOLDEN_UPDATE=1`, write it instead (an answer changed on purpose; review the diff).
 ///
 /// # Panics
 /// When it doesn't, showing both.
@@ -18,8 +18,8 @@ pub fn check(kind: &str, test: &str, name: &str, value: &serde_json::Value) {
         .join(kind)
         .join(test)
         .join(format!("{name}.json"));
-    // A deliberate change to an answer: `VISUALCI_GOLDEN_UPDATE=1` writes the new answer, to review in the diff.
-    if std::env::var("VISUALCI_GOLDEN_UPDATE").is_ok_and(|v| v == "1") {
+    // A deliberate change to an answer: `FLEETLAYER_GOLDEN_UPDATE=1` writes the new answer, to review in the diff.
+    if std::env::var("FLEETLAYER_GOLDEN_UPDATE").is_ok_and(|v| v == "1") {
         std::fs::create_dir_all(path.parent().expect("a golden file's directory")).expect("making the directory");
         let text = serde_json::to_string_pretty(&normalize(value)).expect("JSON") + "\n";
         std::fs::write(&path, text).unwrap_or_else(|e| panic!("writing {}: {e}", path.display()));
@@ -56,7 +56,7 @@ static NOISE: LazyLock<Vec<(&'static str, Regex)>> = LazyLock::new(|| {
 fn normalize(value: &serde_json::Value) -> serde_json::Value {
     let mut seen: HashMap<(&'static str, String), usize> = HashMap::new();
     let mut counts: HashMap<&'static str, usize> = HashMap::new();
-    // The blob store's address, as CI's: VISUALCI_APP_TEST_S3_ENDPOINT moves it to another port on a build box.
+    // The blob store's address, as CI's: FLEETLAYER_APP_TEST_S3_ENDPOINT moves it to another port on a build box.
     let endpoint = app::testing::s3_endpoint();
     let mut fix = |s: &str| -> String {
         let mut out = s.replace(&endpoint, "http://127.0.0.1:59000");

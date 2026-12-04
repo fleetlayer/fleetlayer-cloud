@@ -1,32 +1,22 @@
+// From VisualCI (Apache-2.0), changed: no MCP server, connected apps or account linking; tokens are `flc_…`.
 import { forgeLabel } from '../lib/forges'
 import { useState } from 'react'
 import { TrashIcon } from '@phosphor-icons/react'
 import {
-  type Connection,
-  useConnections,
   useCreateUserToken,
   useDeleteUserToken,
-  useDisconnect,
   useMe,
   useUpdateNotifications,
   useUserTokens,
 } from '../api/hooks'
 import { errorMessage } from '../api/client'
 import type { Notifications, Token } from '../api/types'
-import { LinkForgeButton } from '../components/LinkForgeButton'
 import { QueryState } from '../components/QueryState'
-import { Button, CodeBlock, CopyButton, Help, Pill } from '../components/ui'
+import { Button, CopyButton, Help } from '../components/ui'
 import { fullDate, timeAgo } from '../lib/format'
-import { mcpUrl } from '../lib/hosts'
 
-
-function mcpSnippet(token?: string) {
-  if (!token) return `claude mcp add --transport http visualci ${mcpUrl()}`
-  return `claude mcp add --transport http visualci ${mcpUrl()} \\
-  --header "Authorization: Bearer ${token}"`
-}
-
-/** The signed-in user's account: personal access tokens for coding agents (the MCP server) and scripts. */
+/** The signed-in user's account: sign-in accounts, personal access tokens (`flc_…`) for the API and scripts, and
+ * notification emails. */
 export function AccountPage() {
   const me = useMe().data
   const q = useUserTokens()
@@ -48,36 +38,12 @@ export function AccountPage() {
       </div>
 
       <div className="tokens">
-        <section>
-          <div className="section-head">
-            <h2>Connect a coding agent</h2>
-          </div>
-          <p className="muted">
-            <span className="mono">{mcpUrl()}</span>{' '}
-            <Help>Add this URL to any MCP client. It opens VisualCI’s sign-in. Tokens are for CI and scripts.</Help>
-          </p>
-          <CodeBlock code={mcpSnippet(created ?? undefined)} />
-        </section>
-
         {me && (
           <section>
             <div className="section-head">
               <h2>
-                Sign-in accounts{' '}
-                <Help>
-                  Your access to an organization follows your permission on its repositories there. Link every account
-                  you work with.
-                </Help>
+                Sign-in accounts
               </h2>
-              {me.forges.length > 0 && (
-                <div className="section-actions">
-                  {me.forges.map((f) => (
-                    <LinkForgeButton key={f} forge={f} returnTo="/account">
-                      Link {me.user.identities.some((i) => i.forge === f) ? 'another' : 'a'} {forgeLabel(f)} account
-                    </LinkForgeButton>
-                  ))}
-                </div>
-              )}
             </div>
             {me.user.identities.length === 0 ? (
               <p className="muted">None linked. You signed in with {me.user.email}.</p>
@@ -98,13 +64,6 @@ export function AccountPage() {
           </section>
         )}
 
-        <section>
-          <div className="section-head">
-            <h2>Connected apps</h2>
-          </div>
-          <ConnectedApps />
-        </section>
-
         <section className="panel">
           <h2>
             Create a personal access token{' '}
@@ -114,7 +73,7 @@ export function AccountPage() {
             className="input-row"
             onSubmit={(e) => {
               e.preventDefault()
-              create.mutate(name.trim() || 'Coding agent', {
+              create.mutate(name.trim() || 'Script', {
                 onSuccess: ({ token }) => {
                   setCreated(token)
                   setName('')
@@ -128,7 +87,7 @@ export function AccountPage() {
             <input
               id="user-token-name"
               className="input"
-              placeholder="Claude Code on my laptop"
+              placeholder="Deploy script"
               value={name}
               onChange={(e) => setName(e.target.value)}
             />
@@ -219,65 +178,6 @@ function TokenTable({ tokens }: { tokens: Token[] }) {
                     onClick={() => setConfirming(t.id)}
                   >
                     <TrashIcon size={14} /> Delete
-                  </Button>
-                )}
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
-  )
-}
-
-function ConnectedApps() {
-  const q = useConnections()
-  const disconnect = useDisconnect()
-  const [confirming, setConfirming] = useState<string | null>(null)
-  if (!q.data) return <QueryState error={q.error} isPending={q.isPending} />
-  const apps: Connection[] = q.data.connections
-  if (apps.length === 0) return <p className="muted">No apps connected.</p>
-  return (
-    <div className="table-wrap">
-      <table className="tbl">
-        <thead>
-          <tr>
-            <th>App</th>
-            <th className="hide-sm">Last used</th>
-            <th className="hide-sm">Connected</th>
-            <th className="num">
-              <span className="sr-only">Actions</span>
-            </th>
-          </tr>
-        </thead>
-        <tbody>
-          {apps.map((a) => (
-            <tr key={a.client_id}>
-              <td>
-                {a.name} {a.verified && <Pill tone="added">Verified</Pill>}
-              </td>
-              <td className="hide-sm muted">{timeAgo(a.last_used_at)}</td>
-              <td className="hide-sm muted" title={fullDate(a.connected_at)}>
-                {timeAgo(a.connected_at)}
-              </td>
-              <td className="num">
-                {confirming === a.client_id ? (
-                  <span className="confirm">
-                    <Button
-                      size="sm"
-                      variant="danger"
-                      loading={disconnect.isPending}
-                      onClick={() => disconnect.mutate(a.client_id, { onSuccess: () => setConfirming(null) })}
-                    >
-                      Disconnect
-                    </Button>
-                    <Button size="sm" variant="ghost" onClick={() => setConfirming(null)}>
-                      Keep
-                    </Button>
-                  </span>
-                ) : (
-                  <Button size="sm" variant="ghost" onClick={() => setConfirming(a.client_id)}>
-                    Disconnect
                   </Button>
                 )}
               </td>

@@ -3,7 +3,7 @@ import { useMutation, useQuery } from '@tanstack/react-query'
 import { ApiError, errorMessage, get, post } from '../api/client'
 import { Button } from '../components/ui'
 
-/** Where `visualci login` sends people: confirm the code the CLI shows, then approve or deny it. */
+/** Where `fleetlayer login` sends people: confirm the code the CLI shows, then approve or deny it. */
 export function DevicePage() {
   const fromLink = new URLSearchParams(window.location.search).get('code') ?? ''
   const [typed, setTyped] = useState(fromLink)
@@ -70,7 +70,7 @@ export function DevicePage() {
           {pending.isError && (
             <p className="field-error">
               {pending.error instanceof ApiError && pending.error.status === 404
-                ? 'No sign-in is waiting for that code. It may have expired: run visualci login again.'
+                ? 'No sign-in is waiting for that code. It may have expired: run fleetlayer login again.'
                 : errorMessage(pending.error)}
             </p>
           )}

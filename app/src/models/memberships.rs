@@ -12,5 +12,4 @@ pub struct Membership {
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
     pub source: String,
-    pub synced_at: Option<Timestamp>,
 }

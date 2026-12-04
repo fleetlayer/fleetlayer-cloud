@@ -1,8 +1,8 @@
+// From VisualCI (Apache-2.0), changed: the app's page only, and no Plausible site yet.
 import type { Plugin } from 'vite'
 
-// Plausible (DocSpring's self-hosted instance at pa.docspring.com), one site for the marketing pages and one for the
-// app, each snippet exactly as Plausible gives it. Only production builds get them: CI's site and image builds set
-// VISUALCI_ANALYTICS=1, so dev servers, local previews and CI's screenshot build send nothing.
+// Plausible (DocSpring's self-hosted instance at pa.docspring.com), the snippet exactly as Plausible gives it. Only
+// production builds get it: CI's image build sets FLEETLAYER_ANALYTICS=1, so dev servers and local previews send nothing.
 const snippet = (id: string) => `<!-- Privacy-friendly analytics by Plausible -->
 <script async src="https://pa.docspring.com/js/${id}.js"></script>
 <script>
@@ -10,20 +10,17 @@ const snippet = (id: string) => `<!-- Privacy-friendly analytics by Plausible --
   plausible.init()
 </script>`
 
-/** The marketing site: landing.html and docs.html, the template of every docs, privacy and terms page. */
-export const SITE_SCRIPT = 'pa-Oue-ZcBkMZOgGWyf-RjLi'
-/** The app on app.visualci.com: index.html. */
-export const APP_SCRIPT = 'pa-wNL8dLjkbU9hzu_qzvaIT'
+/** The app's Plausible site (`pa-…`). Empty until Fleetlayer cloud has a site of its own: nothing is added. */
+export const APP_SCRIPT = ''
 
-/** `enabled`: VISUALCI_ANALYTICS is 1 (vite.config.ts reads it with loadEnv). */
+/** `enabled`: FLEETLAYER_ANALYTICS is 1 (vite.config.ts reads it with loadEnv). */
 export function analytics(enabled: boolean): Plugin {
   return {
-    name: 'visualci-analytics',
+    name: 'fleetlayer-analytics',
     apply: 'build',
-    transformIndexHtml(html, { filename }) {
-      if (!enabled) return html
-      const id = filename.endsWith('/index.html') ? APP_SCRIPT : SITE_SCRIPT
-      return html.replace('</head>', `${snippet(id)}\n  </head>`)
+    transformIndexHtml(html) {
+      if (!enabled || !APP_SCRIPT) return html
+      return html.replace('</head>', `${snippet(APP_SCRIPT)}\n  </head>`)
     },
   }
 }

@@ -133,10 +133,10 @@ impl DeliverEmails {
 /// How long an email may wait unsent before the heartbeat fails.
 pub const STALE_SECONDS: i64 = 30 * 60;
 
-/// Anything left over (a failed send, a worker that stopped) goes out within five minutes.
+/// Anything left over (a failed send, a worker that stopped) goes out within a minute (the waitlist's confirmations wait on it).
 #[schedule::tasks]
 fn schedule(schedule: &mut Schedule) {
-    schedule.job(DeliverEmails).every_five_minutes().without_overlapping();
+    schedule.job(DeliverEmails).every_minute().without_overlapping();
 }
 
 /// How long a claimed email waits before another run may take it: far longer than one send can take.

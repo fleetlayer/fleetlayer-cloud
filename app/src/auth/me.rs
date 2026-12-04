@@ -1,6 +1,6 @@
 //! The signed-in person's own page (sc-8900, the auth side), ported from today's server: `GET /api/ui/me` (who they
 //! are, their organizations, their pending invitations, their email choices), turning low-credit and receipt emails
-//! on or off, an organization's billing email, and "How did you hear about VisualCI?". Also the team's email about
+//! on or off, an organization's billing email, and "How did you hear about Fleetlayer?". Also the team's email about
 //! each new sign-up, which waits for that answer.
 
 use laravel::auth::Authenticated;
@@ -24,7 +24,7 @@ pub fn routes(route: &mut Router) {
     route.put("/api/ui/orgs/{org}/billing-email", update_billing_email);
 }
 
-/// An answer to "How did you hear about VisualCI?". The keys are stored, so a label can change but a key can't.
+/// An answer to "How did you hear about Fleetlayer?". The keys are stored, so a label can change but a key can't.
 #[derive(Clone, Copy, Debug, serde::Serialize)]
 pub struct Choice {
     pub key: &'static str,
@@ -141,7 +141,7 @@ pub async fn me(
         "organizations": organizations,
         "invitations": invitations::pending_for(&user).await?,
         "staff": row.try_get::<bool>("staff")?,
-        // Ask "How did you hear about VisualCI?" (once, after sign-up), with these choices.
+        // Ask "How did you hear about Fleetlayer?" (once, after sign-up), with these choices.
         "heard_about_pending": row.try_get::<bool>("heard_about_pending")?,
         "heard_about_options": OPTIONS,
         // Emails people can turn off; security emails, billing problems and running out of credits always go.
@@ -253,7 +253,7 @@ pub async fn update_billing_email(
 /// How long after sign-up the team's email waits for "How did you hear".
 pub const WAIT_MINUTES: i64 = 10;
 
-/// The team's email's text: who, how they signed up and heard about VisualCI, their organizations, and anything they
+/// The team's email's text: who, how they signed up and heard about Fleetlayer, their organizations, and anything they
 /// asked for.
 #[must_use]
 pub fn signup_text(
@@ -267,7 +267,7 @@ pub fn signup_text(
     let mut lines = vec![
         format!("New sign-up: {who}"),
         format!("Signed up with: {}", signup_via.unwrap_or("unknown")),
-        format!("Heard about VisualCI from: {heard}"),
+        format!("Heard about Fleetlayer from: {heard}"),
     ];
     for org in orgs {
         lines.push(format!("Organization: {app_url}/{org}"));
@@ -276,7 +276,7 @@ pub fn signup_text(
         lines.push("They haven't asked for anything yet.".to_string());
     } else {
         lines.push(String::new());
-        lines.push("What they need from VisualCI:".to_string());
+        lines.push("What they need from Fleetlayer:".to_string());
         for r in requests {
             lines.push(String::new());
             lines.push(r.clone());
@@ -339,7 +339,7 @@ pub async fn queue_signups(team: &Team, app_url: &str) -> laravel::Result<usize>
         };
         let signup_via: Option<String> = u.try_get("signup_via")?;
         let text = signup_text(&who, signup_via.as_deref(), &heard, &orgs, &requests, app_url);
-        let subject = format!("New VisualCI sign-up: {}", login.as_deref().unwrap_or(&name));
+        let subject = format!("New Fleetlayer sign-up: {}", login.as_deref().unwrap_or(&name));
         let kind = Kind::NewSignup { subject, text, reply_to: email };
         notify::queue(&kind, To::Address(team.email.clone()), None, &format!("new_signup:{id}")).await?;
         db::query!("UPDATE users SET signup_notified_at = now() WHERE id = {id}").update().await?;
@@ -351,7 +351,7 @@ pub async fn queue_signups(team: &Team, app_url: &str) -> laravel::Result<usize>
 /// How long a ready sign-up may wait before the heartbeat fails: the schedule runs every minute.
 pub const STALE_MINUTES: i64 = 30;
 
-/// Queue the team's sign-up emails; pushes `VISUALCI_SIGNUPS_HEARTBEAT`, failing when one ready sign-up has waited
+/// Queue the team's sign-up emails; pushes `FLEETLAYER_SIGNUPS_HEARTBEAT`, failing when one ready sign-up has waited
 /// more than half an hour (the job stopped running, or keeps failing).
 #[derive(Queueable, Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct NotifySignups;
@@ -414,12 +414,12 @@ mod tests {
             "AI assistant: Claude",
             &["ada".into()],
             &["Buildkite with Cypress".into()],
-            "https://app.visualci.com",
+            "https://app.fleetlayer.ai",
         );
         assert!(text.contains("New sign-up: Ada (@ada) <ada@example.com>"), "{text}");
         assert!(text.contains("Signed up with: github, from an MCP client's sign-in"));
-        assert!(text.contains("Heard about VisualCI from: AI assistant: Claude"));
-        assert!(text.contains("Organization: https://app.visualci.com/ada"));
+        assert!(text.contains("Heard about Fleetlayer from: AI assistant: Claude"));
+        assert!(text.contains("Organization: https://app.fleetlayer.ai/ada"));
         assert!(text.contains("Buildkite with Cypress"));
     }
 }
@@ -430,7 +430,7 @@ pub struct RequestInput {
     text: Option<String>,
 }
 
-/// `POST /api/ui/requests`, "What do you need from VisualCI?": kept as feedback of kind `request`, which emails the
+/// `POST /api/ui/requests`, "What do you need from Fleetlayer?": kept as feedback of kind `request`, which emails the
 /// team; they reply by email, to the address it returns.
 pub async fn create_request(
     Authenticated(user): Authenticated<User>,
@@ -452,13 +452,7 @@ pub async fn create_request(
         source: Some("user".into()),
         ..Default::default()
     };
-    let sender = Sender {
-        user_id: Some(user.id),
-        project_id: None,
-        account: format!("user:{}", user.id),
-        channel: "web",
-        client: None,
-    };
+    let sender = Sender { user_id: Some(user.id), account: format!("user:{}", user.id), channel: "web", client: None };
     match feedback::record(sender, report).await {
         Ok(_) => Ok(Json(json!({ "ok": true, "email": user.email }))),
         Err(FeedbackError::Invalid(m) | FeedbackError::RateLimited(m)) => Err(laravel::abort_with(422, m)),

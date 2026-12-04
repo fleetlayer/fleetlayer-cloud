@@ -46,7 +46,7 @@ async fn staff_raise_the_allowance_with_an_audit_row(_app: Application) -> larav
     assert!(usage["credit_override"].get("reason").is_none(), "staff's reason isn't shown to customers: {usage}");
 
     // Builds can use the raised allowance: 100,000 credits on Free would otherwise be out of credits.
-    credits::spend(org.id, 100_000, "build", None, None, None).await?;
+    credits::spend(org.id, 100_000, None).await?;
     assert!(!credits::out_of_credits(&org).await?);
     assert_eq!(credits::credits_left(&org).await?, 2_900_000);
 
@@ -99,7 +99,7 @@ async fn an_ended_override_falls_back_to_the_plans_allowance(_app: Application) 
     credit_overrides::set(change("acme", 3_000_000, days(1), "a short trial of more credits"), Actor::Console)
         .await?
         .unwrap();
-    credits::spend(org.id, 30_000, "build", None, None, None).await?;
+    credits::spend(org.id, 30_000, None).await?;
     assert!(!credits::out_of_credits(&org).await?);
 
     // Its last day was yesterday.
@@ -110,7 +110,7 @@ async fn an_ended_override_falls_back_to_the_plans_allowance(_app: Application) 
     assert!(usage.get("credit_override").is_none(), "{usage}");
     assert_eq!(usage["out_of_credits"], true);
     assert!(credits::out_of_credits(&org).await?);
-    let blocked = credits::blocked(&org, "https://app.visualci.test", None).await?.expect("blocked");
+    let blocked = credits::blocked(&org, "https://app.fleetlayer.test").await?.expect("blocked");
     assert_eq!(blocked["credits_limit"], 25_000);
     Ok(())
 }
@@ -202,10 +202,10 @@ fn the_reminder_says_what_happens_next() {
         plan: "Free".into(),
         plan_credits: 25_000,
     };
-    let about = app::notify::About { org_name: "Acme", org_slug: "acme", app_url: "https://app.visualci.test" };
+    let about = app::notify::About { org_name: "Acme", org_slug: "acme", app_url: "https://app.fleetlayer.test" };
     let r = app::notify::render(&kind, &about);
-    assert_eq!(r.subject, "Acme's extra VisualCI credits run until 1 June 2027");
-    assert!(r.text.contains("3,000,000 credits a month from VisualCI (Open source sponsorship) until 1 June 2027"));
+    assert_eq!(r.subject, "Acme's extra Fleetlayer credits run until 1 June 2027");
+    assert!(r.text.contains("3,000,000 credits a month from Fleetlayer (Open source sponsorship) until 1 June 2027"));
     assert!(r.text.contains("back to the Free plan's 25,000 credits a month"), "{}", r.text);
-    assert!(r.text.contains("https://app.visualci.test/acme/billing"));
+    assert!(r.text.contains("https://app.fleetlayer.test/acme/billing"));
 }

@@ -1,4 +1,4 @@
-import { isForge } from '../lib/forges'
+// From VisualCI (Apache-2.0), changed: no memberships follow repository permissions.
 import { useState } from 'react'
 import { errorMessage } from '../api/client'
 import { useInvite, useRemoveMember, useUpdateMember, useWithdrawInvitation } from '../api/hooks'
@@ -7,25 +7,15 @@ import { Avatar, Button, Help, Pill } from './ui'
 import { fullDate, timeAgo } from '../lib/format'
 
 const ROLES: { value: Role; label: string; body: string }[] = [
-  { value: 'admin', label: 'Admin', body: 'Settings, projects, tokens, billing and members.' },
-  { value: 'member', label: 'Member', body: 'Sends builds, reviews and approves.' },
-  { value: 'read', label: 'Read', body: 'Sees builds and snapshots; changes nothing.' },
+  { value: 'admin', label: 'Admin', body: 'Settings, billing and members.' },
+  { value: 'member', label: 'Member', body: 'Uses the organization’s fleet.' },
+  { value: 'read', label: 'Read', body: 'Looks only; changes nothing.' },
 ]
 
 const SOURCE: Record<MemberSource, string> = {
-  github: 'GitHub',
-  gitlab: 'GitLab',
   invite: 'Invited',
   staff: 'Added by support',
   created: 'Created the organization',
-}
-
-function sourceTitle(m: Member) {
-  if (isForge(m.source)) {
-    const checked = m.synced_at ? `, checked ${timeAgo(m.synced_at)}` : ''
-    return `Follows their permission on the linked repositories${checked}`
-  }
-  return undefined
 }
 
 /** An organization's people: role and where each one's access came from, invitations, and (for admins) changes. */
@@ -52,11 +42,7 @@ export function Members({
     <section>
       <div className="section-head">
         <h2>
-          Members{' '}
-          <Help>
-            People with access to a linked repository on GitHub get it here too: admin or maintain makes an admin, write a
-            member, read a read-only member. Invite anyone else by email or GitHub login.
-          </Help>
+          Members <Help>Invite people by email address or GitHub login. They join when they next sign in.</Help>
         </h2>
       </div>
 
@@ -78,7 +64,6 @@ export function Members({
           </thead>
           <tbody>
             {members.map((m) => {
-              const fromForge = isForge(m.source)
               const lastAdmin = m.role === 'admin' && admins === 1
               return (
                 <tr key={m.id}>
@@ -92,7 +77,7 @@ export function Members({
                     </span>
                   </td>
                   <td>
-                    {isAdmin && !fromForge && !lastAdmin ? (
+                    {isAdmin && !lastAdmin ? (
                       <select
                         className="input input-short"
                         aria-label={`Role for ${m.name}`}
@@ -110,16 +95,12 @@ export function Members({
                       <Pill tone={m.role === 'admin' ? 'accent' : 'neutral'}>{m.role}</Pill>
                     )}
                   </td>
-                  <td className="hide-sm muted" title={sourceTitle(m) ?? fullDate(m.since)}>
+                  <td className="hide-sm muted" title={fullDate(m.since)}>
                     {SOURCE[m.source] ?? m.source}
                   </td>
                   {isAdmin && (
                     <td className="num">
-                      {fromForge ? (
-                        <span className="muted" title="Change their permission on the repository on GitHub">
-                          On GitHub
-                        </span>
-                      ) : lastAdmin ? (
+                      {lastAdmin ? (
                         <span className="muted" title="Make someone else an admin first">
                           Only admin
                         </span>

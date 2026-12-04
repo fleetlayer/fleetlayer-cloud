@@ -1,5 +1,5 @@
 //! Staff pages on the auth and emails side (sc-8900), ported from today's server: the latest sign-ups, every email
-//! VisualCI sends rendered with sample data, and failed emails to retry or dismiss. Anyone who isn't staff gets a 404.
+//! Fleetlayer sends rendered with sample data, and failed emails to retry or dismiss. Anyone who isn't staff gets a 404.
 
 use laravel::auth::Authenticated;
 use laravel::db;
@@ -24,7 +24,7 @@ fn staff_only(user: &User) -> laravel::Result<()> {
 
 const TIME: &str = "YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"";
 
-/// `GET /api/ui/staff/signups`: the latest 100 people, newest first, with how they heard about VisualCI.
+/// `GET /api/ui/staff/signups`: the latest 100 people, newest first, with how they heard about Fleetlayer.
 pub async fn signups(Authenticated(user): Authenticated<User>) -> laravel::Result<Json<Value>> {
     staff_only(&user)?;
     let rows = db::query!(
@@ -186,13 +186,11 @@ pub async fn feedback_page(before: Option<i64>, limit: i64, unhandled: bool) -> 
            'suggestion', f.suggestion, 'session', f.session, 'channel', f.channel, 'client', f.client, \
            'request_ids', f.request_ids, 'agent', f.agent, \
            'user', CASE WHEN u.id IS NULL THEN NULL ELSE json_build_object('email', u.email, 'name', u.name) END, \
-           'project', CASE WHEN p.id IS NULL THEN NULL ELSE o.slug || '/' || p.slug END, \
            'created_at', to_char(f.created_at AT TIME ZONE 'UTC', {TIME}), \
            'notified_at', to_char(f.notified_at AT TIME ZONE 'UTC', {TIME}), \
            'handled_at', to_char(f.handled_at AT TIME ZONE 'UTC', {TIME}), \
            'handled_by', h.email, 'handled_note', f.handled_note)::text AS j \
          FROM feedback f LEFT JOIN users u ON u.id = f.user_id LEFT JOIN users h ON h.id = f.handled_by \
-           LEFT JOIN projects p ON p.id = f.project_id LEFT JOIN organizations o ON o.id = p.organization_id \
          WHERE ({before}::bigint IS NULL OR f.id < {before}) AND (NOT {unhandled} OR f.handled_at IS NULL) \
          ORDER BY f.id DESC LIMIT {limit}"
     )

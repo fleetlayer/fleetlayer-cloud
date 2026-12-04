@@ -1,11 +1,11 @@
-//! `visualci login`'s device-code sign-in (in the style of RFC 8628; sc-8900, the auth side, ported from today's
+//! `fleetlayer login`'s device-code sign-in (in the style of RFC 8628; sc-8900, the auth side, ported from today's
 //! server). The CLI asks for a code pair: a secret device code it polls with, and a short user code the person types
 //! or follows on the app's /device page. Once they approve it, the next poll gets a new personal token, once, and the
 //! person gets a security notice. Codes last ten minutes.
 //!
 //! A code pair can be asked for by anyone, so the approval page is built against phishing: it names the request as a
-//! VisualCI command-line sign-in, with where and when it was asked for, and says to approve it only right after running
-//! `visualci login`; the name the CLI sent is a detail below that. Each address may ask for a few codes in ten minutes,
+//! Fleetlayer command-line sign-in, with where and when it was asked for, and says to approve it only right after running
+//! `fleetlayer login`; the name the CLI sent is a detail below that. Each address may ask for a few codes in ten minutes,
 //! and expired codes are deleted daily.
 
 use std::net::IpAddr;
@@ -97,7 +97,7 @@ pub fn normalize_user_code(code: &str) -> String {
 #[laravel::input]
 #[validate(anyone)]
 pub struct CodeInput {
-    /// What's asking, shown when the person approves: "visualci CLI on ada-laptop".
+    /// What's asking, shown when the person approves: "fleetlayer CLI on ada-laptop".
     name: Option<String>,
 }
 
@@ -110,7 +110,7 @@ pub async fn code(
 ) -> laravel::Result<Json<Value>> {
     let requester = requester.map(|r| r.0.0.to_string());
     let client: String = p.name.unwrap_or_default().chars().filter(|c| !c.is_control()).take(100).collect();
-    let client = if client.trim().is_empty() { "visualci CLI".to_string() } else { client };
+    let client = if client.trim().is_empty() { "fleetlayer CLI".to_string() } else { client };
     let lifetime = LIFETIME_SECONDS;
     for _ in 0..5 {
         let device = laravel::str::random(40);
@@ -179,7 +179,7 @@ pub async fn token(Valid(p): Valid<TokenInput>) -> laravel::Result<Json<Value>> 
         };
         let user_id: i64 = row.try_get("user_id")?;
         let client: String = row.try_get("client_name")?;
-        let (token, token_hash_, shown) = super::tokens::generate("vcu_");
+        let (token, token_hash_, shown) = super::tokens::generate(super::TOKEN_PREFIX);
         db::query!(
             tx,
             "INSERT INTO user_tokens (user_id, name, token_hash, token_prefix, created_at, updated_at) \
@@ -213,8 +213,8 @@ pub async fn token(Valid(p): Valid<TokenInput>) -> laravel::Result<Json<Value>> 
 }
 
 /// What the approval page says, before anything the request itself sent.
-pub const LABEL: &str = "VisualCI command-line sign-in";
-pub const WARNING: &str = "Only approve this if you just ran visualci login yourself. Approving gives whoever asked a \
+pub const LABEL: &str = "Fleetlayer command-line sign-in";
+pub const WARNING: &str = "Only approve this if you just ran fleetlayer login yourself. Approving gives whoever asked a \
                            token that acts as you.";
 
 /// `GET /api/ui/device/{code}`: the sign-in a user code asks for, to approve or deny: a fixed label and warning, where
@@ -243,7 +243,7 @@ pub async fn show(
     })))
 }
 
-/// Delete codes that expired more than a day ago, daily; pushes `VISUALCI_DEVICE_PRUNE_HEARTBEAT`.
+/// Delete codes that expired more than a day ago, daily; pushes `FLEETLAYER_DEVICE_PRUNE_HEARTBEAT`.
 #[derive(Queueable, Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct PruneDeviceLogins;
 

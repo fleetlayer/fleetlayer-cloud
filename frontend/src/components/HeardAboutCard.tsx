@@ -3,7 +3,7 @@ import { useHeardAbout } from '../api/hooks'
 import type { HeardAboutOption } from '../api/types'
 import { Button } from './ui'
 
-/** "How did you hear about VisualCI?", asked once after sign-up. Optional: Skip closes it for good. */
+/** "How did you hear about Fleetlayer?", asked once after sign-up. Optional: Skip closes it for good. */
 export function HeardAboutCard({ options }: { options: HeardAboutOption[] }) {
   const id = useId()
   const answer = useHeardAbout()
@@ -20,7 +20,7 @@ export function HeardAboutCard({ options }: { options: HeardAboutOption[] }) {
       }}
     >
       <div className="heard-about-head">
-        <h2 id={`${id}-title`}>How did you hear about VisualCI?</h2>
+        <h2 id={`${id}-title`}>How did you hear about Fleetlayer?</h2>
         <Button variant="ghost" size="sm" disabled={answer.isPending} onClick={() => answer.mutate({ skip: true })}>
           Skip
         </Button>

@@ -1,6 +1,6 @@
 //! Scheduled work pushes its result to a Gatus external endpoint when one is configured (each job's
-//! `VISUALCI_<JOB>_HEARTBEAT_URL` and `_TOKEN`, [`crate::config::Heartbeats`]), so a run that failed, or no run at all,
-//! alerts. Ported from today's server.
+//! `FLEETLAYER_<JOB>_HEARTBEAT_URL` and `_TOKEN`, [`crate::config::Heartbeats`]), so a run that failed, or no run at
+//! all, alerts. From VisualCI (Apache-2.0, changed: the jobs).
 
 use laravel::http::client;
 
@@ -11,14 +11,9 @@ use crate::config::Heartbeats;
 pub enum Heartbeat {
     Emails,
     SignUps,
-    Live,
     DevicePrune,
-    ForgeSync,
-    Retention,
-    Demo,
-    BuildsExpire,
-    GroupsCheck,
     CreditOverrides,
+    WaitlistPrune,
 }
 
 impl Heartbeats {
@@ -28,14 +23,9 @@ impl Heartbeats {
         let (url, token) = match heartbeat {
             Heartbeat::Emails => (&self.emails_url, &self.emails_token),
             Heartbeat::SignUps => (&self.signups_url, &self.signups_token),
-            Heartbeat::Live => (&self.live_url, &self.live_token),
             Heartbeat::DevicePrune => (&self.device_prune_url, &self.device_prune_token),
-            Heartbeat::ForgeSync => (&self.forge_sync_url, &self.forge_sync_token),
-            Heartbeat::Retention => (&self.retention_url, &self.retention_token),
-            Heartbeat::Demo => (&self.demo_url, &self.demo_token),
-            Heartbeat::BuildsExpire => (&self.builds_expire_url, &self.builds_expire_token),
-            Heartbeat::GroupsCheck => (&self.groups_check_url, &self.groups_check_token),
             Heartbeat::CreditOverrides => (&self.credit_overrides_url, &self.credit_overrides_token),
+            Heartbeat::WaitlistPrune => (&self.waitlist_prune_url, &self.waitlist_prune_token),
         };
         (url.as_deref(), token.as_deref())
     }

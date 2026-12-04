@@ -1,4 +1,4 @@
-//! `visualci login`: the CLI gets a code pair, the person approves the user code, and the next poll gets a working
+//! `fleetlayer login`: the CLI gets a code pair, the person approves the user code, and the next poll gets a working
 //! personal token, once, with a security notice; a denied code says so.
 
 use app::models::User;
@@ -9,7 +9,7 @@ use laravel::testing::prelude::*;
 #[laravel::test]
 async fn an_approved_code_gives_the_cli_one_token(app: Application) -> laravel::Result<()> {
     let ada = create!(User { pid: laravel::str::uuid7(), name: "Ada", email: "ada@example.com", staff: false }).await?;
-    let pair = app.post("/api/v1/device/code").json(json!({ "name": "visualci CLI on ada-laptop" })).await;
+    let pair = app.post("/api/v1/device/code").json(json!({ "name": "fleetlayer CLI on ada-laptop" })).await;
     pair.assert_ok().assert_json_path("interval", 3);
     let device = pair.json()["device_code"].as_str().unwrap().to_string();
     let user_code = pair.json()["user_code"].as_str().unwrap().to_string();
@@ -27,8 +27,8 @@ async fn an_approved_code_gives_the_cli_one_token(app: Application) -> laravel::
         .acting_as(&ada)
         .await
         .assert_ok()
-        .assert_json_path("label", "VisualCI command-line sign-in")
-        .assert_json_path("client", "visualci CLI on ada-laptop");
+        .assert_json_path("label", "Fleetlayer command-line sign-in")
+        .assert_json_path("client", "fleetlayer CLI on ada-laptop");
     app.post(format!("/api/ui/device/{user_code}"))
         .acting_as(&ada)
         .header("sec-fetch-site", "same-origin")
@@ -44,7 +44,7 @@ async fn an_approved_code_gives_the_cli_one_token(app: Application) -> laravel::
         .header("authorization", format!("Bearer {token}"))
         .await
         .assert_ok()
-        .assert_json_path("client.token_name", "visualci CLI on ada-laptop");
+        .assert_json_path("client.token_name", "fleetlayer CLI on ada-laptop");
     poll().await.assert_json_path("status", "expired");
     let notices: Option<i64> = db::query!("SELECT count(*) FROM emails WHERE kind = 'device_sign_in'").scalar().await?;
     assert_eq!(notices, Some(1));

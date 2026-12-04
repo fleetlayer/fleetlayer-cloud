@@ -1,8 +1,0 @@
-{
-  "mcpServers": {
-    "visualci": {
-      "type": "http",
-      "url": "https://mcp.visualci.com/mcp"
-    }
-  }
-}

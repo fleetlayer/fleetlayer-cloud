@@ -1,24 +1,19 @@
+// From VisualCI (Apache-2.0), changed: no projects, builds, snapshots, pulls, repositories or OAuth consent; the staff
+// waitlist.
 import { Outlet, createRootRouteWithContext, createRoute, createRouter } from '@tanstack/react-router'
-import { parseSearch, stringifySearch } from './search'
+import { parseSearch, stringifySearch } from './lib/searchParams'
 import type { QueryClient } from '@tanstack/react-query'
-import type { SetupStepKey } from './api/types'
 import { AppGate, NotFound } from './components/AppShell'
 import { Home } from './pages/Home'
 import { OrgPage } from './pages/OrgPage'
-import { RepositoriesPage } from './pages/RepositoriesPage'
 import { BillingPage } from './pages/BillingPage'
-import { ProjectPage, type ProjectTab } from './pages/ProjectPage'
-import { BuildPage } from './pages/BuildPage'
-import { PullPage } from './pages/PullPage'
-import { SnapshotPage } from './pages/SnapshotPage'
-import { SNAPSHOT_MODES, type SnapshotMode } from './lib/snapshotModes'
 import { AccountPage } from './pages/AccountPage'
 import { StaffFeedbackPage } from './pages/StaffFeedbackPage'
 import { StaffEmailsPage } from './pages/StaffEmailsPage'
 import { StaffPage } from './pages/StaffPage'
+import { StaffWaitlistPage } from './pages/StaffWaitlistPage'
 import { AskPage } from './pages/AskPage'
 import { DevicePage } from './pages/DevicePage'
-import { AuthorizePage } from './pages/AuthorizePage'
 
 const rootRoute = createRootRouteWithContext<{ queryClient: QueryClient }>()({
   component: Outlet,
@@ -33,9 +28,6 @@ const homeRoute = createRoute({
   validateSearch: (search: Record<string, unknown>): { all?: boolean } => (search.all ? { all: true } : {}),
 })
 
-// An MCP client's sign-in and consent: outside the app's layout, since the person may not have an account yet.
-const authorizeRoute = createRoute({ getParentRoute: () => rootRoute, path: 'oauth/authorize', component: AuthorizePage })
-
 // Every signed-in screen below `/` sits in this pathless layout: the top bar, and a sign-in prompt for deep links
 // opened while signed out.
 const appRoute = createRoute({ getParentRoute: () => rootRoute, id: '_app', component: AppGate })
@@ -46,34 +38,13 @@ const accountRoute = createRoute({ getParentRoute: () => appRoute, path: 'accoun
 // `staff` is reserved too. The API answers 404 to anyone who isn't staff.
 const staffFeedbackRoute = createRoute({ getParentRoute: () => appRoute, path: 'staff/feedback', component: StaffFeedbackPage })
 const staffEmailsRoute = createRoute({ getParentRoute: () => appRoute, path: 'staff/emails', component: StaffEmailsPage })
+const staffWaitlistRoute = createRoute({ getParentRoute: () => appRoute, path: 'staff/waitlist', component: StaffWaitlistPage })
 const staffRoute = createRoute({ getParentRoute: () => appRoute, path: 'staff', component: StaffPage })
 const askRoute = createRoute({ getParentRoute: () => appRoute, path: 'account/ask', component: AskPage })
-// `device` is a reserved slug: `visualci login` sends people here to approve the CLI's code.
+// `device` is a reserved slug: the CLI's sign-in sends people here to approve its code.
 const deviceRoute = createRoute({ getParentRoute: () => appRoute, path: 'device', component: DevicePage })
 
-const SETUP_STEPS = ['install_github_app', 'add_to_ci', 'connect_agent', 'review_changes'] as const
-const orgRoute = createRoute({
-  getParentRoute: () => appRoute,
-  path: '$org',
-  component: OrgPage,
-  // The GitHub App's Setup URL lands here with the next step open and the installation it set up
-  validateSearch: (search: Record<string, unknown>): { setup?: SetupStepKey; installation?: string } => ({
-    ...(SETUP_STEPS.includes(search.setup as SetupStepKey) ? { setup: search.setup as SetupStepKey } : {}),
-    ...(search.installation != null && /^\d{1,20}$/.test(String(search.installation)) ? { installation: String(search.installation) } : {}),
-  }),
-})
-
-// The repository picker: the GitHub App's set-up lands here, and "Add repositories" opens it later
-const repositoriesRoute = createRoute({
-  getParentRoute: () => appRoute,
-  path: '$org/repositories',
-  component: RepositoriesPage,
-  validateSearch: (search: Record<string, unknown>): { installation?: string; q?: string; page?: number } => ({
-    ...(search.installation != null && /^\d{1,20}$/.test(String(search.installation)) ? { installation: String(search.installation) } : {}),
-    ...(typeof search.q === 'string' && search.q !== '' ? { q: search.q.slice(0, 100) } : {}),
-    ...(Number(search.page) > 1 ? { page: Math.floor(Number(search.page)) } : {}),
-  }),
-})
+const orgRoute = createRoute({ getParentRoute: () => appRoute, path: '$org', component: OrgPage })
 
 const billingRoute = createRoute({ getParentRoute: () => appRoute, path: '$org/billing', component: () => <BillingPage tab="plan" /> })
 const billingUsageRoute = createRoute({ getParentRoute: () => appRoute, path: '$org/billing/usage', component: () => <BillingPage tab="usage" /> })
@@ -88,60 +59,22 @@ const billingInvoicesRoute = createRoute({
   component: () => <BillingPage tab="invoices" />,
 })
 
-const projectRoute = createRoute({
-  getParentRoute: () => appRoute,
-  path: '$org/$project',
-  component: ProjectPage,
-  validateSearch: (search: Record<string, unknown>): { tab?: ProjectTab } =>
-    search.tab === 'settings' || search.tab === 'tokens' ? { tab: search.tab } : {},
-})
-
-const buildRoute = createRoute({
-  getParentRoute: () => appRoute,
-  path: '$org/$project/builds/$number',
-  params: {
-    parse: (p) => ({ ...p, number: Number(p.number) }),
-    stringify: (p) => ({ ...p, number: String(p.number) }),
-  },
-  component: BuildPage,
-})
-
-const pullRoute = createRoute({
-  getParentRoute: () => appRoute,
-  path: '$org/$project/pulls/$number',
-  params: {
-    parse: (p) => ({ ...p, number: Number(p.number) }),
-    stringify: (p) => ({ ...p, number: String(p.number) }),
-  },
-  component: PullPage,
-})
-
-const snapshotRoute = createRoute({
-  getParentRoute: () => appRoute,
-  path: '$org/$project/builds/$number/snapshots/$id',
-  params: {
-    parse: (p) => ({ ...p, number: Number(p.number) }),
-    stringify: (p) => ({ ...p, number: String(p.number) }),
-  },
-  // ?mode=side|diff|slider|base|head opens the snapshot in that view (and remembers it, like the buttons).
-  // ?against=previous compares with the branch's previous build instead of the baseline; ?thread=<id> selects a
-  // comment thread.
-  validateSearch: (
-    search: Record<string, unknown>,
-  ): { mode?: SnapshotMode; against?: 'previous'; thread?: string } => ({
-    ...(typeof search.mode === 'string' && (SNAPSHOT_MODES as readonly string[]).includes(search.mode)
-      ? { mode: search.mode as SnapshotMode }
-      : {}),
-    ...(search.against === 'previous' ? { against: 'previous' as const } : {}),
-    ...(typeof search.thread === 'string' || typeof search.thread === 'number' ? { thread: String(search.thread) } : {}),
-  }),
-  component: SnapshotPage,
-})
-
 const routeTree = rootRoute.addChildren([
   homeRoute,
-  authorizeRoute,
-  appRoute.addChildren([accountRoute, askRoute, deviceRoute, staffRoute, staffFeedbackRoute, staffEmailsRoute, orgRoute, repositoriesRoute, billingRoute, billingUsageRoute, billingMethodsRoute, billingInvoicesRoute, projectRoute, buildRoute, pullRoute, snapshotRoute]),
+  appRoute.addChildren([
+    accountRoute,
+    askRoute,
+    deviceRoute,
+    staffRoute,
+    staffFeedbackRoute,
+    staffEmailsRoute,
+    staffWaitlistRoute,
+    orgRoute,
+    billingRoute,
+    billingUsageRoute,
+    billingMethodsRoute,
+    billingInvoicesRoute,
+  ]),
 ])
 
 export function makeRouter(queryClient: QueryClient) {

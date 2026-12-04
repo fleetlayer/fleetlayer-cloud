@@ -1,7 +1,7 @@
-//! A new account gets its own organization and project (the SignedUp listener).
+//! A new account gets its own organization (the SignedUp listener).
 
 use app::auth::sign_in::SignedUp;
-use app::models::{Membership, Organization, Project, User, slug_from};
+use app::models::{Membership, Organization, User, slug_from};
 use app::testing::fixtures;
 use laravel::model::create;
 use laravel::testing::prelude::*;
@@ -19,9 +19,6 @@ async fn signing_up_makes_an_empty_organization(_app: Application) -> laravel::R
     assert_eq!(org.name, "Ada Lovelace");
     let member = Membership::query().filter(Membership::organization_id.eq(org.id)).first().await?.expect("a member");
     assert_eq!((member.user_id, member.role.as_str(), member.source.as_str()), (ada.id, "admin", "created"));
-    let projects: Vec<String> =
-        Project::query().filter(Project::organization_id.eq(org.id)).get().await?.into_iter().map(|p| p.slug).collect();
-    assert!(projects.is_empty(), "setting up the GitHub App makes its projects: {projects:?}");
     Ok(())
 }
 

@@ -1,5 +1,1 @@
-//! Queued jobs.
-
-pub mod build_download;
-pub mod process_build;
-pub mod purge_gallery;
+//! Queued jobs. The email outbox's delivery and the sign-up notices are beside their code (`notify`, `auth::me`).

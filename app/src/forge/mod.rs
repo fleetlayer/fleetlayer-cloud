@@ -1,38 +1,22 @@
-//! Forges: where a project's repository lives (GitHub and GitLab), ported from today's server (sc-8900, the forge
-//! side). These are the forge-neutral types: kinds, permissions, repository URLs, and what a sign-in learns. Each
-//! forge's API calls are in its own module.
+//! GitHub sign-in: who someone is, as GitHub says. Starting from Fleetlayer's forge module (Apache-2.0, changed: only
+//! the sign-in identity is kept; GitLab, repositories, the GitHub App and its webhooks are gone).
 
-pub mod checks;
-pub mod events;
 pub mod github;
-pub mod github_app;
-pub mod gitlab;
-pub mod installations;
-pub mod link;
-pub mod open_source;
-pub mod outbound;
-pub mod pr_comment;
-pub mod report;
-pub mod sync;
-pub mod webhooks;
 
-use crate::auth::Role;
-
-/// A forge's name as stored (`projects.forge`, `identities.forge`, `memberships.source`).
+/// A sign-in provider's name as stored (`identities.forge`). GitHub is the only one today; another provider is a new
+/// variant.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ForgeKind {
     Github,
-    Gitlab,
 }
 
 impl ForgeKind {
-    pub const ALL: [Self; 2] = [Self::Github, Self::Gitlab];
+    pub const ALL: [Self; 1] = [Self::Github];
 
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Github => "github",
-            Self::Gitlab => "gitlab",
         }
     }
 
@@ -41,76 +25,17 @@ impl ForgeKind {
         Self::ALL.into_iter().find(|k| k.as_str() == s)
     }
 
-    /// The forge's name for people.
+    /// The provider's name for people.
     #[must_use]
     pub const fn label(self) -> &'static str {
         match self {
             Self::Github => "GitHub",
-            Self::Gitlab => "GitLab",
         }
     }
 }
 
-/// A person's permission on a repository, in the forge's own terms (GitHub's five levels; other forges map theirs).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub enum Permission {
-    Read,
-    Triage,
-    Write,
-    Maintain,
-    Admin,
-}
-
-impl Permission {
-    /// GitHub's name for it.
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Read => "read",
-            Self::Triage => "triage",
-            Self::Write => "write",
-            Self::Maintain => "maintain",
-            Self::Admin => "admin",
-        }
-    }
-
-    /// From GitHub's name for it ([`Permission::as_str`]).
-    #[must_use]
-    pub fn parse(name: &str) -> Option<Self> {
-        [Self::Read, Self::Triage, Self::Write, Self::Maintain, Self::Admin].into_iter().find(|p| p.as_str() == name)
-    }
-
-    /// The VisualCI role it gives: admin or maintain → admin, write → member (review and approve), triage or read →
-    /// read.
-    #[must_use]
-    pub const fn role(self) -> Role {
-        match self {
-            Self::Admin | Self::Maintain => Role::Admin,
-            Self::Write => Role::Member,
-            Self::Triage | Self::Read => Role::Read,
-        }
-    }
-}
-
-/// A repository on a forge, named by its web URL (`https://github.com/acme/web`, `https://gitlab.com/acme/web/app`).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Repository {
-    pub forge: ForgeKind,
-    /// `https://github.com/acme/web`: no trailing slash or `.git`.
-    pub url: String,
-    /// The forge's own path for it: `acme/web` (GitLab: `group/subgroup/project`, nested groups and all).
-    pub path: String,
-    /// The forge's permanent ID for it, when known (a webhook delivery carries it). A renamed or transferred
-    /// repository keeps it, and a new repository that takes the old name gets another.
-    pub id: Option<String>,
-}
-
-/// GitLab instances other than gitlab.com whose project URLs parse as GitLab repositories (base URLs without a
-/// trailing slash: `https://gitlab.example.com`, `http://docspring-dev.hs:5196`).
-static GITLAB_INSTANCES: std::sync::RwLock<Vec<String>> = std::sync::RwLock::new(Vec::new());
-
-/// GitHub's web address: the framework's `GITHUB_URL` (its social login signs in there), github.com unless the
-/// journeys point it at their stub (refused in production, [`check_github`]).
+/// GitHub's web address: the framework's `GITHUB_URL` (its social login signs in there), github.com unless a test
+/// points it at a stub (refused in production, [`check_github`]).
 #[must_use]
 pub fn github_web() -> String {
     laravel::config().social.github_url.trim().trim_end_matches('/').to_string()
@@ -127,8 +52,8 @@ pub fn github_api() -> String {
     }
 }
 
-/// Boot check: only testing and local may point `GITHUB_URL` anywhere but github.com (the journeys' GitHub stub), so
-/// production can never sign people in against another server.
+/// Boot check: only testing and local may point `GITHUB_URL` anywhere but github.com, so production can never sign
+/// people in against another server.
 ///
 /// # Errors
 /// When `GITHUB_URL` isn't github.com outside testing and local.
@@ -144,190 +69,31 @@ pub fn check_github(config: &laravel::config::Config) -> laravel::Result<()> {
     )))
 }
 
-/// Recognise a GitLab instance's project URLs.
-pub fn register_gitlab_instance(base_url: &str) {
-    let base = base_url.trim().trim_end_matches('/').to_ascii_lowercase();
-    if base.is_empty() || base == "https://gitlab.com" {
-        return;
-    }
-    if let Ok(mut list) = GITLAB_INSTANCES.write()
-        && !list.contains(&base)
-    {
-        list.push(base);
-    }
-}
-
-/// The registered GitLab instance a URL is on, with the rest of its path.
-fn on_gitlab_instance(input: &str) -> Option<(String, String)> {
-    let list = GITLAB_INSTANCES.read().ok()?;
-    let lower = input.to_ascii_lowercase();
-    list.iter().find_map(|base| {
-        let rest = lower.strip_prefix(base.as_str())?.strip_prefix('/')?;
-        Some((base.clone(), input[input.len() - rest.len()..].to_string()))
-    })
-}
-
-impl Repository {
-    /// The same repository, with the forge's ID for it.
-    #[must_use]
-    pub fn with_id(mut self, id: Option<String>) -> Self {
-        self.id = id;
-        self
-    }
-
-    /// A repository from its web or clone URL (`https://github.com/acme/web`, `…/web.git`,
-    /// `git@github.com:acme/web.git`, `https://gitlab.com/acme/web/app`), or GitHub's `owner/name`. `None` for a
-    /// forge VisualCI doesn't know yet.
-    #[must_use]
-    pub fn parse(input: &str) -> Option<Self> {
-        let s = input.trim().trim_end_matches('/');
-        let s = s.strip_suffix(".git").unwrap_or(s);
-        if let Some((base, path)) = on_gitlab_instance(s) {
-            let parts: Vec<&str> = path.split('/').collect();
-            let valid = |p: &str| {
-                !p.is_empty()
-                    && p != "."
-                    && p != ".."
-                    && p.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c))
-            };
-            if !(2..=21).contains(&parts.len()) || parts.contains(&"-") || !parts.iter().all(|p| valid(p)) {
-                return None;
-            }
-            let path = parts.join("/");
-            return Some(Self { forge: ForgeKind::Gitlab, url: format!("{base}/{path}"), path, id: None });
-        }
-        let (host, path) = if let Some(rest) = s.strip_prefix("git@") {
-            rest.split_once(':')?
-        } else if let Some(rest) = s.strip_prefix("https://").or_else(|| s.strip_prefix("http://")) {
-            let rest = rest.rsplit_once('@').map_or(rest, |(_, r)| r);
-            rest.split_once('/')?
-        } else {
-            ("github.com", s)
-        };
-        let host = host.to_ascii_lowercase();
-        let (forge, host) = match host.as_str() {
-            "github.com" | "www.github.com" => (ForgeKind::Github, "github.com"),
-            "gitlab.com" | "www.gitlab.com" => (ForgeKind::Gitlab, "gitlab.com"),
-            _ => return None,
-        };
-        let parts: Vec<&str> = path.split('/').collect();
-        let valid = |p: &str| {
-            !p.is_empty() && p != "." && p != ".." && p.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c))
-        };
-        // GitHub: owner/name. GitLab: a project in a group and up to 20 levels of subgroups; `-` starts GitLab's own
-        // pages (`…/-/merge_requests/1`), never a group or project.
-        let shape = match forge {
-            ForgeKind::Github => parts.len() == 2,
-            ForgeKind::Gitlab => (2..=21).contains(&parts.len()) && !parts.contains(&"-"),
-        };
-        if !shape || !parts.iter().all(|p| valid(p)) {
-            return None;
-        }
-        let path = parts.join("/");
-        Some(Self { forge, url: format!("https://{host}/{path}"), path, id: None })
-    }
-
-    /// A GitLab project's web URL on any host: gitlab.com, or a self-managed instance at the root of its host
-    /// (`https://gitlab.example.com/group/sub/project`). For URLs already known to be GitLab's (a project linked to
-    /// GitLab, a GitLab webhook's payload, a host an organization registered).
-    #[must_use]
-    pub fn parse_gitlab(input: &str) -> Option<Self> {
-        let s = input.trim().trim_end_matches('/');
-        let s = s.strip_suffix(".git").unwrap_or(s);
-        let (scheme, rest) = s.split_once("://").filter(|(scheme, _)| matches!(*scheme, "https" | "http"))?;
-        let (host, path) = rest.split_once('/')?;
-        let host = host.rsplit_once('@').map_or(host, |(_, h)| h).to_ascii_lowercase();
-        if host.is_empty() || host.contains(['/', ' ']) {
-            return None;
-        }
-        let parts: Vec<&str> = path.split('/').collect();
-        let valid = |p: &str| {
-            !p.is_empty() && p != "." && p != ".." && p.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c))
-        };
-        if !(2..=21).contains(&parts.len()) || parts.contains(&"-") || !parts.iter().all(|p| valid(p)) {
-            return None;
-        }
-        let path = parts.join("/");
-        let scheme = if host == "gitlab.com" || host == "www.gitlab.com" { "https" } else { scheme };
-        let host = host.strip_prefix("www.").filter(|h| *h == "gitlab.com").unwrap_or(&host);
-        Some(Self { forge: ForgeKind::Gitlab, url: format!("{scheme}://{host}/{path}"), path, id: None })
-    }
-
-    /// The base URL of the site the repository is on: `https://gitlab.example.com`.
-    #[must_use]
-    pub fn site_url(&self) -> &str {
-        let after_scheme = self.url.find("://").map_or(0, |i| i + 3);
-        self.url[after_scheme..].find('/').map_or(self.url.as_str(), |i| &self.url[..after_scheme + i])
-    }
-}
-
-/// What the forge says about a repository: whether it's public, and its licence (for open source projects).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Visibility {
-    /// The forge's permanent ID for the repository.
-    pub id: Option<String>,
-    pub public: bool,
-    /// The SPDX id of the licence the forge detected, if any.
-    pub licence: Option<String>,
-}
-
-/// Someone who signed in with a forge.
+/// Someone who signed in with GitHub.
 #[derive(Debug, Clone)]
 pub struct Identity {
     pub forge: ForgeKind,
-    /// The forge's permanent user ID.
+    /// GitHub's permanent user ID.
     pub id: String,
     pub login: String,
     pub name: Option<String>,
     pub avatar_url: Option<String>,
     /// Verified addresses, primary first, lowercased.
     pub verified_emails: Vec<String>,
-    /// Where the account lives: '' for github.com and gitlab.com, a self-managed GitLab's base URL otherwise.
+    /// Where the account lives: '' for github.com.
     pub site: String,
 }
 
 impl Identity {
-    /// The addresses this sign-in proves the person owns. Only github.com, gitlab.com and the server's configured
-    /// GitLab count: a self-managed instance is added by any organization's admin and says whatever it likes about its
-    /// accounts, so its addresses never find an existing account, become a new account's address, or accept an
-    /// invitation.
+    /// The addresses this sign-in proves the person owns.
     #[must_use]
     pub fn trusted_emails(&self) -> &[String] {
         if self.site.is_empty() { &self.verified_emails } else { &[] }
     }
 }
 
-/// What a sign-in learns: who it is and what they can reach.
+/// What a sign-in learns.
 #[derive(Debug, Clone)]
 pub struct SignIn {
     pub identity: Identity,
-    /// Every repository the forge app can see that this person has a permission on.
-    pub repositories: Vec<(Repository, Permission)>,
-    /// The GitHub App's installations this person can reach (none on GitLab).
-    pub installations: Vec<Installation>,
-    /// Each repository they can reach through each of those installations, for the repository picker.
-    pub reachable: Vec<Reachable>,
-}
-
-/// A repository someone can reach through an installation of the GitHub App, and their permission on it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Reachable {
-    pub installation_id: String,
-    /// With GitHub's ID for it.
-    pub repository: Repository,
-    pub permission: Permission,
-    pub private: bool,
-    pub archived: bool,
-}
-
-/// An installation of the VisualCI GitHub App, and the account it's installed on.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Installation {
-    /// GitHub's ID for the installation.
-    pub id: String,
-    /// GitHub's permanent ID for the account.
-    pub account_id: String,
-    pub account_login: String,
-    /// `User` or `Organization`.
-    pub account_type: String,
 }

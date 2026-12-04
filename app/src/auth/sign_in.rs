@@ -1,12 +1,11 @@
-//! Signing in with a forge, ported from today's server (sc-8900, the auth side), at the same URLs so the web app's
-//! links keep working: `GET /auth/{forge}?return_to=…` starts it, `GET /auth/{forge}/callback` finishes it,
-//! `POST /auth/logout` ends the session.
+//! Signing in with GitHub: `GET /auth/github?return_to=…` starts it, `GET /auth/github/callback` finishes it,
+//! `POST /auth/logout` ends the session. Starting from VisualCI's (Apache-2.0, changed: GitHub only, no repository
+//! sync, and closed sign-ups send people to the email waitlist).
 //!
-//! The callback finds the person by their forge identity, else (when they asked to link it) the signed-in user, else
-//! an account with one of their verified email addresses, else makes an account: or, with sign-ups closed
-//! (`VISUALCI_WAITLIST=true`), puts them on the waitlist and shows one line instead. A new account fires
-//! [`SignedUp`] (the domain side gives it its own organization); every sign-in fires [`SignedIn`] with the
-//! repositories the forge says they can reach, for their memberships.
+//! The callback finds the person by their GitHub identity, else an account with one of their verified email
+//! addresses, else makes an account: or, with sign-ups closed (`FLEETLAYER_WAITLIST=true`), adds their verified address
+//! to the waitlist ([`crate::waitlist`]) and shows its page instead. A new account fires [`SignedUp`] (which gives it
+//! its own organization).
 
 use laravel::auth::Auth;
 use laravel::auth::social::{self, Provider};
@@ -18,10 +17,10 @@ use laravel::prelude::*;
 use laravel::session::Session;
 
 use crate::config::{DevLogin, SignUps};
-use crate::forge::{self, ForgeKind, Identity, Permission, Repository};
+use crate::forge::{self, ForgeKind, Identity};
 use crate::models::User;
 
-/// Someone signed up: a new account. The domain side gives it its own organization and project.
+/// Someone signed up: a new account. A listener gives it its own organization.
 #[derive(laravel::event::Event, Clone, Debug)]
 pub struct SignedUp {
     pub user_id: i64,
@@ -29,17 +28,7 @@ pub struct SignedUp {
     pub via: String,
 }
 
-/// Someone signed in, with what the forge says they can reach: their memberships follow it.
-#[derive(laravel::event::Event, Clone, Debug)]
-pub struct SignedIn {
-    pub user_id: i64,
-    pub forge: ForgeKind,
-    pub site: String,
-    pub repositories: Vec<(Repository, Permission)>,
-}
-
 const RETURN_TO: &str = "auth.return_to";
-const LINKING: &str = "auth.linking";
 
 #[laravel::query]
 pub struct StartQuery {
@@ -49,7 +38,6 @@ pub struct StartQuery {
 fn provider(forge: &str) -> laravel::Result<Provider> {
     match ForgeKind::parse(forge) {
         Some(ForgeKind::Github) => Ok(Provider::GITHUB),
-        Some(ForgeKind::Gitlab) => Ok(Provider::from("gitlab")),
         None => Err(laravel::abort(404)),
     }
 }
@@ -103,19 +91,21 @@ fn intended_page(url: &str, hosts: &crate::config::HostUrls) -> Option<String> {
     safe_return(&path)
 }
 
-/// `GET /login`: where a page that needs a signed-in person (an MCP client's consent page) sends someone who isn't,
-/// and where they come back from afterwards (sign-in returns to the page they were sent from). One line per forge.
+/// `GET /login`: where a page that needs a signed-in person sends someone who isn't (sign-in returns to the page they
+/// were sent from).
 #[laravel::auth::page(login)]
 pub async fn login_page(social: laravel::config::Section<Social>) -> laravel::http::Response {
-    let forges = forges(&social);
-    let gitlab =
-        if forges.contains(&"gitlab") { "<p><a href=\"/auth/gitlab\">Sign in with GitLab</a></p>" } else { "" };
+    let github = if forges(&social).contains(&"github") {
+        "<p><a href=\"/auth/github\">Sign in with GitHub</a></p>"
+    } else {
+        "<p>Sign-in isn't set up here.</p>"
+    };
     let head = "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" \
-                content=\"width=device-width, initial-scale=1\"><title>Sign in · VisualCI</title><style>body{font:16px/1.5 \
+                content=\"width=device-width, initial-scale=1\"><title>Sign in · Fleetlayer</title><style>body{font:16px/1.5 \
                 system-ui,sans-serif;margin:0;min-height:100vh;display:grid;place-items:center;padding:16px;color:#1a1a1a;\
                 background:#fff}@media (prefers-color-scheme:dark){body{color:#eee;background:#111}a{color:#9cf}}\
-                p{margin:0 0 8px}</style></head><body><main><p><a href=\"/auth/github\">Sign in with GitHub</a></p>";
-    let page = format!("{head}{gitlab}</main></body></html>");
+                p{margin:0 0 8px}</style></head><body><main>";
+    let page = format!("{head}{github}</main></body></html>");
     laravel::http::Response::new(laravel::view::Html::raw(page))
 }
 
@@ -132,22 +122,7 @@ pub async fn start(
             let _: Option<String> = session.pull(RETURN_TO);
         }
     }
-    let _: Option<bool> = session.pull(LINKING);
     social::redirect(provider)
-}
-
-/// `POST /auth/{forge}/link`: link another forge account to the signed-in user. A JSON POST, which a page on another
-/// site can't make with the session cookie. Returns where to go.
-pub async fn link(
-    Params(forge): Params<String>,
-    _user: laravel::auth::Authenticated<User>,
-    session: Session,
-) -> laravel::Result<Json<serde_json::Value>> {
-    let provider = provider(&forge)?;
-    session.put(LINKING, true);
-    let redirect = laravel::http::Response::new(social::redirect(provider)?).into_http();
-    let url = redirect.headers().get(axum::http::header::LOCATION).and_then(|v| v.to_str().ok()).unwrap_or_default();
-    Ok(Json(serde_json::json!({ "url": url })))
 }
 
 /// `GET /auth/{forge}/callback`: back from the forge.
@@ -155,13 +130,11 @@ pub async fn callback(
     Params(forge): Params<String>,
     auth: Auth<User>,
     sign_ups: laravel::config::Section<SignUps>,
-    gitlab: laravel::config::Section<crate::config::Gitlab>,
     hosts: laravel::config::Section<crate::config::HostUrls>,
     session: Session,
 ) -> laravel::Result<laravel::http::Response> {
     let provider = provider(&forge)?;
     let return_to: Option<String> = session.pull(RETURN_TO);
-    let linking: bool = session.pull(LINKING).unwrap_or(false);
     let profile = match social::user(provider).await {
         Ok(profile) => profile,
         Err(social::Error::Denied) => {
@@ -169,37 +142,18 @@ pub async fn callback(
         }
         Err(e) => return Err(e.into()),
     };
-    let sign_in = match ForgeKind::parse(&forge) {
-        Some(ForgeKind::Gitlab) => forge::gitlab::sign_in(&gitlab.url, &profile).await?,
-        _ => forge::github::sign_in(&profile).await?,
-    };
-    let current = auth.user().await?;
-    let link_to = current.as_ref().filter(|_| linking);
-    let via = return_to.as_deref().and_then(mcp_client).map_or_else(|| "web".to_string(), |c| format!("mcp: {c}"));
+    let sign_in = forge::github::sign_in(&profile).await?;
 
-    if sign_ups.closed() && is_new_person(&sign_in.identity, link_to).await? {
-        record_waitlist(&sign_in.identity, &via).await?;
-        return Ok(waitlist_page(&sign_in.identity));
+    if sign_ups.closed() && is_new_person(&sign_in.identity).await? {
+        return crate::waitlist::from_sign_in(&sign_in.identity, &session).await;
     }
-    let (user, created) = user_for_sign_in(&sign_in.identity, link_to).await?;
+    let (user, created) = user_for_sign_in(&sign_in.identity).await?;
     if created {
-        SignedUp { user_id: user.id, via: via.clone() }.dispatch().await?;
+        SignedUp { user_id: user.id, via: "web".to_string() }.dispatch().await?;
     }
-    // The GitHub App's installations they can reach, for the setup page and the checklist's offers
-    if sign_in.identity.forge == ForgeKind::Github {
-        forge::installations::remember(user.id, &sign_in.installations, &sign_in.reachable).await?;
-    }
-    SignedIn {
-        user_id: user.id,
-        forge: sign_in.identity.forge,
-        site: sign_in.identity.site.clone(),
-        repositories: sign_in.repositories,
-    }
-    .dispatch()
-    .await?;
     auth.login(&user).await?;
-    // Back where they started: the return address they came with, else the page that sent them to sign in (an MCP
-    // client's consent page), else the app
+    // Back where they started: the return address they came with, else the page that sent them to sign in, else the
+    // app
     let back = match return_to {
         Some(to) => Redirect::to(to),
         // Laravel's `Authenticate` keeps the page it sent them from under this key (`Redirect::intended`, which
@@ -214,10 +168,10 @@ pub async fn callback(
     Ok(laravel::http::Response::new(back).with_cookie(signed_in_hint(&hosts, true)))
 }
 
-/// `GET /auth/session`: whether this browser is signed in, for visualci.com's static pages ("Open app" instead of
+/// `GET /auth/session`: whether this browser is signed in, for fleetlayer.ai's static pages ("Open app" instead of
 /// "Sign in"): the name and avatar for the button, and the organization when there's just one, so the button goes
 /// straight to it. The site reads it with credentials, so it answers CORS for the site's own origin alone
-/// (`VISUALCI_SITE_URL`, exactly), never a reflected one, and is never cached.
+/// (`FLEETLAYER_SITE_URL`, exactly), never a reflected one, and is never cached.
 pub async fn session(
     auth: Auth<User>,
     hosts: laravel::config::Section<crate::config::HostUrls>,
@@ -268,12 +222,11 @@ pub async fn session(
     Ok(response)
 }
 
-/// The forges a person can sign in with here: those whose OAuth application has both its ID and its secret
-/// (`GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET`, `GITLAB_CLIENT_ID` and `GITLAB_CLIENT_SECRET`, which the framework's
-/// social login reads).
+/// The providers a person can sign in with here: those whose OAuth application has both its ID and its secret
+/// (`GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET`, which the framework's social login reads).
 #[must_use]
 pub fn forges(social: &Social) -> Vec<&'static str> {
-    ["github", "gitlab"].into_iter().filter(|forge| social.client(forge).is_some()).collect()
+    ["github"].into_iter().filter(|forge| social.client(forge).is_some()).collect()
 }
 
 /// `GET /auth/providers`: the sign-in buttons the web app shows.
@@ -303,14 +256,14 @@ impl DevLogin {
         config.section::<Self>().enabled && development(&config.app.env)
     }
 
-    /// Anything but development refuses to boot with `VISUALCI_DEV_LOGIN` on: it would let anyone sign in as anyone.
+    /// Anything but development refuses to boot with `FLEETLAYER_DEV_LOGIN` on: it would let anyone sign in as anyone.
     ///
     /// # Errors
     /// That.
     pub fn check(&self, env: &Environment) -> laravel::Result<()> {
         if self.enabled && !development(env) {
             return Err(laravel::Error::msg(format!(
-                "VISUALCI_DEV_LOGIN is on with APP_ENV={}: it lets anyone sign in as anyone, so it runs only in local or \
+                "FLEETLAYER_DEV_LOGIN is on with APP_ENV={}: it lets anyone sign in as anyone, so it runs only in local or \
                  testing. Remove it from the environment.",
                 env.as_str()
             )));
@@ -327,7 +280,7 @@ pub struct DevLoginInput {
 }
 
 /// `POST /auth/dev-login` (development and tests only, registered only when [`DevLogin::routable`]): signs in as the
-/// user with this email, made if there's none (verified, and asked how they heard about VisualCI like any new
+/// user with this email, made if there's none (verified, and asked how they heard about Fleetlayer like any new
 /// account). It checks [`DevLogin::allowed`] again itself.
 pub async fn dev_login(
     dev: laravel::config::Section<DevLogin>,
@@ -370,10 +323,10 @@ pub async fn logout(
     Ok(laravel::http::Response::new(Json(serde_json::json!({ "ok": true }))).with_cookie(signed_in_hint(&hosts, false)))
 }
 
-/// The cookie visualci.com's static pages read to show "Open app" instead of "Sign in": `1` while signed in. It says
+/// The cookie fleetlayer.ai's static pages read to show "Open app" instead of "Sign in": `1` while signed in. It says
 /// nothing else, so it's readable by the site's script (not `HttpOnly`) and not encrypted (`EncryptCookies` passes it
-/// through). On the site's domain when the app is one of its subdomains (`Domain=visualci.com`), host-only otherwise.
-pub const SIGNED_IN_HINT: &str = "vci_signed_in";
+/// through). On the site's domain when the app is one of its subdomains (`Domain=fleetlayer.ai`), host-only otherwise.
+pub const SIGNED_IN_HINT: &str = "fl_signed_in";
 /// How long the hint lasts: today's session's 30 days, renewed by every `/auth/session`.
 const HINT_DAYS: i64 = 30;
 
@@ -403,16 +356,8 @@ pub fn signed_in_hint(hosts: &crate::config::HostUrls, on: bool) -> laravel::coo
     cookie
 }
 
-/// The MCP client an authorization's return address names (`/oauth/authorize?client_id=…`).
-fn mcp_client(return_to: &str) -> Option<String> {
-    let (path, query) = return_to.split_once('?')?;
-    (path == "/oauth/authorize")
-        .then(|| query.split('&').find_map(|kv| kv.strip_prefix("client_id=")).map(str::to_string))
-        .flatten()
-}
-
 impl SignUps {
-    /// Whether someone new goes on the waitlist instead of getting an account (`VISUALCI_WAITLIST`, which production
+    /// Whether someone new goes on the waitlist instead of getting an account (`FLEETLAYER_WAITLIST`, which production
     /// must set either way).
     #[must_use]
     pub fn closed(&self) -> bool {
@@ -438,22 +383,14 @@ async fn user_by_email(id: &Identity) -> laravel::Result<Option<User>> {
 }
 
 /// Whether this sign-in would make a new account.
-async fn is_new_person(id: &Identity, link_to: Option<&User>) -> laravel::Result<bool> {
-    Ok(link_to.is_none() && identity_owner(id).await?.is_none() && user_by_email(id).await?.is_none())
+async fn is_new_person(id: &Identity) -> laravel::Result<bool> {
+    Ok(identity_owner(id).await?.is_none() && user_by_email(id).await?.is_none())
 }
 
-/// The user a sign-in belongs to, and whether it was made just now. An identity that's already someone else's can't
-/// be linked to the signed-in user.
-async fn user_for_sign_in(id: &Identity, link_to: Option<&User>) -> laravel::Result<(User, bool)> {
+/// The user a sign-in belongs to, and whether it was made just now.
+async fn user_for_sign_in(id: &Identity) -> laravel::Result<(User, bool)> {
     if let Some(owner) = identity_owner(id).await? {
-        if link_to.is_some_and(|u| u.id != owner) {
-            return Err(laravel::abort_with(
-                409,
-                format!("that {} account is already linked to another VisualCI user", id.forge.label()),
-            ));
-        }
         let user = User::find(owner).await?.ok_or_else(|| laravel::abort(404))?;
-        // The same identity identity_owner found: a GitHub and a GitLab account can have the same number for an ID
         let (login, forge, site, forge_id) = (id.login.as_str(), id.forge.as_str(), id.site.as_str(), id.id.as_str());
         db::query!(
             "UPDATE identities SET login = {login}, updated_at = now() \
@@ -463,12 +400,9 @@ async fn user_for_sign_in(id: &Identity, link_to: Option<&User>) -> laravel::Res
         .await?;
         return Ok((user, false));
     }
-    let (user, created) = match link_to.cloned() {
+    let (user, created) = match user_by_email(id).await? {
         Some(u) => (u, false),
-        None => match user_by_email(id).await? {
-            Some(u) => (u, false),
-            None => (new_user(id).await?, true),
-        },
+        None => (new_user(id).await?, true),
     };
     let (user_id, forge, site, forge_id, login) =
         (user.id, id.forge.as_str(), id.site.as_str(), id.id.as_str(), id.login.as_str());
@@ -487,7 +421,7 @@ async fn new_user(id: &Identity) -> laravel::Result<User> {
         .trusted_emails()
         .first()
         .cloned()
-        .unwrap_or_else(|| format!("{}+{}@users.noreply.{}.visualci.com", id.id, id.login, id.forge.as_str()));
+        .unwrap_or_else(|| format!("{}+{}@users.noreply.{}.fleetlayer.ai", id.id, id.login, id.forge.as_str()));
     let verified = (!id.trusted_emails().is_empty()).then(laravel::now);
     let user = create!(User {
         pid: laravel::str::uuid7(),
@@ -498,40 +432,8 @@ async fn new_user(id: &Identity) -> laravel::Result<User> {
         staff: false,
     })
     .await?;
-    // "How did you hear about VisualCI?" is asked once, after sign-up; the team's email waits for it
+    // "How did you hear about Fleetlayer?" is asked once, after sign-up; the team's email waits for it
     let user_id = user.id;
     db::query!("UPDATE users SET heard_about_pending = true WHERE id = {user_id}").update().await?;
     Ok(user)
-}
-
-async fn record_waitlist(id: &Identity, source: &str) -> laravel::Result<()> {
-    let (forge, site, forge_id, login) = (id.forge.as_str(), id.site.as_str(), id.id.as_str(), id.login.as_str());
-    let (name, email) = (id.name.clone(), id.trusted_emails().first().cloned());
-    db::query!(
-        "INSERT INTO waitlist (forge, site, forge_user_id, login, name, email, source, created_at, updated_at) \
-         VALUES ({forge}, {site}, {forge_id}, {login}, {name}, {email}, {source}, now(), now()) \
-         ON CONFLICT (forge, site, forge_user_id) DO UPDATE SET login = EXCLUDED.login, \
-           name = COALESCE(EXCLUDED.name, waitlist.name), email = COALESCE(EXCLUDED.email, waitlist.email), \
-           updated_at = now()"
-    )
-    .statement()
-    .await?;
-    Ok(())
-}
-
-/// The one page someone on the waitlist sees.
-fn waitlist_page(id: &Identity) -> laravel::http::Response {
-    let escape = |s: &str| s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;");
-    let line = match id.trusted_emails().first() {
-        Some(email) => format!("VisualCI opens in about 48 hours. We'll email you at {}.", escape(email)),
-        None => "VisualCI opens in about 48 hours.".to_string(),
-    };
-    let html = format!(
-        "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" \
-         content=\"width=device-width, initial-scale=1\"><title>VisualCI</title><style>body{{font:16px/1.5 \
-         system-ui,sans-serif;margin:0;min-height:100vh;display:grid;place-items:center;padding:16px;color:#1a1a1a;\
-         background:#fff}}@media (prefers-color-scheme:dark){{body{{color:#eee;background:#111}}}}p{{max-width:32rem;\
-         margin:0}}</style></head><body><p>{line}</p></body></html>"
-    );
-    laravel::http::Response::new(laravel::view::Html::raw(html))
 }

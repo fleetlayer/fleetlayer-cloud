@@ -1,10 +1,11 @@
+// From VisualCI (Apache-2.0), changed: links to the waitlist.
 import { Link } from '@tanstack/react-router'
 import { useStaffSignups } from '../api/hooks'
 import { QueryState } from '../components/QueryState'
 import { Empty } from '../components/ui'
 import { fullDate, timeAgo } from '../lib/format'
 
-/** Staff only: the newest sign-ups and how each heard about VisualCI. */
+/** Staff only: the newest sign-ups and how each heard about Fleetlayer. */
 export function StaffPage() {
   const q = useStaffSignups()
   if (!q.data) return <QueryState error={q.error} isPending={q.isPending} />
@@ -14,6 +15,9 @@ export function StaffPage() {
       <div className="page-head">
         <h1>Sign-ups</h1>
         <span className="row-actions">
+          <Link to="/staff/waitlist" className="btn btn-secondary btn-sm">
+            Waitlist
+          </Link>
           <Link to="/staff/emails" className="btn btn-secondary btn-sm">
             Emails
           </Link>

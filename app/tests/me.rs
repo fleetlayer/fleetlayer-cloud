@@ -92,7 +92,7 @@ async fn the_team_hears_about_a_sign_up_once_it_is_answered(app: Application) ->
     db::query!("UPDATE users SET heard_about_pending = true WHERE id = {id}").update().await?;
     app::auth::me::NotifySignups.dispatch().await?;
     let queued = || async {
-        db::query!("SELECT count(*) FROM emails WHERE kind = 'new_signup' AND recipient = 'support@visualci.com'")
+        db::query!("SELECT count(*) FROM emails WHERE kind = 'new_signup' AND recipient = 'support@fleetlayer.ai'")
             .scalar::<i64>()
             .await
     };

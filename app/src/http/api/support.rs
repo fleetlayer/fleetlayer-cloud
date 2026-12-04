@@ -1,4 +1,4 @@
-//! `POST /api/v1/support/feedback`: the same feedback as MCP's `support_send`, for agents that use the API.
+//! `POST /api/v1/support/feedback`: feedback from agents and scripts with a personal token.
 
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
@@ -20,22 +20,20 @@ pub async fn feedback(
             .and_then(|v| v.strip_prefix("Bearer "))
             .map(str::trim)
             .unwrap_or_default();
-        return ApiError::unauthorized(if token.starts_with("vcu_") {
+        return ApiError::unauthorized(if token.starts_with(crate::auth::TOKEN_PREFIX) {
             "invalid token"
         } else {
-            "a personal access token or a project token is required"
+            "a personal access token is required"
         })
         .into_response();
     };
-    let (user_id, project_id, account) = match &principal {
-        Principal::User { user, .. } => (Some(user.id), None, format!("user:{}", user.id)),
-        Principal::Project { project_id, .. } => (None, Some(*project_id), format!("project:{project_id}")),
-    };
+    let Principal::User { user, .. } = &principal;
+    let (user_id, account) = (Some(user.id), format!("user:{}", user.id));
     let client = headers
         .get(axum::http::header::USER_AGENT)
         .and_then(|v| v.to_str().ok())
         .map(|s| s.chars().take(200).collect());
-    let sender = feedback::Sender { user_id, project_id, account, channel: "api", client };
+    let sender = feedback::Sender { user_id, account, channel: "api", client };
     match feedback::record(sender, report).await {
         Ok((row, duplicate)) => axum::Json(feedback::result(&row, duplicate)).into_response(),
         Err(FeedbackError::Invalid(m)) => ApiError::bad_request(m).into_response(),

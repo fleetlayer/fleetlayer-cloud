@@ -1,31 +1,6 @@
-//! VisualCI's domain: builds, snapshots, baselines and the rules between them (sc-8900, the data side), on the
-//! models in `crate::models`.
+//! The product's domain, on the models in `crate::models`: the credit ledger, staff credit overrides and feedback. From
+//! VisualCI (Apache-2.0, changed: the visual testing is gone).
 
-pub mod baselines;
-pub mod blobs;
-pub mod build_settings;
-pub mod builds;
-pub mod changeset;
-pub mod comments;
-pub mod compare;
 pub mod credit_overrides;
 pub mod credits;
-pub mod demo;
-pub mod detail;
-pub mod diffs;
-pub mod downloads;
-pub mod environments;
 pub mod feedback;
-pub mod gallery;
-pub mod groups;
-pub mod inherited;
-pub mod lenient;
-pub mod matching;
-pub mod pages;
-pub mod processing;
-pub mod projects;
-pub mod renders;
-pub mod retention;
-pub mod reviews;
-pub mod snapshots;
-pub mod summary;

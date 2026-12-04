@@ -8,7 +8,7 @@ async fn client_side_routes_get_the_app(app: Application) {
     app.get("/docspring/billing")
         .await
         .assert_ok()
-        .assert_see("<title>VisualCI</title>")
+        .assert_see("<title>Fleetlayer</title>")
         .assert_header("cache-control", "no-cache");
     app.get("/logo.png").await.assert_status(404);
     app.get("/api/ui/nothing-here")
@@ -22,10 +22,9 @@ async fn client_side_routes_get_the_app(app: Application) {
 fn hosts() -> Application {
     app::testing::configure()
         .with_envs([
-            ("VISUALCI_SITE_URL", "https://visualci.test"),
-            ("VISUALCI_APP_URL", "https://app.visualci.test"),
-            ("VISUALCI_API_URL", "https://api.visualci.test"),
-            ("VISUALCI_MCP_URL", "https://mcp.visualci.test"),
+            ("FLEETLAYER_SITE_URL", "https://fleetlayer.test"),
+            ("FLEETLAYER_APP_URL", "https://app.fleetlayer.test"),
+            ("FLEETLAYER_API_URL", "https://api.fleetlayer.test"),
         ])
         .create()
 }
@@ -33,7 +32,7 @@ fn hosts() -> Application {
 /// Only the app host serves the app; another host's unknown paths are a 404, and every page is checked again.
 #[laravel::test(app = hosts)]
 async fn only_the_app_host_serves_the_app(app: Application) {
-    app.get("/acme").header("host", "app.visualci.test").await.assert_ok().assert_header("cache-control", "no-cache");
-    app.get("/mcp/unknown").header("host", "mcp.visualci.test").await.assert_status(404);
-    app.get("/webhooks/unknown").header("host", "api.visualci.test").await.assert_status(404);
+    app.get("/acme").header("host", "app.fleetlayer.test").await.assert_ok().assert_header("cache-control", "no-cache");
+    app.get("/acme").header("host", "fleetlayer.test").await.assert_status(404);
+    app.get("/webhooks/unknown").header("host", "api.fleetlayer.test").await.assert_status(404);
 }

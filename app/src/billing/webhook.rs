@@ -45,7 +45,7 @@ pub async fn handle(
     let text = |v: &Value| v.as_str().map(str::to_string);
     let kind = event["type"].as_str().unwrap_or_default();
     let Some(org_id) = org_for(object).await? else {
-        return Ok(Json(json!({ "ignored": "not a VisualCI organization's" })));
+        return Ok(Json(json!({ "ignored": "not a Fleetlayer organization's" })));
     };
     let created = event["created"].as_i64().unwrap_or_default();
     match kind {
@@ -65,7 +65,7 @@ pub async fn handle(
         "checkout.session.completed" if object["mode"] == "payment" && object["metadata"]["kind"] == "credit_pack" => {
             let packs: i64 = object["metadata"]["packs"].as_str().and_then(|s| s.parse().ok()).unwrap_or(0);
             if packs == 0 {
-                return Err(laravel::abort_with(400, "session without VisualCI metadata"));
+                return Err(laravel::abort_with(400, "session without Fleetlayer metadata"));
             }
             if object["payment_status"] != "paid" {
                 return Ok(Json(json!({ "ignored": "not paid" })));

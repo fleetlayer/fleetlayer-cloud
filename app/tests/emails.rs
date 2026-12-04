@@ -10,18 +10,18 @@ use laravel::testing::prelude::*;
 
 #[test]
 fn every_email_renders() {
-    let about = notify::About { org_name: "Acme", org_slug: "acme", app_url: "https://app.visualci.test" };
+    let about = notify::About { org_name: "Acme", org_slug: "acme", app_url: "https://app.fleetlayer.test" };
     for (label, kind) in notify::render::samples() {
         let r = notify::render(&kind, &about);
         assert!(!r.subject.is_empty() && !r.text.is_empty() && r.html.contains("<"), "{label}");
     }
-    write_the_emails_for_visualcis_own_review();
+    write_the_emails_for_fleetlayers_own_review();
 }
 
 /// The credit override's reminder asks for a reply in its body, so it doesn't repeat it as a footer; the others do.
 #[test]
 fn the_credit_override_reminder_asks_for_a_reply_once() {
-    let about = notify::About { org_name: "Acme", org_slug: "acme", app_url: "https://app.visualci.test" };
+    let about = notify::About { org_name: "Acme", org_slug: "acme", app_url: "https://app.fleetlayer.test" };
     for (label, kind) in notify::render::samples() {
         let r = notify::render(&kind, &about);
         let footer = !matches!(kind, Kind::CreditOverrideEnding { .. });
@@ -31,12 +31,12 @@ fn the_credit_override_reminder_asks_for_a_reply_once() {
     }
 }
 
-/// With `VISUALCI_EMAIL_SNAPSHOTS=<dir>` (VisualCI's own CI), every email as HTML and text, for its visual job.
-fn write_the_emails_for_visualcis_own_review() {
-    let Ok(dir) = std::env::var("VISUALCI_EMAIL_SNAPSHOTS") else { return };
+/// With `FLEETLAYER_EMAIL_SNAPSHOTS=<dir>` (Fleetlayer's own CI), every email as HTML and text, for its visual job.
+fn write_the_emails_for_fleetlayers_own_review() {
+    let Ok(dir) = std::env::var("FLEETLAYER_EMAIL_SNAPSHOTS") else { return };
     let dir = std::path::Path::new(&dir);
     std::fs::create_dir_all(dir).expect("making the email snapshot folder");
-    let about = notify::About { org_name: "Acme", org_slug: "acme", app_url: "https://app.visualci.com" };
+    let about = notify::About { org_name: "Acme", org_slug: "acme", app_url: "https://app.fleetlayer.ai" };
     for (_, kind) in notify::render::samples() {
         let r = notify::render(&kind, &about);
         let name = format!("{}-{}", kind.name(), slug(&r.subject));
@@ -74,7 +74,7 @@ async fn org_with_admins() -> laravel::Result<(i64, User, User)> {
 }
 
 fn postmark() -> Application {
-    app::testing::configure().with_env("VISUALCI_POSTMARK_SERVER_TOKEN", "test-token").create()
+    app::testing::configure().with_env("FLEETLAYER_POSTMARK_SERVER_TOKEN", "test-token").create()
 }
 
 #[laravel::test(app = postmark)]
@@ -83,7 +83,6 @@ async fn the_outbox_queues_once_respects_choices_and_sends(_app: Application) ->
     let bea_id = bea.id;
     db::query!("UPDATE users SET email_low_credits = false WHERE id = {bea_id}").update().await?;
     let low = Kind::CreditsLow {
-        pool: false,
         percent: 80,
         left: 200_000,
         total: 1_000_000,
@@ -138,10 +137,10 @@ async fn claims_are_per_email_and_attempts_end_at_five(_app: Application) -> lar
     .await?;
     let config = app::config::Postmark {
         token: Some("test-token".into()),
-        from: "VisualCI <support@visualci.com>".into(),
-        reply_to: "support@visualci.com".into(),
+        from: "Fleetlayer <support@fleetlayer.ai>".into(),
+        reply_to: "support@fleetlayer.ai".into(),
     };
-    assert_eq!(outbox::deliver(&config, "https://app.visualci.com").await?, 0);
+    assert_eq!(outbox::deliver(&config, "https://app.fleetlayer.ai").await?, 0);
     postmark.assert_nothing_sent();
     let state = |key: &'static str| async move {
         db::query!("SELECT state FROM emails WHERE dedupe_key = {key}").scalar::<String>().await

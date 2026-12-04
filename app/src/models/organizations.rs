@@ -22,7 +22,6 @@ pub struct Organization {
     pub reload_started_at: Option<Timestamp>,
     pub billing_problem: Option<String>,
     pub reloads_paused_at: Option<Timestamp>,
-    pub setup_dismissed_at: Option<Timestamp>,
     pub billing_email: Option<String>,
     pub stripe_event_at: Option<Timestamp>,
 }
@@ -37,15 +36,14 @@ pub const RESERVED_SLUGS: &[&str] = &[
     "cli",
     "device",
     "docs",
-    "g",
     "github",
     "mcp",
     "new",
     "settings",
-    "repositories",
     "staff",
     "status",
-    "visualci",
+    "fleetlayer",
+    "waitlist",
     "webhooks",
 ];
 

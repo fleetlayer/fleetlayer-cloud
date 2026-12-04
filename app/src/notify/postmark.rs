@@ -1,5 +1,5 @@
-//! Sending one email through Postmark's API (`VISUALCI_POSTMARK_SERVER_TOKEN`, `VISUALCI_MAIL_FROM`,
-//! `VISUALCI_MAIL_REPLY_TO`). Without a token, nothing is sent and the outbox keeps the emails pending.
+//! Sending one email through Postmark's API (`FLEETLAYER_POSTMARK_SERVER_TOKEN`, `FLEETLAYER_MAIL_FROM`,
+//! `FLEETLAYER_MAIL_REPLY_TO`). Without a token, nothing is sent and the outbox keeps the emails pending.
 
 use laravel::http::client;
 use serde_json::json;

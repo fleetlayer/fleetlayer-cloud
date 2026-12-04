@@ -1,6 +1,6 @@
 //! Stripe's API, and the catalog billing uses, ported from today's server. Everything is a Stripe Product and Price,
 //! created on first use: the products have fixed IDs, prices are found by lookup key (a changed amount gets a new
-//! price, which takes the key), and the customer portal configuration is the one marked `metadata[visualci]`. Stripe
+//! price, which takes the key), and the customer portal configuration is the one marked `metadata[fleetlayer]`. Stripe
 //! Tax is on everywhere, with billing addresses and tax IDs collected.
 
 use laravel::db;
@@ -12,12 +12,12 @@ use super::{CREDIT_PACK, TEAM};
 
 /// Product tax code: Software as a service (SaaS), business use.
 const TAX_CODE: &str = "txcd_10103001";
-const TEAM_PRODUCT: &str = "visualci_team";
-const PACK_PRODUCT: &str = "visualci_credit_pack";
-const TEAM_PRICE: &str = "visualci_team_monthly";
-const PACK_PRICE: &str = "visualci_credit_pack";
+const TEAM_PRODUCT: &str = "fleetlayer_team";
+const PACK_PRODUCT: &str = "fleetlayer_credit_pack";
+const TEAM_PRICE: &str = "fleetlayer_team_monthly";
+const PACK_PRICE: &str = "fleetlayer_credit_pack";
 /// Marks the customer portal configuration this code manages.
-const PORTAL_MARKER: &str = "visualci";
+const PORTAL_MARKER: &str = "fleetlayer";
 
 /// A Stripe API call: GET with a query, POST with a form, or DELETE.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -91,8 +91,8 @@ pub async fn catalog(key: &str) -> laravel::Result<&'static Catalog> {
 /// # Errors
 /// When Stripe can't be reached or refuses a request.
 pub async fn ensure_catalog(key: &str) -> laravel::Result<Catalog> {
-    ensure_product(key, TEAM_PRODUCT, "VisualCI Team").await?;
-    ensure_product(key, PACK_PRODUCT, &format!("VisualCI credit pack: {} credits", CREDIT_PACK.credits)).await?;
+    ensure_product(key, TEAM_PRODUCT, "Fleetlayer Team").await?;
+    ensure_product(key, PACK_PRODUCT, &format!("Fleetlayer credit pack: {} credits", CREDIT_PACK.credits)).await?;
     let team_price = ensure_price(key, TEAM_PRICE, TEAM_PRODUCT, TEAM.price_cents, true).await?;
     let pack_price = ensure_price(key, PACK_PRICE, PACK_PRODUCT, CREDIT_PACK.price_cents, false).await?;
     let portal_configuration = ensure_portal(key, &team_price).await?;
@@ -146,7 +146,7 @@ async fn ensure_price(
 /// The customer portal: update the card, name, address and tax ID, see invoices, and cancel at the end of the period.
 async fn ensure_portal(key: &str, team_price: &str) -> laravel::Result<String> {
     let form = vec![
-        ("business_profile[headline]", "VisualCI billing".to_string()),
+        ("business_profile[headline]", "Fleetlayer billing".to_string()),
         ("features[customer_update][enabled]", "true".to_string()),
         ("features[customer_update][allowed_updates][]", "email".to_string()),
         ("features[customer_update][allowed_updates][]", "name".to_string()),
@@ -161,7 +161,7 @@ async fn ensure_portal(key: &str, team_price: &str) -> laravel::Result<String> {
         ("features[subscription_update][products][0][product]", TEAM_PRODUCT.to_string()),
         ("features[subscription_update][products][0][prices][]", team_price.to_string()),
         ("features[subscription_update][proration_behavior]", "create_prorations".to_string()),
-        ("metadata[visualci]", "billing".to_string()),
+        ("metadata[fleetlayer]", "billing".to_string()),
     ];
     let existing =
         get(key, "billing_portal/configurations", &[("active", "true".into()), ("limit", "100".into())]).await?;
@@ -199,7 +199,7 @@ pub async fn ensure_customer(key: &str, org_id: i64, email: &str) -> laravel::Re
         ("metadata[organization_id]", org_id.to_string()),
         ("metadata[organization]", slug),
     ];
-    let idempotency = format!("visualci-customer-{org_id}");
+    let idempotency = format!("fleetlayer-customer-{org_id}");
     let customer = request(key, Method::Post, "customers", &form, Some(&idempotency)).await?;
     let id = customer["id"]
         .as_str()

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react'
 
 export type ThemePref = 'system' | 'light' | 'dark'
-const KEY = 'vci-theme'
+const KEY = 'fleetlayer-theme'
 
 // The choice made on this page, which outlasts blocked storage until the page is left.
 let chosen: ThemePref | null = null
@@ -25,9 +25,8 @@ function subscribe(listener: () => void) {
   }
 }
 
-/** The theme preference. The prerendered landing page renders `system` on the server, and React swaps in the stored
- * preference after hydrating (useSyncExternalStore's server snapshot), so the two renders match. The page's colours
- * come from the inline script in the HTML, which sets `data-theme` before anything paints. */
+/** The theme preference. The page's colours come from the inline script in index.html, which sets `data-theme` before
+ * anything paints. */
 export function useTheme(): [ThemePref, (t: ThemePref) => void] {
   const pref = useSyncExternalStore(subscribe, read, () => 'system' as const)
   const set = useCallback((t: ThemePref) => {

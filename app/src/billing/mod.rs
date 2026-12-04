@@ -79,7 +79,7 @@ impl Stripe {
 pub fn check(stripe: &Stripe, production: bool) -> laravel::Result<()> {
     if production && stripe.live() == Some(false) {
         return Err(laravel::Error::msg(
-            "VISUALCI_STRIPE_SECRET_KEY is a test key; production needs a live one (sk_live_ or rk_live_)",
+            "FLEETLAYER_STRIPE_SECRET_KEY is a test key; production needs a live one (sk_live_ or rk_live_)",
         ));
     }
     Ok(())

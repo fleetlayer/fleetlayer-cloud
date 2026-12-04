@@ -43,7 +43,7 @@ export async function request<T>(method: HttpMethod, path: string, body?: unknow
   } catch {
     // The browser's own message ("Failed to fetch", "NetworkError when attempting to fetch resource") means nothing to
     // a person.
-    throw new Error("Couldn't reach VisualCI. Check your connection and try again.")
+    throw new Error("Couldn't reach Fleetlayer. Check your connection and try again.")
   }
   if (!res.ok) throw await errorFrom(res)
   const text = await res.text()

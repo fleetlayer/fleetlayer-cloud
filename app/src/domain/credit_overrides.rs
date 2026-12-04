@@ -1,14 +1,13 @@
 //! Per-organization credit overrides (sc-8900): staff raise an organization's monthly credits for a while, such as a
-//! big open source project that needs more than the standard 1,000,000 open source pool.
+//! trial or a customer that needs more than its plan.
 //!
 //! - **What it replaces:** the plan's monthly allowance (`Plan::included_credits`), and nothing else. While it applies
-//!   the organization's allowance is the override's `credits` (never less than the plan's: it only raises it). The open
-//!   source pool still comes first for open source projects, and pack credits still come last.
+//!   the organization's allowance is the override's `credits` (never less than the plan's: it only raises it). Pack
+//!   credits still come last.
 //! - **How long:** through `until`, a UTC date, inclusive. It's read whenever the allowance is (`live`), so on the day
 //!   after, the organization is back on the plan's allowance with nothing to run. A month's credits already used
 //!   still count, so an organization over the plan's allowance then stops until the month renews or it buys a pack.
-//! - **What customers see:** the billing page's `label` line ("Open source sponsorship: 3,000,000 a month, until
-//!   1 June 2027"), never staff's `reason`.
+//! - **What customers see:** the billing page's `label` line ("Trial: 3,000,000 a month, until 1 June 2027"), never staff's `reason`.
 //! - **Who sets it:** staff, through the admin MCP server or `org:set-credits`; each change writes a
 //!   `credit_override_audit` row with the allowance before and after.
 //! - **The reminder:** a week before it ends, the organization's admins get an email (`credits:override-reminders`,
@@ -22,7 +21,7 @@ use crate::billing::plan_by_id;
 use crate::models::{Organization, User};
 
 /// The billing page's label when staff don't give one.
-pub const DEFAULT_LABEL: &str = "Raised by VisualCI";
+pub const DEFAULT_LABEL: &str = "Raised by Fleetlayer";
 
 /// How many days before an override ends its organization's admins are emailed.
 pub const REMIND_DAYS: i64 = 7;
