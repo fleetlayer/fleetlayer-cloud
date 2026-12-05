@@ -19,6 +19,7 @@ use crate::models::Organization;
 
 pub mod routes;
 pub mod stripe;
+pub mod usage;
 pub mod webhook;
 
 /// How long a person's trial lasts, from their sign-up.
@@ -37,23 +38,43 @@ pub struct Plan {
     pub price_cents: i64,
     /// What it's for, in a line.
     pub summary: &'static str,
+    /// Sync and backup storage included, in GB (a placeholder until [`PRICES_DECIDED`]; Nathan's starting figure for
+    /// the base plan is about 10 GB, decision 18).
+    pub storage_gb: i64,
 }
 
-pub const SOLO: Plan = Plan { id: "solo", name: "Solo", price_cents: 2_000, summary: "One person and their machines." };
+/// A storage add-on: more sync and backup storage on top of the plan's, a quantity on the subscription.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+pub struct StoragePack {
+    pub gb: i64,
+    /// US cents a month (a placeholder until [`PRICES_DECIDED`]).
+    pub price_cents: i64,
+}
+
+pub const STORAGE_PACK: StoragePack = StoragePack { gb: 50, price_cents: 500 };
+
+/// Most storage packs an organization can add here; more is a conversation with support.
+pub const MAX_STORAGE_PACKS: i32 = 40;
+
+pub const SOLO: Plan =
+    Plan { id: "solo", name: "Solo", price_cents: 2_000, summary: "One person and their machines.", storage_gb: 10 };
 pub const TEAM: Plan = Plan {
     id: "team",
     name: "Team",
     price_cents: 5_000,
     summary: "People and teams, shared sessions, and a longer audit history.",
+    storage_gb: 50,
 };
 pub const COMPANY: Plan = Plan {
     id: "company",
     name: "Company",
     price_cents: 25_000,
     summary: "Your own identity provider on sign-in, a dedicated machine for your plane, the longest audit history.",
+    storage_gb: 200,
 };
 /// DocSpring's own organizations: free, and never offered.
-pub const STAFF: Plan = Plan { id: "staff", name: "Staff", price_cents: 0, summary: "DocSpring's own." };
+pub const STAFF: Plan =
+    Plan { id: "staff", name: "Staff", price_cents: 0, summary: "DocSpring's own.", storage_gb: 1_000 };
 
 /// The plans anyone can choose.
 pub const PLANS: &[Plan] = &[SOLO, TEAM, COMPANY];
@@ -130,6 +151,12 @@ pub fn summary(org: &Organization) -> Value {
     let standing = standing(org, laravel::now().timestamp());
     let plan =
         plan_by_id(&org.plan).filter(|_| matches!(standing, Standing::Staff | Standing::Active | Standing::PastDue));
+    // The trial has the base plan's storage; a lapsed organization has none
+    let included_gb = match standing {
+        Standing::Trial => SOLO.storage_gb,
+        Standing::Lapsed => 0,
+        _ => plan.map_or(0, |p| p.storage_gb),
+    };
     json!({
         "plan": plan.map(|p| json!({ "id": p.id, "name": p.name })),
         "standing": standing.as_str(),
@@ -139,6 +166,14 @@ pub fn summary(org: &Organization) -> Value {
         "trialing": org.subscription_status.as_deref() == Some("trialing"),
         "cancel_at_period_end": org.cancel_at_period_end,
         "billing_problem": org.billing_problem,
+        // Sync and backup storage: the plan's, plus the add-ons
+        "storage": {
+            "included_gb": included_gb,
+            "packs": org.storage_packs,
+            "pack_gb": STORAGE_PACK.gb,
+            "total_gb": included_gb + i64::from(org.storage_packs) * STORAGE_PACK.gb,
+        },
+        "monthly_cap_cents": org.monthly_cap_cents,
     })
 }
 

@@ -56,6 +56,8 @@ export type Plan = {
   name: string
   summary: string
   price_cents: number | null
+  /** Sync and backup storage included, in GB. */
+  storage_gb: number
 }
 
 /** Where an organization stands: staff (never billed), a paid-up subscription, one whose payment failed, in its trial,
@@ -75,6 +77,10 @@ export type BillingSummary = {
   trialing: boolean
   /** A failed payment, to fix in Stripe's portal. */
   billing_problem: string | null
+  /** Sync and backup storage: the plan's (the base plan's in the trial, none once lapsed), plus storage packs. */
+  storage: { included_gb: number; packs: number; pack_gb: number; total_gb: number }
+  /** The most metered usage may cost in a calendar month (UTC); null is no cap. */
+  monthly_cap_cents: number | null
 }
 
 export type OrgSummary = { slug: string; name: string; role: Role; billing: BillingSummary }
@@ -151,6 +157,8 @@ export type Org = OrgSummary & {
   billing_email: string | null
   /** Admins and the billing owner manage billing. */
   can_manage_billing?: boolean
+  /** Metered usage this calendar month (UTC), for those who manage billing. */
+  spending?: { cap_cents: number | null; this_month_cents: number } | null
   members: Member[]
   /** Pending invitations; admins only. */
   invitations: Invitation[]
@@ -165,6 +173,9 @@ export type PlansData = {
   prices_decided: boolean
   /** Plans can be bought here: Stripe is set up, and the prices are decided or it's a test key. */
   stripe_enabled: boolean
+  /** A storage pack: more storage on top of the plan's, monthly. Its price is null like the plans'. */
+  storage_pack: { gb: number; price_cents: number | null }
+  max_storage_packs: number
 }
 
 /** Who joined the waitlist: on the form (`form`) or by signing in with GitHub before there was room (`github`). */

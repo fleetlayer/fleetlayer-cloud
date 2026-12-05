@@ -198,6 +198,34 @@ export function useSetRenewal(org: string) {
   })
 }
 
+/** Switch the subscription to another plan; Stripe charges or credits the difference at once. */
+export function useSwitchPlan(org: string) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (plan: string) => request<{ plan: string }>('PUT', `${orgPath(org)}/billing/plan`, { plan }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: keys.org(org) }),
+  })
+}
+
+/** How many storage packs the subscription has. */
+export function useSetStorage(org: string) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (packs: number) => request<{ packs: number }>('PUT', `${orgPath(org)}/billing/storage`, { packs }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: keys.org(org) }),
+  })
+}
+
+/** The monthly spending cap on metered usage, in cents; null removes it. */
+export function useSetCap(org: string) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (cap_cents: number | null) =>
+      request<{ cap_cents: number | null }>('PUT', `${orgPath(org)}/billing/cap`, { cap_cents }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: keys.org(org) }),
+  })
+}
+
 /** Stripe's customer portal: the card, the plan, invoices, cancelling. */
 export function useBillingPortal(org: string) {
   return useMutation({

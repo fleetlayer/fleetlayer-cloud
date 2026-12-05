@@ -30,6 +30,11 @@ pub struct Organization {
     pub cancel_at_period_end: bool,
     /// When the subscription renews, or stops when `cancel_at_period_end`.
     pub current_period_end: Option<Timestamp>,
+    /// The most metered usage may cost in a calendar month (`crate::billing::usage`); `None` is no cap.
+    pub monthly_cap_cents: Option<i64>,
+    /// Storage add-ons on the subscription (`crate::billing::STORAGE_PACK` each).
+    #[default]
+    pub storage_packs: i32,
 }
 
 /// Paths an organization's slug can't take.

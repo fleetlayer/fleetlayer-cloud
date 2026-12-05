@@ -11,6 +11,8 @@ const base: BillingSummary = {
   cancel_at_period_end: false,
   trialing: false,
   billing_problem: null,
+  storage: { included_gb: 10, packs: 0, pack_gb: 50, total_gb: 10 },
+  monthly_cap_cents: null,
 }
 
 describe('an organization’s plan in a line', () => {

@@ -457,3 +457,83 @@ async fn a_paid_invoice_keeps_the_two_subscriptions_notice(app: Application) -> 
     assert_eq!(problem, None);
     Ok(())
 }
+
+fn subscription_with_items() -> serde_json::Value {
+    json!({ "id": "sub_1", "items": { "data": [
+        { "id": "si_plan", "quantity": 1, "price": { "lookup_key": "fleetlayer_team_monthly" } } ] } })
+}
+
+#[laravel::test(app = with_stripe_key)]
+async fn storage_packs_and_plan_switches_change_the_subscription(app: Application) -> laravel::Result<()> {
+    let org = org().await?;
+    let admin = member(org, "admin@example.com", "admin").await?;
+    db::query!(
+        "UPDATE organizations SET stripe_subscription_id = 'sub_1', stripe_customer_id = 'cus_1', \
+           subscription_status = 'active', plan = 'team' WHERE id = {org}"
+    )
+    .update()
+    .await?;
+    let stripe = client::fake()
+        .with("api.stripe.com/v1/subscriptions/sub_1", subscription_with_items())
+        .with("api.stripe.com/*", json!({ "id": "price_x", "url": "https://x.test", "data": [] }));
+    let body = |r: &laravel::http::client::Request| String::from_utf8_lossy(r.body()).into_owned();
+    let posted = |r: &laravel::http::client::Request| {
+        r.method().as_str() == "POST" && r.url().ends_with("/v1/subscriptions/sub_1")
+    };
+    let put = |path: &str, v: serde_json::Value| {
+        app.put(format!("/api/ui/orgs/acme/billing/{path}"))
+            .acting_as(&admin)
+            .header("sec-fetch-site", "same-origin")
+            .json(v)
+    };
+    put("storage", json!({ "packs": 41 })).await.assert_status(400);
+    put("storage", json!({ "packs": 3 })).await.assert_ok().assert_json_path("packs", 3);
+    stripe.assert_sent(|r| {
+        posted(r)
+            && body(r).contains("items%5B0%5D%5Bquantity%5D=3")
+            && !body(r).contains("items%5B0%5D%5Bid%5D")
+            && body(r).contains("proration_behavior=always_invoice")
+    });
+    let packs: Option<i32> = db::query!("SELECT storage_packs FROM organizations WHERE id = {org}").scalar().await?;
+    assert_eq!(packs, Some(3));
+    app.get("/api/ui/orgs/acme").acting_as(&admin).await.assert_json_path("billing.storage.total_gb", 50 + 3 * 50);
+
+    put("plan", json!({ "plan": "company" })).await.assert_ok().assert_json_path("plan", "company");
+    stripe.assert_sent(|r| {
+        posted(r) && body(r).contains("items%5B0%5D%5Bid%5D=si_plan") && body(r).contains("items%5B0%5D%5Bprice%5D=")
+    });
+    put("plan", json!({ "plan": "staff" })).await.assert_status(400);
+
+    // Without a live subscription there's nothing to change
+    db::query!("UPDATE organizations SET subscription_status = 'canceled' WHERE id = {org}").update().await?;
+    put("storage", json!({ "packs": 1 })).await.assert_status(400);
+    put("plan", json!({ "plan": "solo" })).await.assert_status(400);
+    Ok(())
+}
+
+#[laravel::test(app = stripe)]
+async fn the_webhook_reads_the_storage_packs(app: Application) -> laravel::Result<()> {
+    let org = org().await?;
+    post(
+        &app,
+        json!({ "type": "customer.subscription.updated", "created": 100, "data": { "object": {
+        "id": "sub_1", "customer": "cus_1", "status": "active", "metadata": { "organization_id": org.to_string() },
+        "items": { "data": [
+            { "quantity": 2, "price": { "lookup_key": "fleetlayer_storage_monthly" } },
+            { "quantity": 1, "price": { "lookup_key": "fleetlayer_solo_monthly" }, "current_period_end": 1_900_000_000 }
+        ] } } } }),
+    )
+    .await
+    .assert_ok();
+    let row = db::query!(
+        "SELECT plan, storage_packs, extract(epoch FROM current_period_end)::bigint AS renews \
+         FROM organizations WHERE id = {org}"
+    )
+    .select_one()
+    .await?
+    .expect("the organization");
+    assert_eq!(row.try_get::<String>("plan")?, "solo", "the plan's item, wherever it is");
+    assert_eq!(row.try_get::<i32>("storage_packs")?, 2);
+    assert_eq!(row.try_get::<Option<i64>>("renews")?, Some(1_900_000_000));
+    Ok(())
+}

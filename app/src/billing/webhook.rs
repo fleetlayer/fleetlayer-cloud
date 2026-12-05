@@ -21,7 +21,7 @@ use laravel::prelude::*;
 use serde_json::{Value, json};
 use sha2::Sha256;
 
-use super::stripe::plan_for_lookup_key;
+use super::stripe::{STORAGE_PRICE, plan_for_lookup_key};
 use super::{live_status, plan_by_id};
 use crate::config::Stripe;
 use crate::notify::{self, Kind, To};
@@ -118,12 +118,25 @@ struct State {
     /// Unix seconds.
     period_end: Option<i64>,
     customer: Option<String>,
+    /// Storage add-ons: the storage item's quantity.
+    storage_packs: i32,
 }
 
 impl State {
     fn of(object: &Value) -> Self {
-        let item = &object["items"]["data"][0];
+        let items = object["items"]["data"].as_array().map(Vec::as_slice).unwrap_or_default();
+        let lookup = |i: &Value| i["price"]["lookup_key"].as_str().map(str::to_string);
+        // The plan's item; a subscription from before storage packs has only that one
+        let plan_item = items.iter().find(|i| lookup(i).as_deref().and_then(plan_for_lookup_key).is_some());
+        let item = plan_item.or(items.first()).unwrap_or(&Value::Null);
+        let storage_packs = items
+            .iter()
+            .find(|i| lookup(i).as_deref() == Some(STORAGE_PRICE))
+            .and_then(|i| i["quantity"].as_i64())
+            .and_then(|q| i32::try_from(q).ok())
+            .unwrap_or(0);
         Self {
+            storage_packs,
             plan: item["price"]["lookup_key"]
                 .as_str()
                 .and_then(plan_for_lookup_key)
@@ -236,14 +249,14 @@ async fn subscription_event(org_id: i64, created: i64, sub: Option<&str>, change
             Change::Subscription(s) => {
                 let (plan, new_status, cancel, period_end) =
                     (s.plan, s.status.as_deref(), s.cancel_at_period_end, s.period_end);
-                let customer = s.customer.as_deref();
+                let (customer, packs) = (s.customer.as_deref(), s.storage_packs);
                 let problem = matches!(new_status, Some("past_due" | "unpaid"));
                 let settled = matches!(new_status, Some("active" | "trialing"));
                 db::query!(
                     tx,
                     "UPDATE organizations SET plan = COALESCE({plan}, plan), \
                        subscription_status = {new_status}, cancel_at_period_end = {cancel}, \
-                       current_period_end = to_timestamp({period_end}::bigint), \
+                       current_period_end = to_timestamp({period_end}::bigint), storage_packs = {packs}, \
                        stripe_customer_id = COALESCE({customer}, stripe_customer_id), \
                        stripe_subscription_id = COALESCE({sub}, stripe_subscription_id), \
                        billing_problem = CASE WHEN {problem} THEN {PAYMENT_FAILED} \
@@ -259,7 +272,7 @@ async fn subscription_event(org_id: i64, created: i64, sub: Option<&str>, change
                     tx,
                     "UPDATE organizations SET plan = CASE WHEN plan = 'staff' THEN plan ELSE 'none' END, \
                        subscription_status = 'canceled', stripe_subscription_id = COALESCE({sub}, stripe_subscription_id), \
-                       cancel_at_period_end = false, current_period_end = NULL, \
+                       cancel_at_period_end = false, current_period_end = NULL, storage_packs = 0, \
                        billing_problem = CASE WHEN billing_problem IN ({TWO_SUBSCRIPTIONS}, {PAYMENT_FAILED}) THEN NULL \
                          ELSE billing_problem END, \
                        updated_at = now() WHERE id = {org_id}"

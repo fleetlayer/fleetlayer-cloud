@@ -511,6 +511,10 @@ select.input {
   align-items: center;
 }
 
+.input-row.wrap {
+  flex-wrap: wrap;
+}
+
 /* Members: invite by email or login, then the people with their avatars. */
 .invite {
   display: grid;
