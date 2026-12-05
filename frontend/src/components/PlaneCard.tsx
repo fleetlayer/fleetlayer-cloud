@@ -15,6 +15,11 @@ const STATES: Record<PlaneState, { label: string; tone: Tone; text: string }> = 
     tone: 'removed',
     text: 'It didn’t start. Write to support@fleetlayer.ai and we’ll look into it.',
   },
+  suspended: {
+    label: 'Stopped',
+    tone: 'removed',
+    text: 'It’s stopped, with its data kept. Write to support@fleetlayer.ai to start it again.',
+  },
 }
 
 export function PlaneCard({ plane }: { plane: Plane }) {

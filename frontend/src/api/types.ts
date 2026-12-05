@@ -219,7 +219,7 @@ export type Waitlist = {
 }
 
 // Hosted planes (sc-9535): an organization's request for a control plane of its own, while FLEETLAYER_ONBOARDING is on.
-export type PlaneState = 'requested' | 'creating' | 'ready' | 'failed'
+export type PlaneState = 'requested' | 'creating' | 'ready' | 'failed' | 'suspended'
 
 export interface Plane {
   id: string
