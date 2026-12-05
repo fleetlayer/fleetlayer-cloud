@@ -6,8 +6,14 @@
 //!
 //! - `POST /v1/cells` `{name, region, plane}`: 202 `{name, state}`. The same name and plane again gives the same
 //!   answer; a different plane for a name in use is a 409.
-//! - `GET /v1/cells/{name}`: `{name, state, address, release, updated_at}`, `state` being `creating`, `ready`,
-//!   `failed`, `suspended` or `deleted`; 404 for a cell it doesn't know.
+//! - `GET /v1/cells/{name}`: `{name, state, address, release, updated_at, plane_id, waiting_for, plane_root}`,
+//!   `state` being `creating`, `ready`, `failed`, `suspended` or `deleted`; 404 for a cell it doesn't know.
+//!   `plane_id` is set once the owner's app has set the plane up, `waiting_for` is `"owner"` while the cell waits for
+//!   that, and `plane_root` is true once the owner has made the plane's root.
+//! - `POST /v1/cells`'s answer carries `setup_code` once (in the answer that made the cell's secrets). The app drops it
+//!   unread: the sync runs with nobody to show it to, and a code nobody holds can't set the plane up.
+//! - `POST /v1/cells/{name}/setup-code`: 200 `{setup_code}`, a new code replacing the one before, usable within about
+//!   a minute; 409 once the plane is set up ([`Provisioner::setup_code`]).
 //! - Every request is signed with the app's Ed25519 key ([`Provisioner::signature`]), over the time, a nonce, the
 //!   method, the host, the path and the body's SHA-256; the provisioner holds only the public keys, refuses a time more
 //!   than 300 seconds off and a nonce it has seen inside that window.
@@ -66,6 +72,37 @@ pub struct Provisioner {
 pub struct Cell {
     pub state: String,
     pub address: Option<String>,
+    /// The plane's ID, once its owner's app has set it up.
+    pub plane_id: Option<String>,
+    /// The cell runs and waits for its owner's app.
+    pub waiting_for_owner: bool,
+    /// The owner has made the plane's root.
+    pub has_root: bool,
+}
+
+/// What the provisioner said to a request for a new setup code.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SetupCode {
+    /// The new code, which the cell takes within about a minute.
+    New(String),
+    /// The plane is set up: a new code would make nothing (409).
+    SetUp,
+    /// The provisioner doesn't know the cell (404).
+    Unknown,
+}
+
+/// A plane ID as the plane makes them: `fp_` and 26 base32 letters.
+fn is_plane_id(s: &str) -> bool {
+    s.len() == 29
+        && s.starts_with("fp_")
+        && s[3..].bytes().all(|b| b.is_ascii_lowercase() || (b'2'..=b'7').contains(&b))
+}
+
+/// A setup code as the cell makes them: `frs_` and 32 base32 letters (20 bytes).
+fn is_setup_code(s: &str) -> bool {
+    s.len() == 36
+        && s.starts_with("frs_")
+        && s[4..].bytes().all(|b| b.is_ascii_lowercase() || (b'2'..=b'7').contains(&b))
 }
 
 impl Cell {
@@ -88,7 +125,20 @@ impl Cell {
         if address.is_some_and(|a| !valid(a)) {
             return Err(laravel::Error::msg(format!("the provisioner gave cell {name} an address that isn't one")));
         }
-        Ok(Self { state: state.to_string(), address: address.map(str::to_string) })
+        let plane_id = match &body["plane_id"] {
+            Value::Null => None,
+            Value::String(id) if is_plane_id(id) => Some(id.clone()),
+            _ => {
+                return Err(laravel::Error::msg(format!("the provisioner gave cell {name} a plane ID that isn't one")));
+            }
+        };
+        Ok(Self {
+            state: state.to_string(),
+            address: address.map(str::to_string),
+            plane_id,
+            waiting_for_owner: body["waiting_for"].as_str() == Some("owner"),
+            has_root: body["plane_root"].as_bool() == Some(true),
+        })
     }
 }
 
@@ -160,6 +210,26 @@ impl Provisioner {
         Cell::of(name, &body)
     }
 
+    /// A new setup code for cell `name`, replacing the one before. Never logged or stored: the caller shows it once.
+    ///
+    /// # Errors
+    /// When the provisioner can't be reached, answers with another error, or with something that isn't a setup code.
+    pub async fn setup_code(&self, name: &str) -> laravel::Result<SetupCode> {
+        let (status, body) = self.send("POST", &format!("/v1/cells/{name}/setup-code"), Some(&json!({}))).await?;
+        match status {
+            404 => Ok(SetupCode::Unknown),
+            409 => Ok(SetupCode::SetUp),
+            200..300 => match body["setup_code"].as_str() {
+                Some(code) if is_setup_code(code) => Ok(SetupCode::New(code.to_string())),
+                _ => Err(laravel::Error::msg(format!("the provisioner's new setup code for cell {name} isn't one"))),
+            },
+            // Only the status: an error's body carries no code under the contract, but this is a secret's path
+            _ => {
+                Err(laravel::Error::msg(format!("the provisioner refused a setup code for cell {name}: HTTP {status}")))
+            }
+        }
+    }
+
     /// Cell `name`, or `None` when the provisioner doesn't know it.
     ///
     /// # Errors
@@ -187,7 +257,7 @@ fn schedule(schedule: &mut Schedule) {
 
 async fn sync_with_heartbeat() -> laravel::Result<()> {
     let config = laravel::config();
-    let provisioner = match Provisioner::from_settings(config.section::<Cells>()) {
+    let provisioner = match Provisioner::from_settings(&config.section::<crate::config::Config>().cells) {
         Ok(Some(provisioner)) => provisioner,
         Ok(None) => return Ok(()),
         Err(e) => {
@@ -228,7 +298,7 @@ pub fn summary(problems: &[String]) -> String {
 /// On a database error.
 pub async fn sync(provisioner: &Provisioner) -> laravel::Result<Vec<String>> {
     let rows = db::query!(
-        "SELECT id, pid::text AS pid, name, region, state, address, \
+        "SELECT id, pid::text AS pid, name, region, state, address, plane_id, waiting_for_owner, has_root, \
            extract(epoch FROM now() - updated_at)::bigint / 60 AS minutes \
          FROM planes WHERE deleted_at IS NULL ORDER BY id"
     )
@@ -239,6 +309,8 @@ pub async fn sync(provisioner: &Provisioner) -> laravel::Result<Vec<String>> {
         let (id, pid, name, region): (i64, String, String, String) =
             (row.try_get("id")?, row.try_get("pid")?, row.try_get("name")?, row.try_get("region")?);
         let (state, address): (String, Option<String>) = (row.try_get("state")?, row.try_get("address")?);
+        let setup: (Option<String>, bool, bool) =
+            (row.try_get("plane_id")?, row.try_get("waiting_for_owner")?, row.try_get("has_root")?);
         let minutes: i64 = row.try_get::<Option<i64>>("minutes")?.unwrap_or(0);
         let cell = if state == "requested" {
             // Recorded before the request goes, so the name stays held whatever happens to the answer; a plane
@@ -275,6 +347,22 @@ pub async fn sync(provisioner: &Provisioner) -> laravel::Result<Vec<String>> {
         if cell.state == "deleted" {
             problems.push(format!("plane {name}: the provisioner says its cell is {}", cell.state));
             continue;
+        }
+        let cell_setup = (cell.plane_id.clone(), cell.waiting_for_owner, cell.has_root);
+        if cell_setup != setup {
+            let (plane_id, waiting, root) = cell_setup;
+            // A plane's ID, once set, is never replaced: a different one would be another plane at the same address
+            let changed_id = setup.0.as_ref().is_some_and(|old| plane_id.as_ref() != Some(old));
+            if changed_id {
+                problems.push(format!("plane {name}: the provisioner reports another plane ID than the one recorded"));
+            } else {
+                db::query!(
+                    "UPDATE planes SET plane_id = {plane_id}, waiting_for_owner = {waiting}, has_root = {root} \
+                     WHERE id = {id}"
+                )
+                .update()
+                .await?;
+            }
         }
         if cell.state != state || cell.address != address {
             let (new_state, new_address) = (cell.state.as_str(), cell.address.as_deref());

@@ -169,6 +169,16 @@ cell would be a new, empty plane. Requests are signed with the app's Ed25519 key
 keyid=…,t=…,n=…,sig=…` over the time, a nonce, the method, the host, the path and the body's SHA-256); the provisioner
 holds only the public key, refuses a time more than 300 seconds off and a nonce it has already seen. Unset, planes stay `requested`.
 
+**The owner sets the plane up** (sc-9504, with the cells side's sc-9507). A running cell's plane has no keys until its
+owner's Fleetlayer phone app (Settings, then Plane root) sets it up around the owner's recovery key, with a setup code. The `cells` job records how far
+that has gone from each `GET` (`planes.plane_id`, `waiting_for_owner`, `has_root`; a plane ID is checked for shape,
+and another one than recorded is an alert, never written, since it would be another plane at the same address). The
+plane's card shows the ID, for the owner to compare with the one the app shows. The setup code is never stored: the one
+`POST /v1/cells` returns comes while nobody is there to see it, so the app drops it, and an admin who wants one gets a
+fresh code (`POST /api/ui/orgs/{org}/planes/{id}/setup-code` → the provisioner's `POST /v1/cells/{name}/setup-code`),
+shown once, replacing the one before, usable within about a minute. A plane that's set up (its ID or root recorded,
+or the provisioner's 409) gets no new code: its root takes only the code that made its keys.
+
 **Names held without a plane.** Reserved names keep ours and the mail ones. Beyond that, staff see every plane asked
 for on /staff (`GET /api/ui/staff/planes`) and release a name with nothing running behind it, `requested` or `failed`
 (`DELETE /api/ui/staff/planes/{id}`): the row goes, the release is written to `admin_audit`, and the organization can

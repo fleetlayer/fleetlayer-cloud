@@ -4,6 +4,7 @@
 use app::models::User;
 use app::testing::fixtures;
 use laravel::db;
+use laravel::http::client;
 use laravel::model::create;
 use laravel::testing::prelude::*;
 
@@ -370,5 +371,102 @@ async fn the_customer_api_is_off_without_onboarding(app: Application) -> laravel
     fixtures::member(&acme, &ada, "admin").await?;
     token(&ada, "flc_ada-plane-token").await?;
     app.get("/api/v1/orgs/acme/planes").header("authorization", "Bearer flc_ada-plane-token").await.assert_status(404);
+    Ok(())
+}
+
+fn with_cells() -> Application {
+    use base64::Engine as _;
+    app::testing::configure()
+        .with_env("FLEETLAYER_ONBOARDING", "true")
+        .with_env("FLEETLAYER_CELLS_URL", "http://provisioner.test:7701")
+        .with_env("FLEETLAYER_CELLS_KEY_ID", "cloud-1")
+        .with_env("FLEETLAYER_CELLS_SIGNING_KEY", base64::engine::general_purpose::STANDARD.encode([7u8; 32]))
+        .create()
+}
+
+#[laravel::test(app = with_cells)]
+async fn an_admin_gets_a_setup_code_for_a_running_plane_until_its_set_up(app: Application) -> laravel::Result<()> {
+    let ada = user("Ada").await?;
+    let bob = user("Bob").await?;
+    let acme = fixtures::organization("acme").await?;
+    fixtures::member(&acme, &ada, "admin").await?;
+    fixtures::member(&acme, &bob, "member").await?;
+    let org_id = acme.id;
+    let pid: String = db::query!(
+        "INSERT INTO planes (pid, organization_id, name, region, state, waiting_for_owner) \
+         VALUES (gen_random_uuid(), {org_id}, 'acme', 'eu', 'creating', false) RETURNING pid::text"
+    )
+    .scalar()
+    .await?
+    .expect("a plane");
+    let code = format!("frs_{}", "q".repeat(32));
+    let fake = client::fake().with(
+        "provisioner.test:7701/v1/cells/acme/setup-code",
+        client::sequence()
+            .push(json!({ "setup_code": code }))
+            .push(client::response().status(409).json(json!({ "error": "set up" }))),
+    );
+    let ask = |who: &User| {
+        app.post(format!("/api/ui/orgs/acme/planes/{pid}/setup-code"))
+            .acting_as(who)
+            .header("sec-fetch-site", "same-origin")
+    };
+
+    // Not running yet
+    ask(&ada).await.assert_status(409);
+    db::query!("UPDATE planes SET state = 'ready', waiting_for_owner = true").update().await?;
+    let page = app.get("/api/ui/orgs/acme/planes").acting_as(&bob).await;
+    assert_eq!(
+        page.json()["planes"][0]["setup"],
+        json!({ "plane_id": null, "waiting_for_owner": true, "has_root": false })
+    );
+
+    ask(&bob).await.assert_status(403);
+    let answer = ask(&ada).await;
+    answer.assert_ok().assert_json_path("setup_code", code.as_str());
+    assert_eq!(answer.header("cache-control"), Some("no-store"));
+    assert!(answer.json()["usable_at"].as_str().is_some_and(|t| t.ends_with('Z')), "{}", answer.json());
+    assert_eq!(fake.sent().len(), 1, "the member's refusal never reached the provisioner");
+    let stored: Option<i64> =
+        db::query!("SELECT count(*) FROM planes WHERE row_to_json(planes)::text LIKE '%' || {code} || '%'")
+            .scalar()
+            .await?;
+    assert_eq!(stored, Some(0), "the code isn't stored");
+    // One every 20 seconds per plane, without asking the provisioner
+    ask(&ada).await.assert_status(429);
+    assert_eq!(fake.sent().len(), 1);
+    db::query!("UPDATE planes SET setup_code_at = now() - interval '1 minute'").update().await?;
+
+    // The provisioner says it's set up (the sync hasn't caught up): a 409, and the page stops offering one
+    ask(&ada).await.assert_status(409);
+    let page = app.get("/api/ui/orgs/acme/planes").acting_as(&ada).await;
+    assert_eq!(page.json()["planes"][0]["setup"]["waiting_for_owner"], false);
+    // Once the app knows the plane is set up, it doesn't ask
+    let id = format!("fp_{}", "a".repeat(26));
+    db::query!("UPDATE planes SET plane_id = {id}, setup_code_at = NULL").update().await?;
+    let sent = fake.sent().len();
+    ask(&ada).await.assert_status(409);
+    assert_eq!(fake.sent().len(), sent);
+    Ok(())
+}
+
+#[laravel::test(app = onboarding)]
+async fn no_setup_code_without_the_provisioner(app: Application) -> laravel::Result<()> {
+    let ada = user("Ada").await?;
+    let acme = fixtures::organization("acme").await?;
+    fixtures::member(&acme, &ada, "admin").await?;
+    let org_id = acme.id;
+    let pid: String = db::query!(
+        "INSERT INTO planes (pid, organization_id, name, region, state) \
+         VALUES (gen_random_uuid(), {org_id}, 'acme', 'eu', 'ready') RETURNING pid::text"
+    )
+    .scalar()
+    .await?
+    .expect("a plane");
+    app.post(format!("/api/ui/orgs/acme/planes/{pid}/setup-code"))
+        .acting_as(&ada)
+        .header("sec-fetch-site", "same-origin")
+        .await
+        .assert_status(503);
     Ok(())
 }

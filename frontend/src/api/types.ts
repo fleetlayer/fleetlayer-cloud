@@ -229,6 +229,22 @@ export interface Plane {
   region: string
   state: PlaneState
   created_at: string
+  /** How far its owner has set it up, from the cell's last report. */
+  setup: {
+    /** `fp_…`, once the owner's app has set it up: compare it with the one the app shows. */
+    plane_id: string | null
+    /** It runs and waits for its owner's app with a setup code. */
+    waiting_for_owner: boolean
+    /** The owner has made the plane's root. */
+    has_root: boolean
+  }
+}
+
+/** A new setup code, shown once: the app doesn't keep it. */
+export interface SetupCode {
+  setup_code: string
+  /** When the cell takes it (about a minute). */
+  usable_at: string
 }
 
 export interface Planes {

@@ -1,40 +1,85 @@
-import { afterEach, describe, expect, it } from 'vitest'
-import { cleanup, render } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { act, cleanup, fireEvent, render } from '@testing-library/react'
 import type { Plane, PlaneState } from '../api/types'
-import { PlaneCard } from '../components/PlaneCard'
 
-afterEach(cleanup)
+const mutate = vi.fn()
+vi.mock('../api/hooks', () => ({
+  useSetupCode: () => ({ mutate, isPending: false, error: null }),
+}))
+
+const { PlaneCard } = await import('../components/PlaneCard')
+
+afterEach(() => {
+  cleanup()
+  mutate.mockReset()
+})
 
 const states: PlaneState[] = ['requested', 'creating', 'ready', 'failed', 'suspended']
+
+function plane(state: PlaneState, setup: Partial<Plane['setup']> = {}): Plane {
+  return {
+    id: 'p1',
+    name: 'acme',
+    address: 'acme.fleetlayer.cloud',
+    region: 'eu',
+    state,
+    created_at: '2026-12-05T00:00:00Z',
+    setup: { plane_id: null, waiting_for_owner: false, has_root: false, ...setup },
+  }
+}
 
 describe('the plane card', () => {
   it('shows every state the API sends', () => {
     for (const state of states) {
-      const plane = {
-        id: 'p1',
-        name: 'acme',
-        address: 'acme.fleetlayer.cloud',
-        region: 'eu',
-        state,
-        created_at: '2026-12-05T00:00:00Z',
-      } as Plane
-      const { container } = render(<PlaneCard plane={plane} />)
+      const { container } = render(<PlaneCard plane={plane(state)} />)
       expect(container.textContent).toContain('acme.fleetlayer.cloud')
       cleanup()
     }
   })
 
   it('says a stopped plane keeps its data', () => {
-    const plane = {
-      id: 'p1',
-      name: 'acme',
-      address: 'acme.fleetlayer.cloud',
-      region: 'eu',
-      state: 'suspended',
-      created_at: '2026-12-05T00:00:00Z',
-    } as Plane
-    const { container } = render(<PlaneCard plane={plane} />)
+    const { container } = render(<PlaneCard plane={plane('suspended')} />)
     expect(container.textContent).toContain('Stopped')
     expect(container.textContent).toContain('data kept')
+  })
+
+  it('lets an admin get a setup code for a running plane, shown once', () => {
+    const { container, getByRole } = render(
+      <PlaneCard plane={plane('ready', { waiting_for_owner: true })} org="acme" isAdmin />,
+    )
+    expect(container.textContent).toContain('Waiting for you')
+    expect(container.textContent).toContain('keep it to yourself')
+    fireEvent.click(getByRole('button', { name: 'Get a setup code' }))
+    expect(mutate).toHaveBeenCalledTimes(1)
+    const done = mutate.mock.calls[0][1] as { onSuccess: (c: unknown) => void }
+    const code = `frs_${'q'.repeat(32)}`
+    act(() => done.onSuccess({ setup_code: code, usable_at: '2026-12-06T10:01:30Z' }))
+    expect(container.textContent).toContain(code)
+    expect(container.textContent).toContain('replaces this one within about a minute')
+    expect(getByRole('button', { name: 'Get another setup code' })).toBeTruthy()
+  })
+
+  it('tells a member an admin sets it up, with no code to get', () => {
+    const { container, queryByRole } = render(
+      <PlaneCard plane={plane('ready', { waiting_for_owner: true })} org="acme" />,
+    )
+    expect(container.textContent).toContain('set up by an admin')
+    expect(queryByRole('button')).toBeNull()
+  })
+
+  it('offers no code once the cell stops waiting for its owner', () => {
+    const { container, queryByRole } = render(<PlaneCard plane={plane('ready')} org="acme" isAdmin />)
+    expect(container.textContent).toContain('Running')
+    expect(queryByRole('button')).toBeNull()
+  })
+
+  it('shows a set-up plane’s ID to compare, and no code', () => {
+    const id = `fp_${'a'.repeat(26)}`
+    const { container, queryByRole } = render(
+      <PlaneCard plane={plane('ready', { plane_id: id, has_root: true })} org="acme" isAdmin />,
+    )
+    expect(container.textContent).toContain('Running')
+    expect(container.textContent).toContain(id)
+    expect(queryByRole('button', { name: /setup code/ })).toBeNull()
   })
 })

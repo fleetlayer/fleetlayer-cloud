@@ -1,6 +1,10 @@
-// An organization's hosted plane (sc-9535): its address and how far along it is.
-import type { Plane, PlaneState } from '../api/types'
-import { Pill, type Tone } from './ui'
+// An organization's hosted plane (sc-9535): its address and how far along it is. Once it runs, its owner sets it up
+// from the Fleetlayer app with a setup code an admin gets here (sc-9504); the code is shown once and never kept.
+import { useState } from 'react'
+import type { Plane, PlaneState, SetupCode } from '../api/types'
+import { useSetupCode } from '../api/hooks'
+import { ApiError } from '../api/client'
+import { Button, CopyButton, Pill, type Tone } from './ui'
 
 const STATES: Record<PlaneState, { label: string; tone: Tone; text: string }> = {
   requested: {
@@ -22,16 +26,72 @@ const STATES: Record<PlaneState, { label: string; tone: Tone; text: string }> = 
   },
 }
 
-export function PlaneCard({ plane }: { plane: Plane }) {
+export function PlaneCard({ plane, org, isAdmin = false }: { plane: Plane; org?: string; isAdmin?: boolean }) {
   const s = STATES[plane.state]
+  const setUp = plane.setup?.plane_id != null || plane.setup?.has_root
+  const waiting = plane.state === 'ready' && !setUp && plane.setup?.waiting_for_owner
   return (
     <section className="panel" aria-labelledby="plane-title">
       <div className="section-head">
         <h2 id="plane-title">Control plane</h2>
-        <Pill tone={s.tone}>{s.label}</Pill>
+        <Pill tone={waiting ? 'info' : s.tone}>{waiting ? 'Waiting for you' : s.label}</Pill>
       </div>
       <p className="mono plane-host">{plane.address}</p>
-      <p className="muted">{s.text}</p>
+      {waiting ? <SetUp plane={plane} org={org} isAdmin={isAdmin} /> : <p className="muted">{s.text}</p>}
+      {plane.setup?.plane_id && (
+        <p className="muted">
+          Plane ID <span className="mono">{plane.setup.plane_id}</span>: the Fleetlayer app shows the same one for your
+          plane.
+        </p>
+      )}
     </section>
+  )
+}
+
+function SetUp({ plane, org, isAdmin }: { plane: Plane; org?: string; isAdmin: boolean }) {
+  const mutation = useSetupCode(org ?? '', plane.id)
+  const [code, setCode] = useState<SetupCode | null>(null)
+  if (!isAdmin || !org) {
+    return <p className="muted">It’s running and waits to be set up by an admin of the organization.</p>
+  }
+  const error =
+    mutation.error instanceof ApiError && mutation.error.status === 409
+      ? 'It’s set up already.'
+      : mutation.error instanceof ApiError && mutation.error.status === 429
+        ? 'You just got one. Wait a few seconds for another.'
+        : mutation.error
+          ? 'We couldn’t get a setup code just now. Try again in a minute.'
+          : null
+  return (
+    <div className="plane-setup">
+      <p>
+        It’s running. Set it up from the Fleetlayer phone app: open this plane’s address there, then Settings, then
+        Plane root, and enter a setup code from here. Whoever enters the code first sets the plane up, so keep it to
+        yourself.
+      </p>
+      {code ? (
+        <>
+          <p className="setup-code">
+            <span className="mono">{code.setup_code}</span> <CopyButton text={code.setup_code} />
+          </p>
+          <p className="muted">
+            It works from {new Date(code.usable_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}. We
+            don’t keep it: getting another one replaces this one within about a minute.
+          </p>
+        </>
+      ) : null}
+      <Button
+        variant={code ? 'ghost' : 'primary'}
+        loading={mutation.isPending}
+        onClick={() => mutation.mutate(undefined, { onSuccess: setCode })}
+      >
+        {code ? 'Get another setup code' : 'Get a setup code'}
+      </Button>
+      {error && (
+        <p className="field-error" role="alert">
+          {error}
+        </p>
+      )}
+    </div>
   )
 }

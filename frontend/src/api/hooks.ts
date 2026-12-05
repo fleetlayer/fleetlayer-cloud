@@ -19,7 +19,7 @@ import type {
   StaffInvitation,
   Waitlist,
 } from './types'
-import type { Plane, PlaneNameCheck, Planes, StaffPlane } from './types'
+import type { Plane, PlaneNameCheck, Planes, SetupCode, StaffPlane } from './types'
 
 const enc = encodeURIComponent
 const orgPath = (org: string) => `/api/ui/orgs/${enc(org)}`
@@ -396,6 +396,16 @@ export function useInvoices(org: string) {
 }
 
 // Hosted planes (sc-9535). The list answers 404 while FLEETLAYER_ONBOARDING is off: `null` then, and nothing shows.
+/** A new setup code for the plane, replacing the one before. Never cached: it's shown once. */
+export function useSetupCode(org: string, plane: string) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: () => post<SetupCode>(`${orgPath(org)}/planes/${plane}/setup-code`, {}),
+    // A 409 means it's set up already: the list says so
+    onError: () => qc.invalidateQueries({ queryKey: ['planes', org] }),
+  })
+}
+
 export function usePlanes(org: string) {
   return useQuery({
     queryKey: ['planes', org],
