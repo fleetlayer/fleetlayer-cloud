@@ -29,6 +29,7 @@ and the fleetlayer.ai site; this one is private.
   licences, sources: `deny.toml`). Tool versions are in `mise.toml`.
 - Actions are pinned to commit SHAs (`pinact run` pins a new one; zizmor fails an unpinned one) and images by digest.
   Dependabot moves both, after a 7-day cooldown; upgrade by hand only to a release at least 7 days old.
+  Rust moves by hand: `rust-toolchain.toml` and the Dockerfile's `rust:` image together; Node by hand from LTS to LTS.
 - An ignore needs its reason beside it: `deny.toml`'s advisory ignores (and a date to revisit), `.betterleaks.toml`
   for placeholder values, `.betterleaksignore` only for findings already in history, `_typos.toml` for words misspelt
   on purpose, `.hadolint.yaml` for rules that don't fit.

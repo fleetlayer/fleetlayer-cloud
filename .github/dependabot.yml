@@ -18,7 +18,16 @@ updates:
     directory: /
     schedule: { interval: weekly }
     cooldown: { default-days: 7 }
+    groups:
+      actions: { patterns: ["*"] }
+  # Digests and patch tags only. Node moves by hand from one LTS release to the next (never to an odd, non-LTS major),
+  # and the rust image moves by hand together with rust-toolchain.toml, which Dependabot can't edit.
   - package-ecosystem: docker
     directory: /docker
     schedule: { interval: weekly }
     cooldown: { default-days: 7 }
+    ignore:
+      - dependency-name: node
+        update-types: [version-update:semver-major]
+      - dependency-name: rust
+        update-types: [version-update:semver-major, version-update:semver-minor]
