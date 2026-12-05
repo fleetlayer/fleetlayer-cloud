@@ -89,12 +89,14 @@ pub async fn create_org(user: &User, slug: &str, name: &str) -> laravel::Result<
     if let Err(e) = may_create(user, &p.name).await? {
         return Err(laravel::abort_with(422, e));
     }
-    let (slug, name, user_id) = (p.slug, p.name.trim().to_string(), user.id);
+    let (slug, name, user_id, days) = (p.slug, p.name.trim().to_string(), user.id, crate::billing::TRIAL_DAYS);
     let created = db::transaction(async |tx| {
         let org: Option<i64> = db::query!(
             tx,
-            "INSERT INTO organizations (pid, slug, name, billing_owner_id, created_at, updated_at) \
-             VALUES (gen_random_uuid(), {slug}, {name}, {user_id}, now(), now()) ON CONFLICT (slug) DO NOTHING RETURNING id"
+            "INSERT INTO organizations (pid, slug, name, billing_owner_id, trial_ends_at, created_at, updated_at) \
+             VALUES (gen_random_uuid(), {slug}, {name}, {user_id}, \
+               (SELECT created_at FROM users WHERE id = {user_id}) + make_interval(days => {days}), now(), now()) \
+             ON CONFLICT (slug) DO NOTHING RETURNING id"
         )
         .scalar()
         .await?;
@@ -122,8 +124,8 @@ pub async fn exists(Params(slug): Params<String>) -> laravel::Result<Json<Value>
     Ok(Json(json!({ "exists": found.is_some() })))
 }
 
-/// `GET /api/ui/orgs/{org}`: the organization's page for a member: the last 50 charges, this month's usage, its
-/// members (with its billing owner), its billing email for those who manage billing, and for admins its pending
+/// `GET /api/ui/orgs/{org}`: the organization's page for a member: its plan and standing (`crate::billing::summary`),
+/// its members (with its billing owner), its billing email for those who manage billing, and for admins its pending
 /// invitations.
 pub async fn show(
     Authenticated(user): Authenticated<User>,
@@ -133,31 +135,13 @@ pub async fn show(
     let org = Organization::find_or_fail(org_id).await?;
     let admin = role == Role::Admin;
     let billing = super::billing_owner::may_manage(user.id, Some(role), org_id).await?;
-    let history: Vec<Value> = db::query!(
-        "SELECT -amount AS credits, kind, reference, \
-           to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS created_at FROM credit_transactions \
-         WHERE organization_id = {org_id} AND kind = 'usage' ORDER BY id DESC LIMIT 50"
-    )
-    .select()
-    .await?
-    .iter()
-    .map(|r| {
-        Ok(json!({
-            "credits": r.try_get::<i64>("credits")?, "kind": r.try_get::<String>("kind")?,
-            "reference": r.try_get::<Option<String>>("reference")?,
-            "created_at": r.try_get::<String>("created_at")?,
-        }))
-    })
-    .collect::<laravel::Result<_>>()?;
     let invitations = if admin { super::invitations::pending(org_id).await? } else { Vec::new() };
     Ok(Json(json!({
         "slug": org.slug, "name": org.name, "role": role.as_str(),
-        "usage": crate::domain::credits::usage(&org).await?,
-        "subscribed": org.stripe_subscription_id.is_some(),
+        "billing": crate::billing::summary(&org),
         "billing_email": if billing { org.billing_email.clone() } else { None },
         // Whether this person manages billing: an admin, or the billing owner
         "can_manage_billing": billing,
-        "history": history,
         "members": super::invitations::members_json(org_id, admin).await?, "invitations": invitations,
     })))
 }

@@ -2,47 +2,9 @@
 //! outbox and delivery are in `notify::outbox`. From Fleetlayer (Apache-2.0, changed: the visual testing emails are
 //! gone and the waitlist's confirmation is new).
 
-use crate::billing::CREDIT_PACK;
-
-/// Why automatic packs stopped.
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-pub enum Paused {
-    Declined(String),
-    LimitReached(i32),
-}
-
 /// Every email Fleetlayer sends to customers, with what it says.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub enum Kind {
-    /// 80% or 95% of the plan's credits used this month.
-    CreditsLow {
-        percent: u8,
-        left: i64,
-        total: i64,
-        renews: String,
-        next: String,
-    },
-    /// A week before a staff override of the monthly credits ends (`domain::credit_overrides`): back to the plan's.
-    CreditOverrideEnding {
-        label: String,
-        credits: i64,
-        until: String,
-        plan: String,
-        plan_credits: i64,
-    },
-    /// The plan's credits and packs are used up: usage fails with "out of credits".
-    OutOfCredits {
-        plan: String,
-        renews: String,
-        packs: bool,
-    },
-    /// Automatic packs bought one.
-    PackBought {
-        packs_this_month: i64,
-        limit: i32,
-        invoice_url: Option<String>,
-    },
-    AutoBuyPaused(Paused),
     PlanChanged {
         from: String,
         to: String,
@@ -95,11 +57,6 @@ impl Kind {
     #[must_use]
     pub const fn name(&self) -> &'static str {
         match self {
-            Self::CreditsLow { .. } => "credits_low",
-            Self::CreditOverrideEnding { .. } => "credit_override_ending",
-            Self::OutOfCredits { .. } => "out_of_credits",
-            Self::PackBought { .. } => "pack_bought",
-            Self::AutoBuyPaused(_) => "auto_buy_paused",
             Self::PlanChanged { .. } => "plan_changed",
             Self::Welcome { .. } => "welcome",
             Self::Invited { .. } => "invited",
@@ -127,8 +84,7 @@ impl Kind {
     #[must_use]
     pub const fn preference(&self) -> Option<Preference> {
         match self {
-            Self::CreditsLow { .. } => Some(Preference::LowCredits),
-            Self::PackBought { .. } | Self::PlanChanged { .. } => Some(Preference::Receipts),
+            Self::PlanChanged { .. } => Some(Preference::Receipts),
             _ => None,
         }
     }
@@ -136,7 +92,6 @@ impl Kind {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Preference {
-    LowCredits,
     Receipts,
 }
 
@@ -154,22 +109,6 @@ pub struct About<'a> {
     pub org_name: &'a str,
     pub org_slug: &'a str,
     pub app_url: &'a str,
-}
-
-fn n(v: i64) -> String {
-    let s = v.abs().to_string();
-    let mut out = String::new();
-    for (i, c) in s.chars().enumerate() {
-        if i > 0 && (s.len() - i).is_multiple_of(3) {
-            out.push(',');
-        }
-        out.push(c);
-    }
-    if v < 0 { format!("-{out}") } else { out }
-}
-
-fn money(cents: i64) -> String {
-    if cents % 100 == 0 { format!("${}", cents / 100) } else { format!("${}.{:02}", cents / 100, cents % 100) }
 }
 
 fn escape(s: &str) -> String {
@@ -232,83 +171,10 @@ pub fn render(kind: &Kind, about: &About<'_>) -> Rendered {
         let html = format!("<pre style=\"font: 14px/1.5 sans-serif; white-space: pre-wrap\">{}</pre>", escape(text));
         return Rendered { subject: subject.clone(), text: text.clone(), html };
     }
-    // The credit override's reminder already asks for a reply in its body
-    let footer = !matches!(kind, Kind::CreditOverrideEnding { .. });
+    let footer = true;
     let org = about.org_name;
     let billing = format!("{}/{}/billing", about.app_url, about.org_slug);
     let (subject, paragraphs, button): (String, Vec<String>, (String, String)) = match kind {
-        Kind::CreditsLow { percent, left, total, renews, next } => (
-            format!("{org} has used {percent}% of this month's Fleetlayer credits"),
-            vec![
-                format!("{org} has {} of its {} credits left this month. They renew on {renews}.", n(*left), n(*total)),
-                next.clone(),
-            ],
-            ("Open billing".into(), billing),
-        ),
-        Kind::CreditOverrideEnding { label, credits, until, plan, plan_credits } => (
-            format!("{org}'s extra Fleetlayer credits run until {until}"),
-            vec![
-                format!(
-                    "{org} has {} credits a month from Fleetlayer ({label}) until {until}. After that it's back to the {plan} \
-                     plan's {} credits a month.",
-                    n(*credits),
-                    n(*plan_credits)
-                ),
-                "If you still need more, reply to this email and tell us about your project. Otherwise there's nothing \
-                 to do."
-                    .to_string(),
-            ],
-            ("Open billing".into(), billing),
-        ),
-        Kind::OutOfCredits { plan, renews, packs } => (
-            format!("{org} is out of Fleetlayer credits"),
-            vec![
-                format!(
-                    "{org} has used this month's credits on the {plan} plan and has no pack credits left. Usage \
-                     fails with an \"out of credits\" error until the credits renew on {renews}."
-                ),
-                if *packs {
-                    "Buy a credit pack, or turn on automatic packs, on the billing page.".to_string()
-                } else {
-                    "Team includes 1,000,000 credits a month. Upgrade on the billing page.".to_string()
-                },
-            ],
-            ("Open billing".into(), billing),
-        ),
-        Kind::PackBought { packs_this_month, limit, invoice_url } => (
-            format!("Fleetlayer bought a credit pack for {org}"),
-            vec![
-                format!(
-                    "Credits were running low, so Fleetlayer bought a pack of {} credits for {} with {org}'s default card.",
-                    n(CREDIT_PACK.credits),
-                    money(CREDIT_PACK.price_cents)
-                ),
-                format!("That's {packs_this_month} of the {limit} automatic packs allowed this month."),
-            ],
-            match invoice_url {
-                Some(url) => ("View the invoice".into(), url.clone()),
-                None => ("Open billing".into(), billing),
-            },
-        ),
-        Kind::AutoBuyPaused(Paused::Declined(reason)) => (
-            format!("A Fleetlayer credit pack for {org} was declined"),
-            vec![
-                format!("The card was declined ({reason}), so automatic credit packs are paused."),
-                "Update the card on the Payment methods tab, then save the automatic pack limit on the Plan tab to \
-                 turn them back on."
-                    .to_string(),
-            ],
-            ("Payment methods".into(), format!("{billing}/payment-methods")),
-        ),
-        Kind::AutoBuyPaused(Paused::LimitReached(limit)) => (
-            format!("{org} reached its limit of automatic credit packs"),
-            vec![
-                format!("Fleetlayer has bought {limit} credit packs this month, the limit you set, so it won't buy more."),
-                "When the credits run out, usage stops. Raise the limit or buy a pack on the billing page."
-                    .to_string(),
-            ],
-            ("Open billing".into(), billing),
-        ),
         Kind::PlanChanged { from, to } => (
             format!("{org} is now on the {to} plan"),
             vec![format!("{org} moved from the {from} plan to the {to} plan. The change applies now.")],
@@ -405,55 +271,27 @@ fn article(role: &str) -> String {
 /// Every template with sample data, for the staff preview page and the snapshot tests.
 #[must_use]
 pub fn samples() -> Vec<(&'static str, Kind)> {
-    let renews = "1 January 2027".to_string();
     vec![
-        ("Credits low (80%)", Kind::CreditsLow {
-            percent: 80,
-            left: 200_000,
-            total: 1_000_000,
-            renews: renews.clone(),
-            next: "When they run out, Fleetlayer buys a pack of 500,000 credits for $15 with the default card, up to 4 \
-                   packs this month."
-                .into(),
-        }),
-        ("Credits low (95%, Free)", Kind::CreditsLow {
-            percent: 95,
-            left: 1_250,
-            total: 25_000,
-            renews: renews.clone(),
-            next: "When they run out, usage stops until the credits renew. Team includes 1,000,000 credits a month."
-                .into(),
-        }),
-        ("Extra credits ending", Kind::CreditOverrideEnding {
-            label: "Trial".into(),
-            credits: 3_000_000,
-            until: "1 June 2027".into(),
-            plan: "Free".into(),
-            plan_credits: 25_000,
-        }),
-        ("Out of credits (Free)", Kind::OutOfCredits { plan: "Free".into(), renews: renews.clone(), packs: false }),
-        ("Out of credits (Team)", Kind::OutOfCredits { plan: "Team".into(), renews, packs: true }),
-        ("Pack bought", Kind::PackBought {
-            packs_this_month: 1,
-            limit: 4,
-            invoice_url: Some("https://invoice.stripe.com/i/acct_test/sample".into()),
-        }),
-        ("Automatic packs paused (declined)", Kind::AutoBuyPaused(Paused::Declined("your card has insufficient funds".into()))),
-        ("Automatic packs paused (limit)", Kind::AutoBuyPaused(Paused::LimitReached(4))),
-        ("Plan changed", Kind::PlanChanged { from: "Free".into(), to: "Team".into() }),
+        ("Plan changed", Kind::PlanChanged { from: "Solo".into(), to: "Team".into() }),
         ("Welcome", Kind::Welcome { name: "Ada".into() }),
         ("Invitation", Kind::Invited { inviter: "Grace Hopper".into(), role: "member".into() }),
         ("Added to an organization", Kind::AddedToOrg { role: "admin".into() }),
         ("Removed from an organization", Kind::RemovedFromOrg),
-        ("CLI signed in", Kind::DeviceSignIn {
-            client: "fleetlayer CLI on ada-laptop".into(),
-            at: "1 December 2026, 09:41 UTC".into(),
-        }),
+        (
+            "CLI signed in",
+            Kind::DeviceSignIn {
+                client: "fleetlayer CLI on ada-laptop".into(),
+                at: "1 December 2026, 09:41 UTC".into(),
+            },
+        ),
         ("Personal token created", Kind::TokenCreated { name: "Claude Code".into() }),
-        ("Waitlist confirmation", Kind::WaitlistConfirm {
-            confirm_url: "https://app.fleetlayer.ai/waitlist/confirm?t=sample".into(),
-            leave_url: "https://app.fleetlayer.ai/waitlist/leave?t=sample".into(),
-        }),
+        (
+            "Waitlist confirmation",
+            Kind::WaitlistConfirm {
+                confirm_url: "https://app.fleetlayer.ai/waitlist/confirm?t=sample".into(),
+                leave_url: "https://app.fleetlayer.ai/waitlist/leave?t=sample".into(),
+            },
+        ),
         ("Beta invitation", Kind::BetaInvite { join_url: "https://app.fleetlayer.ai/join/sample".into(), days: 14 }),
         ("Sign-in link", Kind::SignInLink { url: "https://app.fleetlayer.ai/auth/email/sample".into(), minutes: 15 }),
     ]

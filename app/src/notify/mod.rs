@@ -3,15 +3,15 @@
 //! emails once a month, an invoice once), and sent through Postmark by [`DeliverEmails`]: queued right after an email
 //! is, and scheduled every five minutes for anything left over. A failed send stays pending and is retried; after five
 //! attempts it's marked failed for staff to retry or dismiss. Billing emails go to an organization's billing email, or
-//! else its billing owner, or else its admins; security emails go to the person concerned. People can turn off low-credit warnings and
-//! receipt-style emails; security, billing problems and running out can't be.
+//! else its billing owner, or else its admins; security emails go to the person concerned. People can turn off receipt-style
+//! emails (plan changes); security emails and billing problems can't be.
 
 pub mod outbox;
 pub mod postmark;
 pub mod render;
 
 pub use outbox::{DeliverEmails, To, queue};
-pub use render::{About, Kind, Paused, Preference, Rendered, render};
+pub use render::{About, Kind, Preference, Rendered, render};
 
 use laravel::event::{Event, listener};
 

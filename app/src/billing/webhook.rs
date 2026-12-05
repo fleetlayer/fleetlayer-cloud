@@ -1,14 +1,15 @@
 //! Stripe's webhook (`POST /webhooks/stripe`), ported from today's server. Every event is safe to receive twice.
 //!
-//! - `checkout.session.completed`: a subscription moves the organization to Team; a paid pack adds its credits.
-//! - `customer.subscription.updated`: active keeps it on Team; past due or unpaid shows a billing problem.
-//! - `customer.subscription.deleted`: back to Free.
-//! - `invoice.paid`: an automatic reload's credits (if the reload itself didn't record them), and any billing problem
-//!   is over.
-//! - `invoice.payment_failed`: shows the problem and pauses automatic reloads.
+//! - `checkout.session.completed`: the organization's subscription starts, on the plan it chose.
+//! - `customer.subscription.created` and `.updated`: the plan (from its price's lookup key, so a change made in the
+//!   portal shows), status, renewal date and whether it renews. Past due or unpaid shows a billing problem; paid up
+//!   clears it.
+//! - `customer.subscription.deleted`: no plan; the organization is back to its trial if any is left, else lapsed.
+//! - `invoice.paid`: any payment problem is over. `invoice.payment_failed`: shows the problem.
 //!
 //! Subscription events apply only to the organization's own subscription, and only when newer than the last one
-//! applied: Stripe sends events in any order and retries them for days.
+//! applied: Stripe sends events in any order and retries them for days. From VisualCI (Apache-2.0, changed: hosted
+//! plans; no credit packs or automatic reloads).
 
 use hmac::{Hmac, Mac};
 use laravel::db;
@@ -16,9 +17,9 @@ use laravel::prelude::*;
 use serde_json::{Value, json};
 use sha2::Sha256;
 
-use super::{CREDIT_PACK, FREE, TEAM, plan_by_id};
+use super::plan_by_id;
+use super::stripe::plan_for_lookup_key;
 use crate::config::Stripe;
-use crate::domain::credits::add_purchased_credits;
 use crate::notify::{self, Kind, To};
 
 /// `POST /webhooks/stripe`.
@@ -35,7 +36,7 @@ pub async fn handle(
         return Err(laravel::abort_with(401, "bad signature"));
     }
     let event: Value = serde_json::from_slice(&body).map_err(|e| laravel::abort_with(400, e.to_string()))?;
-    // A test-mode event never changes a live account's plans or credits, nor a live event a test one's.
+    // A test-mode event never changes a live account's plans, nor a live event a test one's.
     if let Some(live) = stripe.live()
         && event["livemode"].as_bool() != Some(live)
     {
@@ -57,53 +58,51 @@ pub async fn handle(
                     record_payment_problem(org_id, TWO_SUBSCRIPTIONS).await?;
                 }
                 Which::Current => {
-                    let change = Change::Plan { plan: TEAM.id, customer: text(&object["customer"]), subscription };
+                    let plan = object["metadata"]["plan"].as_str().and_then(plan_by_id).map(|p| p.id);
+                    let change = Change::Subscription(State {
+                        plan,
+                        status: None,
+                        cancel_at_period_end: None,
+                        period_end: None,
+                        customer: text(&object["customer"]),
+                        subscription,
+                    });
                     subscription_event(org_id, created, change).await?;
                 }
             }
         }
-        "checkout.session.completed" if object["mode"] == "payment" && object["metadata"]["kind"] == "credit_pack" => {
-            let packs: i64 = object["metadata"]["packs"].as_str().and_then(|s| s.parse().ok()).unwrap_or(0);
-            if packs == 0 {
-                return Err(laravel::abort_with(400, "session without Fleetlayer metadata"));
-            }
-            if object["payment_status"] != "paid" {
-                return Ok(Json(json!({ "ignored": "not paid" })));
-            }
-            let reference = format!("packs: {}", object["id"].as_str().unwrap_or_default());
-            add_purchased_credits(org_id, packs * CREDIT_PACK.credits, &reference).await?;
-        }
-        "customer.subscription.updated" | "customer.subscription.deleted"
+        "customer.subscription.created" | "customer.subscription.updated" | "customer.subscription.deleted"
             if matches!(which_subscription(org_id, object["id"].as_str()).await?, Which::Other) =>
         {
             return Ok(Json(json!({ "ignored": "another subscription" })));
         }
-        "customer.subscription.updated" => {
-            let change = match object["status"].as_str().unwrap_or_default() {
-                "active" | "trialing" => Change::Plan {
-                    plan: TEAM.id,
-                    customer: text(&object["customer"]),
-                    subscription: text(&object["id"]),
-                },
-                "past_due" | "unpaid" => Change::Problem(PAYMENT_FAILED),
-                _ => Change::Nothing,
-            };
+        "customer.subscription.created" | "customer.subscription.updated" => {
+            let item = &object["items"]["data"][0];
+            let plan = item["price"]["lookup_key"]
+                .as_str()
+                .and_then(plan_for_lookup_key)
+                .or_else(|| object["metadata"]["plan"].as_str().and_then(plan_by_id))
+                .map(|p| p.id);
+            let change = Change::Subscription(State {
+                plan,
+                status: text(&object["status"]),
+                cancel_at_period_end: Some(
+                    object["cancel_at_period_end"].as_bool().unwrap_or(false) || object["cancel_at"].is_i64(),
+                ),
+                period_end: object["current_period_end"].as_i64().or_else(|| item["current_period_end"].as_i64()),
+                customer: text(&object["customer"]),
+                subscription: text(&object["id"]),
+            });
             if !subscription_event(org_id, created, change).await? {
                 return Ok(Json(json!({ "ignored": "an older event" })));
             }
         }
         "customer.subscription.deleted" => {
-            let change = Change::Plan { plan: FREE.id, customer: None, subscription: None };
-            if !subscription_event(org_id, created, change).await? {
+            if !subscription_event(org_id, created, Change::Ended).await? {
                 return Ok(Json(json!({ "ignored": "an older event" })));
             }
         }
         "invoice.paid" => {
-            if object["metadata"]["kind"] == "auto_reload"
-                && let Some(invoice) = object["id"].as_str()
-            {
-                add_purchased_credits(org_id, CREDIT_PACK.credits, &format!("auto-reload: {invoice}")).await?;
-            }
             // A paid invoice settles a payment problem, not a second subscription.
             db::query!(
                 "UPDATE organizations SET billing_problem = NULL, updated_at = now() \
@@ -114,12 +113,9 @@ pub async fn handle(
         }
         "invoice.payment_failed" => {
             let number = object["number"].as_str().unwrap_or("an invoice");
-            // Stripe emails the failed payment itself; a declined automatic pack has its own email (the reload)
-            record_payment_problem(
-                org_id,
-                &format!("Payment for {number} failed. Update the card in Manage billing, then turn reloads back on."),
-            )
-            .await?;
+            // Stripe emails the failed payment itself.
+            record_payment_problem(org_id, &format!("Payment for {number} failed. Update the card in Manage billing."))
+                .await?;
         }
         _ => return Ok(Json(json!({ "ignored": true }))),
     }
@@ -137,20 +133,25 @@ async fn org_for(object: &Value) -> laravel::Result<Option<i64>> {
     db::query!("SELECT id FROM organizations WHERE stripe_customer_id = {customer}").scalar().await
 }
 
-const TWO_SUBSCRIPTIONS: &str = "This organization has two Team subscriptions. Cancel one in Manage billing.";
-const PAYMENT_FAILED: &str = "The Team subscription's last payment failed. Update the card in Manage billing.";
+const TWO_SUBSCRIPTIONS: &str = "This organization has two subscriptions. Cancel one in Manage billing.";
+const PAYMENT_FAILED: &str = "The subscription's last payment failed. Update the card in Manage billing.";
+
+/// A subscription's state as an event reports it; `None` leaves a field as it was.
+struct State {
+    plan: Option<&'static str>,
+    status: Option<String>,
+    cancel_at_period_end: Option<bool>,
+    /// Unix seconds.
+    period_end: Option<i64>,
+    customer: Option<String>,
+    subscription: Option<String>,
+}
 
 /// What a subscription event does.
 enum Change {
-    /// Move to a plan, with the Stripe customer and subscription.
-    Plan {
-        plan: &'static str,
-        customer: Option<String>,
-        subscription: Option<String>,
-    },
-    /// Show a billing problem and pause automatic reloads.
-    Problem(&'static str),
-    Nothing,
+    Subscription(State),
+    /// The subscription ended: no plan.
+    Ended,
 }
 
 /// Apply a subscription event created at `created` (Unix seconds) when it's newer than the last one applied: an older
@@ -176,48 +177,51 @@ async fn subscription_event(org_id: i64, created: i64, change: Change) -> larave
         db::query!(tx, "UPDATE organizations SET stripe_event_at = to_timestamp({created}) WHERE id = {org_id}")
             .update()
             .await?;
-        match &change {
-            Change::Plan { plan, customer, subscription } => {
-                let plan: &str = plan;
+        let after = match &change {
+            Change::Subscription(s) => {
+                let (plan, status, cancel, period_end) =
+                    (s.plan, s.status.as_deref(), s.cancel_at_period_end, s.period_end);
+                let (customer, subscription) = (s.customer.as_deref(), s.subscription.as_deref());
+                let problem = matches!(status, Some("past_due" | "unpaid"));
+                let settled = matches!(status, Some("active" | "trialing"));
                 db::query!(
                     tx,
-                    "UPDATE organizations SET plan = {plan}, \
+                    "UPDATE organizations SET plan = COALESCE({plan}, plan), \
+                       subscription_status = COALESCE({status}, subscription_status, 'active'), \
+                       cancel_at_period_end = COALESCE({cancel}, cancel_at_period_end), \
+                       current_period_end = COALESCE(to_timestamp({period_end}::bigint), current_period_end), \
                        stripe_customer_id = COALESCE({customer}, stripe_customer_id), \
-                       stripe_subscription_id = {subscription}, updated_at = now() WHERE id = {org_id}"
-                )
-                .update()
-                .await?;
-            }
-            Change::Problem(message) => {
-                let message: &str = message;
-                db::query!(
-                    tx,
-                    "UPDATE organizations SET billing_problem = {message}, reloads_paused_at = now(), \
+                       stripe_subscription_id = COALESCE({subscription}, stripe_subscription_id), \
+                       billing_problem = CASE WHEN {problem} THEN {PAYMENT_FAILED} \
+                         WHEN {settled} AND billing_problem = {PAYMENT_FAILED} THEN NULL ELSE billing_problem END, \
                        updated_at = now() WHERE id = {org_id}"
                 )
                 .update()
                 .await?;
+                plan.map_or_else(|| before.clone(), str::to_string)
             }
-            Change::Nothing => {}
-        }
-        Ok(Some(before))
+            Change::Ended => {
+                db::query!(
+                    tx,
+                    "UPDATE organizations SET plan = CASE WHEN plan = 'staff' THEN plan ELSE 'none' END, \
+                       subscription_status = 'canceled', stripe_subscription_id = NULL, \
+                       cancel_at_period_end = false, current_period_end = NULL, updated_at = now() \
+                     WHERE id = {org_id}"
+                )
+                .update()
+                .await?;
+                if before == super::STAFF.id { before.clone() } else { "none".to_string() }
+            }
+        };
+        Ok(Some((before, after)))
     })
     .await?;
-    let Some(before) = changed else { return Ok(false) };
-    match change {
-        Change::Plan { plan, .. } => {
-            tracing::info!(org_id, plan, "plan changed");
-            if before != plan {
-                let kind = Kind::PlanChanged {
-                    from: plan_by_id(&before).name.to_string(),
-                    to: plan_by_id(plan).name.to_string(),
-                };
-                notify::queue(&kind, To::Billing(org_id), None, &format!("plan_changed:{org_id}:{plan}:{created}"))
-                    .await?;
-            }
-        }
-        Change::Problem(message) => tracing::warn!(org_id, message, "billing problem"),
-        Change::Nothing => {}
+    let Some((before, after)) = changed else { return Ok(false) };
+    if before != after {
+        tracing::info!(org_id, from = before, to = after, "plan changed");
+        let name = |id: &str| plan_by_id(id).map_or("No plan", |p| p.name).to_string();
+        let kind = Kind::PlanChanged { from: name(&before), to: name(&after) };
+        notify::queue(&kind, To::Billing(org_id), None, &format!("plan_changed:{org_id}:{after}:{created}")).await?;
     }
     Ok(true)
 }
@@ -240,17 +244,14 @@ async fn which_subscription(org_id: i64, id: Option<&str>) -> laravel::Result<Wh
     })
 }
 
-/// Show a billing problem on the organization's pages, and pause automatic reloads.
+/// Show a billing problem on the organization's pages.
 ///
 /// # Errors
 /// On a database error.
 pub async fn record_payment_problem(org_id: i64, message: &str) -> laravel::Result<()> {
-    db::query!(
-        "UPDATE organizations SET billing_problem = {message}, reloads_paused_at = now(), updated_at = now() \
-         WHERE id = {org_id}"
-    )
-    .update()
-    .await?;
+    db::query!("UPDATE organizations SET billing_problem = {message}, updated_at = now() WHERE id = {org_id}")
+        .update()
+        .await?;
     tracing::warn!(org_id, message, "billing problem");
     Ok(())
 }

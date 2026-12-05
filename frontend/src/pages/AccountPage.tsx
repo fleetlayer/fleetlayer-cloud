@@ -189,12 +189,11 @@ function TokenTable({ tokens }: { tokens: Token[] }) {
   )
 }
 
-/** The emails a person can turn off. Security emails, billing problems and running out of credits always go. */
+/** The emails a person can turn off. Security emails and billing problems always go. */
 function NotificationSettings({ notifications }: { notifications: Notifications }) {
   const update = useUpdateNotifications()
   const items: { key: keyof Notifications; label: string }[] = [
-    { key: 'low_credits', label: 'Low credits (80% and 95% used)' },
-    { key: 'receipts', label: 'Credit packs bought automatically, and plan changes' },
+    { key: 'receipts', label: 'Plan changes' },
   ]
   return (
     <section>
@@ -202,7 +201,7 @@ function NotificationSettings({ notifications }: { notifications: Notifications 
         <h2>
           Notifications{' '}
           <Help label="About notification emails">
-            For organizations you administer. Security emails, failed payments and running out of credits always go.
+            For organizations whose billing you manage. Security emails and failed payments always go.
           </Help>
         </h2>
       </div>

@@ -116,7 +116,7 @@ async fn org_add_member_adds_or_changes_a_role_as_staff(app: Application) -> lar
 #[laravel::test]
 async fn org_set_plan_puts_an_organization_on_a_plan(app: Application) -> laravel::Result<()> {
     let acme = org("acme").await?;
-    for plan in ["staff", "team", "team", "free"] {
+    for plan in ["staff", "staff", "none"] {
         app.command(&format!("org:set-plan --org acme --plan {plan}"))
             .await
             .assert_successful()
@@ -126,8 +126,18 @@ async fn org_set_plan_puts_an_organization_on_a_plan(app: Application) -> larave
     app.command("org:set-plan --org acme --plan gold")
         .await
         .assert_failed()
-        .assert_error_output_contains("plan must be free, team or staff");
-    app.command("org:set-plan --org nope --plan team")
+        .assert_error_output_contains("plan must be staff or none");
+    app.command("org:set-plan --org acme --plan team")
+        .await
+        .assert_failed()
+        .assert_error_output_contains("plan must be staff or none");
+    let id = acme.id;
+    db::query!("UPDATE organizations SET stripe_subscription_id = 'sub_1' WHERE id = {id}").update().await?;
+    app.command("org:set-plan --org acme --plan staff")
+        .await
+        .assert_failed()
+        .assert_error_output_contains("has a subscription");
+    app.command("org:set-plan --org nope --plan staff")
         .await
         .assert_failed()
         .assert_error_output_contains("no organization nope");

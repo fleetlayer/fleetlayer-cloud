@@ -119,7 +119,7 @@ pub struct Team {
 }
 
 /// Payments through Stripe. Production refuses to start on a test key, which would take no real payments while
-/// granting real plans and credits.
+/// granting real plans.
 #[derive(Clone, Settings)]
 #[settings(title = "Payments")]
 pub struct Stripe {
@@ -155,12 +155,6 @@ pub struct Heartbeats {
     /// Device sign-in pruning's token.
     #[env("FLEETLAYER_DEVICE_PRUNE_HEARTBEAT_TOKEN", secret)]
     pub device_prune_token: Option<String>,
-    /// The daily reminder to organizations whose credit override ends within a week.
-    #[env("FLEETLAYER_CREDIT_OVERRIDES_HEARTBEAT_URL")]
-    pub credit_overrides_url: Option<String>,
-    /// The credit override reminder's token.
-    #[env("FLEETLAYER_CREDIT_OVERRIDES_HEARTBEAT_TOKEN", secret)]
-    pub credit_overrides_token: Option<String>,
     /// The waitlist's hourly prune: unconfirmed sign-ups after a week, and old rate-limit records.
     #[env("FLEETLAYER_WAITLIST_PRUNE_HEARTBEAT_URL")]
     pub waitlist_prune_url: Option<String>,
@@ -223,10 +217,6 @@ const FRAMEWORK: &[Variable] = &[
 
 /// Variables only development machines and the test suite read. Never set them in production.
 const DEVELOPMENT: &[Variable] = &[
-    Variable::new(
-        "FLEETLAYER_NOW",
-        "Stands in for the clock in credit allowances (RFC 3339), for screenshots of seeded data.",
-    ),
     Variable::new(
         "FLEETLAYER_APP_TEST_DATABASE_URL",
         "The tests' Postgres (each test borrows a copy of it). Default: CI's, \

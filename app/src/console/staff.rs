@@ -168,16 +168,15 @@ impl OrgAddMember {
     }
 }
 
-/// `org:set-plan --org <slug> --plan <free|team|staff>`: put an organization on a plan by hand. For DocSpring's own
-/// organizations (Staff: unlimited, never offered) and for support. Team normally comes from a Stripe subscription, so
-/// setting it here doesn't bill anyone.
+/// `org:set-plan --org <slug> --plan <staff|none>`: put one of DocSpring's own organizations on the Staff plan (never
+/// billed, never offered), or take it off again. The other plans come only from a Stripe subscription.
 #[derive(clap::Parser)]
 #[command(name = "org:set-plan")]
 pub struct OrgSetPlan {
     /// The organization's slug.
     #[arg(long)]
     org: String,
-    /// `free`, `team` or `staff`.
+    /// `staff`, or `none`.
     #[arg(long)]
     plan: String,
 }
@@ -186,10 +185,14 @@ pub struct OrgSetPlan {
 impl OrgSetPlan {
     async fn handle(self, console: &mut Console) -> laravel::Result<()> {
         let plan = self.plan.clone();
-        if ![crate::billing::FREE.id, crate::billing::TEAM.id, crate::billing::STAFF.id].contains(&plan.as_str()) {
-            return Err(refuse("plan must be free, team or staff"));
+        if ![crate::billing::STAFF.id, "none"].contains(&plan.as_str()) {
+            return Err(refuse("plan must be staff or none; the others come from a Stripe subscription"));
         }
-        let id = organization(&self.org).await?.id;
+        let org = organization(&self.org).await?;
+        if org.stripe_subscription_id.is_some() {
+            return Err(refuse("this organization has a subscription: cancel it in Stripe first"));
+        }
+        let id = org.id;
         db::query!("UPDATE organizations SET plan = {plan}, updated_at = now() WHERE id = {id}").update().await?;
         console.line(format!("{} is on the {} plan", self.org, self.plan));
         Ok(())
@@ -239,7 +242,7 @@ impl OrgDelete {
     }
 }
 
-/// `stripe:setup`: create or update Fleetlayer's Stripe products, prices (Team monthly, the credit pack) and customer
+/// `stripe:setup`: create or update Fleetlayer's Stripe products, prices (each plan's monthly price) and customer
 /// portal configuration. The app does the same the first time it needs them, so this is for checking a new Stripe
 /// account, or applying a price change before anyone pays.
 #[derive(clap::Parser)]
@@ -251,10 +254,10 @@ impl StripeSetup {
     async fn handle(self, console: &mut Console) -> laravel::Result<()> {
         let key = stripe_key("Stripe isn't configured (FLEETLAYER_STRIPE_SECRET_KEY)")?;
         let catalog = stripe::ensure_catalog(&key).await?;
-        console.line(format!(
-            "Team price {}, credit pack price {}, portal configuration {}",
-            catalog.team_price, catalog.pack_price, catalog.portal_configuration
-        ));
+        for (plan, price) in &catalog.prices {
+            console.line(format!("{plan}: price {price}"));
+        }
+        console.line(format!("Portal configuration {}", catalog.portal_configuration));
         Ok(())
     }
 }

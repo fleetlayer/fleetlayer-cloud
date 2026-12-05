@@ -1,6 +1,6 @@
 //! The signed-in person's own page (sc-8900, the auth side), ported from today's server: `GET /api/ui/me` (who they
-//! are, their organizations, their pending invitations, their email choices), turning low-credit and receipt emails
-//! on or off, an organization's billing email, and "How did you hear about Fleetlayer?". Also the team's email about
+//! are, their organizations, their pending invitations, their email choices), turning receipt emails on or off,
+//! an organization's billing email, and "How did you hear about Fleetlayer?". Also the team's email about
 //! each new sign-up, which waits for that answer.
 
 use laravel::auth::Authenticated;
@@ -105,7 +105,7 @@ pub async fn me(
 ) -> laravel::Result<Json<Value>> {
     let user_id = user.id;
     let row = db::query!(
-        "SELECT staff, heard_about_pending, email_low_credits, email_receipts, \
+        "SELECT staff, heard_about_pending, email_receipts, \
            COALESCE((SELECT json_agg(json_build_object('forge', forge, 'login', login) ORDER BY id) \
              FROM identities WHERE user_id = {user_id}), '[]'::json)::text AS identities, \
            COALESCE((SELECT json_agg(json_build_object('id', o.id, 'slug', o.slug, 'name', o.name, 'role', m.role) \
@@ -118,17 +118,17 @@ pub async fn me(
     .ok_or_else(|| laravel::abort(401))?;
     let identities: Value = serde_json::from_str(&row.try_get::<String>("identities")?).unwrap_or_default();
     let mut organizations: Value = serde_json::from_str(&row.try_get::<String>("organizations")?).unwrap_or_default();
-    // Each organization's plan and credits this month, as the domain computes them (OrgsPage reads usage.plan.name)
+    // Each organization's plan and standing (OrgsPage reads billing.plan and billing.standing)
     if let Some(list) = organizations.as_array_mut() {
         for org in list.iter_mut() {
             let Some(id) = org.get("id").and_then(Value::as_i64) else { continue };
-            let usage = match crate::models::Organization::find(id).await? {
-                Some(o) => crate::domain::credits::usage(&o).await?,
+            let billing = match crate::models::Organization::find(id).await? {
+                Some(o) => crate::billing::summary(&o),
                 None => Value::Null,
             };
             if let Some(o) = org.as_object_mut() {
                 o.remove("id");
-                o.insert("usage".into(), usage);
+                o.insert("billing".into(), billing);
             }
         }
     }
@@ -144,9 +144,8 @@ pub async fn me(
         // Ask "How did you hear about Fleetlayer?" (once, after sign-up), with these choices.
         "heard_about_pending": row.try_get::<bool>("heard_about_pending")?,
         "heard_about_options": OPTIONS,
-        // Emails people can turn off; security emails, billing problems and running out of credits always go.
+        // Emails people can turn off; security emails and billing problems always go.
         "notifications": {
-            "low_credits": row.try_get::<bool>("email_low_credits")?,
             "receipts": row.try_get::<bool>("email_receipts")?,
         },
     })))
@@ -155,28 +154,23 @@ pub async fn me(
 #[laravel::input]
 #[validate(authenticated)]
 pub struct NotificationsInput {
-    low_credits: Option<bool>,
     receipts: Option<bool>,
 }
 
-/// `PATCH /api/ui/me/notifications`: turn low-credit warnings or receipt-style emails on or off for yourself.
+/// `PATCH /api/ui/me/notifications`: turn receipt-style emails (plan changes) on or off for yourself.
 pub async fn update_notifications(
     Authenticated(user): Authenticated<User>,
     Valid(p): Valid<NotificationsInput>,
 ) -> laravel::Result<Json<Value>> {
-    let (user_id, low_credits, receipts) = (user.id, p.low_credits, p.receipts);
+    let (user_id, receipts) = (user.id, p.receipts);
     let row = db::query!(
-        "UPDATE users SET email_low_credits = COALESCE({low_credits}, email_low_credits), \
-           email_receipts = COALESCE({receipts}, email_receipts), updated_at = now() \
-         WHERE id = {user_id} RETURNING email_low_credits, email_receipts"
+        "UPDATE users SET email_receipts = COALESCE({receipts}, email_receipts), updated_at = now() \
+         WHERE id = {user_id} RETURNING email_receipts"
     )
     .select_one()
     .await?
     .ok_or_else(|| laravel::abort(401))?;
-    Ok(Json(json!({
-        "low_credits": row.try_get::<bool>("email_low_credits")?,
-        "receipts": row.try_get::<bool>("email_receipts")?,
-    })))
+    Ok(Json(json!({ "receipts": row.try_get::<bool>("email_receipts")? })))
 }
 
 #[laravel::input]

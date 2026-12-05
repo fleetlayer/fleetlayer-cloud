@@ -111,8 +111,17 @@ Carried over from VisualCI and kept working, though only staff use them while th
   It's the hook for hosted Fleetlayer's rule that the billing owner can stop future charges with their login alone
   (sc-9503).
 - Personal API tokens (`flc_…`, stored hashed) and device sign-in for a CLI.
-- Credits and plans with Stripe Checkout, the customer portal, credit packs and auto-reload, and staff credit
-  overrides with reminders. Stripe is optional: without its keys the app runs without billing.
+- **Plans and the trial** (`app/src/billing/`, sc-9503): Solo, Team and Company, monthly Stripe subscriptions,
+  and Staff for DocSpring's own; no free plan. An organization's trial ends 14 days after its creator signed up, with
+  no card (it's the person's trial: organizations made later share its end). Subscribing in the trial starts the
+  subscription with the trial's remaining days. `billing::standing` says trial, active, past due, lapsed or staff;
+  anything new that costs money checks it. The billing owner or an admin cancels renewal with the login alone
+  (design §2). Plan changes, the card and invoices go through Stripe's portal; the webhook keeps the plan (from the
+  price's lookup key), status, renewal date and cancellation on the organization. The prices are placeholders until
+  Nathan sets them (sc-9579): until `billing::PRICES_DECIDED`, the app shows none and Checkout refuses with a live
+  key. Stripe is optional: without its keys the app runs without billing. Renting a hosted machine will need a card
+  whatever the standing.
+- VisualCI's credits are gone from the code; their columns and tables stay until production shows them empty.
 - Staff pages: sign-ups, the email outbox, feedback and the waitlist.
 
 ## Hosted planes: getting started (`app/src/planes.rs`, sc-9535)
@@ -142,5 +151,4 @@ Every scheduled task pushes its result to its own Gatus external endpoint (`FLEE
 | emails | every minute | a send failed, or the oldest unsent email has waited over half an hour |
 | signups | every minute | a sign-up waited too long for the team's email |
 | device_prune | daily | the prune failed |
-| credit_overrides | daily at 06:00 | the reminders failed |
 | waitlist_prune | hourly | the prune failed |
