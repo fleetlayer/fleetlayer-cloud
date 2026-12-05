@@ -16,3 +16,32 @@ shellcheck = "0.11.0"
 trivy = "0.77.0"
 "github:Boshen/cargo-shear" = "1.14.1"
 "npm:jscpd" = "5.4.3"
+
+# `mise run ci` runs what CI runs, in parallel: `checks` (no build, seconds), `lint` and `test` (they compile the Rust,
+# so not on a small agent VM: use `scripts/on-dev` there), and `frontend`. Each CI job runs the same commands.
+[tasks.checks]
+description = "Every check that needs no build (CI's checks job)"
+run = "scripts/ci/checks"
+
+[tasks.lint]
+description = "Clippy, warnings as errors (CI's lint job)"
+run = "cargo clippy --locked --workspace --all-targets -- -D warnings"
+
+[tasks.test]
+description = "The Rust tests; needs FLEETLAYER_APP_TEST_DATABASE_URL (CI's app job)"
+run = "cargo test --locked --workspace"
+
+[tasks.frontend]
+description = "Types, unused code, tests and the build (CI's frontend job)"
+dir = "frontend"
+run = [
+  "pnpm install --frozen-lockfile",
+  "pnpm exec tsc -b",
+  "pnpm knip",
+  "pnpm test",
+  "pnpm build",
+]
+
+[tasks.ci]
+description = "Everything CI runs before the image"
+depends = ["checks", "lint", "test", "frontend"]

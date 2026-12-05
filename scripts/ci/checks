@@ -1,0 +1,49 @@
+#!/bin/sh
+# CI's `checks` job: every check that needs no build. CI runs this script, and so does `mise run checks`, so the list
+# lives here only. Each check runs even when an earlier one failed; the summary at the end names the failures.
+#
+#   scripts/ci/checks [<base commit>]
+#
+# The base (default origin/main; CI gives the pull request's base or the push's `before`) limits Betterleaks to the new
+# commits and is what the migration check compares with.
+set -u
+cd "$(dirname "$0")/../.." || exit 1
+base=${1-origin/main}
+if [ -z "$base" ] || [ "$base" = 0000000000000000000000000000000000000000 ] || ! git cat-file -e "$base^{commit}" 2>/dev/null; then
+  base=""
+fi
+failed=""
+
+check() {
+  name=$1
+  shift
+  if [ -n "${GITHUB_ACTIONS:-}" ]; then echo "::group::$name"; else echo "==> $name"; fi
+  "$@"
+  code=$?
+  [ -n "${GITHUB_ACTIONS:-}" ] && echo "::endgroup::"
+  if [ "$code" -ne 0 ]; then
+    failed="$failed $name"
+    [ -n "${GITHUB_ACTIONS:-}" ] && echo "::error title=$name failed::$name exited with $code; open its group above."
+  fi
+}
+
+check actionlint actionlint
+check zizmor zizmor --offline --min-severity medium .github/workflows
+check typos typos
+# The new commits only; the whole history is clean (.betterleaksignore lists its placeholders).
+check betterleaks betterleaks git --no-banner --redact --config .betterleaks.toml --log-opts="${base:+$base..}HEAD" .
+check hadolint hadolint docker/app.Dockerfile
+check shellcheck shellcheck -S warning scripts/on-dev scripts/ci/check-* scripts/ci/checks
+check oxlint sh -c 'cd frontend && oxlint -c .oxlintrc.json --report-unused-disable-directives-severity=error src'
+check suppressions scripts/ci/check-suppressions
+check file-length scripts/ci/check-file-length
+check jscpd jscpd --silent
+check migrations scripts/ci/check-migrations "$base"
+check cargo-deny cargo deny --locked check
+check cargo-shear cargo shear
+
+if [ -n "$failed" ]; then
+  echo "checks: failed:$failed" >&2
+  exit 1
+fi
+echo "checks: all passed"
