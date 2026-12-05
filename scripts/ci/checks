@@ -33,7 +33,7 @@ check typos typos
 # The new commits only; the whole history is clean (.betterleaksignore lists its placeholders).
 check betterleaks betterleaks git --no-banner --redact --config .betterleaks.toml --log-opts="${base:+$base..}HEAD" .
 check hadolint hadolint docker/app.Dockerfile
-check shellcheck shellcheck -S warning scripts/on-dev scripts/ci/check-* scripts/ci/checks
+check shellcheck shellcheck -S warning scripts/on-dev scripts/ci/check-* scripts/ci/checks scripts/ci/smoke
 check oxlint sh -c 'cd frontend && oxlint -c .oxlintrc.json --report-unused-disable-directives-severity=error src'
 check suppressions scripts/ci/check-suppressions
 check file-length scripts/ci/check-file-length

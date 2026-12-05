@@ -153,6 +153,8 @@ jobs:
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && vars.DEPLOY_ENABLED == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    outputs:
+      deployed: ${{ steps.digest.outputs.deployed }}
     env:
       APP_DIGEST: ${{ needs.image.outputs.app }}
       KUSTOMIZATION: infra/k3s/resources/fleetlayer-cloud/kustomization.yaml
@@ -179,18 +181,36 @@ jobs:
           git -C infra config commit.gpgsign true
       # Production only moves forward: the commit production runs must be an ancestor of this one.
       - name: Commit the digest
+        id: digest
         run: |
           export GIT_SSH_COMMAND="ssh -i $HOME/.ssh/infra -o IdentitiesOnly=yes"
           deployed=$(sed -n 's/^# fleetlayer-cloud commit: \([0-9a-f]\{40\}\)$/\1/p' "$KUSTOMIZATION")
           # The placeholder commit (all zeros) means nothing is deployed yet.
           if [ -n "$deployed" ] && [ "$deployed" != 0000000000000000000000000000000000000000 ] &&
              ! git merge-base --is-ancestor "$deployed" "$GITHUB_SHA"; then
-            echo "::notice::Not deployed: production runs $deployed, which this commit doesn't come after"; exit 0
+            echo "::notice::Not deployed: production runs $deployed, which this commit doesn't come after"
+            echo deployed=false >>"$GITHUB_OUTPUT"; exit 0
           fi
           for _ in 1 2 3 4 5; do
             python3 scripts/ci/set_digests.py "$KUSTOMIZATION" "$GITHUB_SHA" "$APP_DIGEST"
             git -C infra commit -qam "fleetlayer-cloud: deploy ${GITHUB_SHA::12}" -m "$(git log -1 --format=%s "$GITHUB_SHA" | cut -c1-120)"
-            if git -C infra push -q origin HEAD:main; then exit 0; fi
+            if git -C infra push -q origin HEAD:main; then echo deployed=true >>"$GITHUB_OUTPUT"; exit 0; fi
             git -C infra fetch -q origin main && git -C infra reset -q --hard origin/main
           done
           exit 1
+
+  # Production runs this commit (or a later one) and answers: scripts/ci/smoke waits for ArgoCD's rollout, then checks
+  # /status and the signed-out pages. A failure here means main is deployed but broken, or the rollout is stuck.
+  smoke:
+    needs: [deploy]
+    if: needs.deploy.outputs.deployed == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - run: scripts/ci/smoke "$GITHUB_SHA"
+        env:
+          GH_TOKEN: ${{ github.token }}
