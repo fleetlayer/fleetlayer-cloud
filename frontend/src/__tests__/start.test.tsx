@@ -12,6 +12,8 @@ vi.mock('@tanstack/react-router', () => ({
   getRouteApi: () => ({ useParams: () => ({ org: 'acme' }) }),
 }))
 
+vi.mock('@tanstack/react-query', () => ({ useQueryClient: () => ({ invalidateQueries: vi.fn() }) }))
+
 const plane: Plane = {
   id: 'p1',
   name: 'acme',
@@ -60,7 +62,7 @@ describe('the getting-started page', () => {
     expect(getByText('Available.')).toBeTruthy()
     expect(submit.disabled).toBe(false)
     fireEvent.click(submit)
-    expect(create).toHaveBeenCalledWith({ name: 'acme', region: 'eu' })
+    expect(create).toHaveBeenCalledWith({ name: 'acme', region: 'eu' }, expect.anything())
     vi.useRealTimers()
   })
 

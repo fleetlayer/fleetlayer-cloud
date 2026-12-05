@@ -3182,16 +3182,27 @@ a.stat-cell:hover {
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
+.plane-form {
+  gap: var(--space-4);
+}
+
+.plane-label {
+  font-size: var(--text-sm);
+  font-weight: 500;
+  color: var(--color-ink);
+}
+
 .plane-address {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--space-2);
   min-width: 0;
 }
 
 .plane-address .input {
-  flex: 1 1 auto;
-  min-width: 0;
+  flex: 0 1 22rem;
+  min-width: 10rem;
 }
 
 .plane-host {

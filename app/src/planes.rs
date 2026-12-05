@@ -34,7 +34,8 @@ pub const REGIONS: &[(&str, &str)] = &[("eu", "EU (Germany)")];
 pub const MIN_NAME: usize = 3;
 pub const MAX_NAME: usize = 40;
 
-/// Names no plane can take: ours, and ones that would read as ours or as a mail or name server.
+/// Names no plane can take: ours, and ones that would read as ours, or that mail clients and servers look up (a plane
+/// at `mta-sts` could set the domain's mail policy).
 pub const RESERVED_NAMES: &[&str] = &[
     "abuse",
     "account",
@@ -43,13 +44,17 @@ pub const RESERVED_NAMES: &[&str] = &[
     "app",
     "assets",
     "auth",
+    "autoconfig",
+    "autodiscover",
     "billing",
+    "bimi",
     "cdn",
     "cloud",
     "console",
     "dashboard",
     "demo",
     "dev",
+    "dns",
     "docs",
     "fleetlayer",
     "ftp",
@@ -58,9 +63,12 @@ pub const RESERVED_NAMES: &[&str] = &[
     "internal",
     "login",
     "mail",
+    "mta-sts",
     "mx",
+    "ns",
     "ns1",
     "ns2",
+    "ns3",
     "pages",
     "pop",
     "postmaster",

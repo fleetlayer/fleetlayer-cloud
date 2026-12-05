@@ -1,8 +1,9 @@
 // Getting started (sc-9535): where an organization's control plane runs. Hosted asks for a plane at
 // `<name>.fleetlayer.cloud`; self-hosted points at the guide. Only while the server has FLEETLAYER_ONBOARDING on.
 import { Link, getRouteApi } from '@tanstack/react-router'
+import { useQueryClient } from '@tanstack/react-query'
 import { useEffect, useId, useState } from 'react'
-import { errorMessage } from '../api/client'
+import { ApiError, errorMessage } from '../api/client'
 import { useCreatePlane, useOrg, usePlaneName, usePlanes } from '../api/hooks'
 import type { Planes } from '../api/types'
 import { QueryState } from '../components/QueryState'
@@ -31,7 +32,7 @@ export function StartPage() {
   const q = usePlanes(org)
   if (!o.data || q.data === undefined) return <QueryState error={o.error ?? q.error} isPending={o.isPending || q.isPending} />
   // Onboarding is off on this server: the page isn't there.
-  if (q.data === null) return <QueryState error={null} isPending={false} />
+  if (q.data === null) return <QueryState error={new ApiError(404, 'Not found', null)} isPending={false} />
   const plane = q.data.planes[0]
 
   return (
@@ -100,6 +101,7 @@ function Choose({ org, planes }: { org: string; planes: Planes }) {
 
 function HostedForm({ org, planes }: { org: string; planes: Planes }) {
   const create = useCreatePlane(org)
+  const qc = useQueryClient()
   const [name, setName] = useState('')
   const settled = useSettled(name, 300)
   const check = usePlaneName(settled)
@@ -109,10 +111,15 @@ function HostedForm({ org, planes }: { org: string; planes: Planes }) {
 
   return (
     <form
-      className="panel create-form"
+      className="panel plane-form"
       onSubmit={(e) => {
         e.preventDefault()
-        if (name && region) create.mutate({ name, region: region.key })
+        if (name && region)
+          create.mutate(
+            { name, region: region.key },
+            // Taken meanwhile by another organization: check the name again rather than keep saying it's free.
+            { onError: () => qc.invalidateQueries({ queryKey: ['plane-name', name] }) },
+          )
       }}
     >
       <Field label="Name" htmlFor="plane-name" error={problem}>
@@ -132,13 +139,17 @@ function HostedForm({ org, planes }: { org: string; planes: Planes }) {
           />
           <span className="mono muted">.{planes.domain}</span>
         </div>
-        <div className="hint" id="plane-name-hint" aria-live="polite">
-          {current?.available ? 'Available.' : 'Its address. Lowercase letters, digits and dashes.'}
-        </div>
+        {!problem && (
+          <div className="hint" id="plane-name-hint" aria-live="polite">
+            {current?.available ? 'Available.' : 'Its address. Lowercase letters, digits and dashes.'}
+          </div>
+        )}
       </Field>
       {region && (
         <div className="field">
-          <span className="field-label">Region</span>
+          <span className="field-label">
+            <span className="plane-label">Region</span>
+          </span>
           <span>{region.label}</span>
         </div>
       )}
