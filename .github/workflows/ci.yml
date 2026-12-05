@@ -148,9 +148,8 @@ jobs:
           IMAGE: ghcr.io/fleetlayer/fleetlayer-cloud@${{ steps.app.outputs.digest }}
         run: trivy image --ignore-unfixed --severity HIGH,CRITICAL --scanners vuln --exit-code 1 --ignorefile .trivyignore.yaml "$IMAGE"
       # The image boots: migrations, the web server's pages, the worker and the scheduler, against a throwaway Postgres.
-      # Not blocking until it has passed on main once (sc-9621); then continue-on-error goes.
+      # A failure stops the deploy.
       - name: image-smoke
-        continue-on-error: true
         env:
           IMAGE: ghcr.io/fleetlayer/fleetlayer-cloud@${{ steps.app.outputs.digest }}
         run: scripts/ci/image-smoke "$IMAGE"
