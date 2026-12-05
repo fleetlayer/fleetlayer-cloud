@@ -1,5 +1,6 @@
 // An organization's hosted plane (sc-9535): its address and how far along it is. Once it runs, its owner sets it up
-// from the Fleetlayer app with a setup code an admin gets here (sc-9504); the code is shown once and never kept.
+// from the Fleetlayer app with a setup code an admin gets here (sc-9504); the code is shown once and never kept. A
+// running plane shows its public webhook address, for services that send it events (sc-9997).
 import { useState } from 'react'
 import type { Plane, PlaneState, SetupCode } from '../api/types'
 import { useSetupCode } from '../api/hooks'
@@ -38,6 +39,15 @@ export function PlaneCard({ plane, org, isAdmin = false }: { plane: Plane; org?:
       </div>
       <p className="mono plane-host">{plane.address}</p>
       {waiting ? <SetUp plane={plane} org={org} isAdmin={isAdmin} /> : <p className="muted">{s.text}</p>}
+      {plane.state === 'ready' && plane.hooks_url && (
+        <div className="plane-setup">
+          <h3>Webhooks</h3>
+          <p className="plane-hooks">
+            <span className="mono">{plane.hooks_url}</span> <CopyButton text={plane.hooks_url} />
+          </p>
+          <p className="muted">Services that send your plane events, such as GitHub or Sentry, send them here.</p>
+        </div>
+      )}
       {plane.setup?.plane_id && (
         <p className="muted">
           Plane ID <span className="mono">{plane.setup.plane_id}</span>: the Fleetlayer app shows the same one for your

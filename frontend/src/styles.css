@@ -3243,14 +3243,16 @@ a.stat-cell:hover {
   justify-items: start;
 }
 
-.setup-code {
+.setup-code,
+.plane-hooks {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-2);
 }
 
-.setup-code .mono {
+.setup-code .mono,
+.plane-hooks .mono {
   font-size: var(--text-md);
   overflow-wrap: anywhere;
   min-width: 0;

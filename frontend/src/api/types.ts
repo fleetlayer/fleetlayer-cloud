@@ -229,6 +229,8 @@ export interface Plane {
   region: string
   state: PlaneState
   created_at: string
+  /** Where services send the plane's webhooks (`https://…`), once it runs; null when none is published. */
+  hooks_url: string | null
   /** How far its owner has set it up, from the cell's last report. */
   setup: {
     /** `fp_…`, once the owner's app has set it up: compare it with the one the app shows. */

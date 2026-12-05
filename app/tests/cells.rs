@@ -241,6 +241,52 @@ async fn how_far_the_owner_has_set_the_plane_up_is_recorded(app: Application) ->
 }
 
 #[laravel::test]
+async fn the_cells_public_addresses_are_recorded_and_checked(app: Application) -> laravel::Result<()> {
+    plane("acme").await?;
+    db::query!("UPDATE planes SET state = 'ready', address = 'control.cell-acme.svc:7600'").update().await?;
+    let ready = |hooks: serde_json::Value, dashboard: serde_json::Value| {
+        json!({ "name": "acme", "state": "ready", "address": "control.cell-acme.svc:7600",
+                "hooks_url": hooks, "dashboard_url": dashboard })
+    };
+    let _fake = client::fake().with(
+        "provisioner.test:7701/v1/cells/acme",
+        client::sequence()
+            .push(ready(json!("https://hooks-acme.fleetlayer.cloud"), json!("https://dash-acme.fleetlayer.cloud/")))
+            .push(ready(json!("javascript:alert(1)"), json!(null)))
+            .push(ready(json!("https://hooks-acme.fleetlayer.cloud/x\"<b>"), json!(null)))
+            .push(ready(json!(null), json!(null))),
+    );
+    let urls = || async {
+        let row = db::query!("SELECT hooks_url, dashboard_url FROM planes WHERE name = 'acme'")
+            .select_one()
+            .await?
+            .expect("the plane");
+        Ok::<_, laravel::Error>((
+            row.try_get::<Option<String>>("hooks_url")?,
+            row.try_get::<Option<String>>("dashboard_url")?,
+        ))
+    };
+    let p = provisioner();
+    assert!(sync(&p).await?.is_empty());
+    let recorded = (
+        Some("https://hooks-acme.fleetlayer.cloud".to_string()),
+        Some("https://dash-acme.fleetlayer.cloud/".to_string()),
+    );
+    assert_eq!(urls().await?, recorded);
+    // Anything but a plain https address is a problem, and what was recorded stays
+    for _ in 0..2 {
+        let problems = sync(&p).await?.join("\n");
+        assert!(problems.contains("a hooks_url that isn't an https address"), "{problems}");
+        assert_eq!(urls().await?, recorded);
+    }
+    // None published any more: cleared
+    assert!(sync(&p).await?.is_empty());
+    assert_eq!(urls().await?, (None, None));
+    let _ = app;
+    Ok(())
+}
+
+#[laravel::test]
 async fn a_setup_code_is_asked_for_and_checked(app: Application) -> laravel::Result<()> {
     use app::cells::SetupCode;
     let code = format!("frs_{}", "a".repeat(32));
