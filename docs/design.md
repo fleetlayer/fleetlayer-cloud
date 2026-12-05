@@ -102,6 +102,12 @@ Carried over from VisualCI and kept working, though only staff use them while th
   `FLEETLAYER_DEV_LOGIN` outside production.
 - Each person gets a personal organization; organizations have admins, members and read-only members, and
   invitations by email or GitHub login.
+- Each organization has a **billing owner** (`app/src/auth/billing_owner.rs`): its creator to start with. They manage
+  billing (plans, payment methods, invoices, the billing email) whatever their role, as admins do, and billing emails
+  go to them unless a billing email is set. Admins or the billing owner hand the role to another member; a named
+  billing owner can't be removed until someone else has it. With nobody named, the first admin is the billing owner.
+  It's the hook for hosted Fleetlayer's rule that the billing owner can stop future charges with their login alone
+  (sc-9503).
 - Personal API tokens (`flc_…`, stored hashed) and device sign-in for a CLI.
 - Credits and plans with Stripe Checkout, the customer portal, credit packs and auto-reload, and staff credit
   overrides with reminders. Stripe is optional: without its keys the app runs without billing.

@@ -159,6 +159,15 @@ export function useRemoveMember(org: string) {
   })
 }
 
+/** Hand the billing owner's role to another member (admins and the billing owner). */
+export function useSetBillingOwner(org: string) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (member: string) => request('PUT', `${orgPath(org)}/billing-owner`, { member }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: keys.org(org) }),
+  })
+}
+
 /** Stripe Checkout for a plan: the browser goes to Stripe and comes back to the billing page. */
 export function useCheckout(org: string) {
   return useMutation({

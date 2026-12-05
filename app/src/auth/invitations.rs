@@ -187,13 +187,14 @@ pub async fn pending(org_id: i64) -> laravel::Result<Vec<Value>> {
 }
 
 /// An organization's members, admins first then by name, with their GitHub logins (a Google identity's login is its
-/// address, so it's left out); emails only for its admins.
+/// address, so it's left out), and which one is the billing owner; emails only for its admins.
 ///
 /// # Errors
 /// On a database error.
 pub async fn members_json(org_id: i64, with_emails: bool) -> laravel::Result<Vec<Value>> {
+    let owner = super::billing_owner::of(org_id).await?;
     let rows = db::query!(
-        "SELECT json_build_object('id', u.pid, 'name', u.name, \
+        "SELECT json_build_object('id', u.pid, 'name', u.name, 'billing_owner', u.id = {owner}, \
            'email', CASE WHEN {with_emails} THEN u.email END, 'avatar_url', u.avatar_url, \
            'login', (SELECT login FROM identities WHERE user_id = u.id AND forge = 'github' ORDER BY id LIMIT 1), \
            'identities', COALESCE((SELECT json_agg(json_build_object('forge', forge, 'login', login) ORDER BY id) \
@@ -517,12 +518,15 @@ pub async fn update_member(
 }
 
 /// `DELETE /api/ui/orgs/{org}/members/{id}` (admins): remove a member, who's told unless they removed themselves.
-/// The organization keeps an admin.
+/// The organization keeps an admin, and its billing owner until someone else is.
 pub async fn remove_member(
     Authenticated(user): Authenticated<User>,
     Params((org, id)): Params<(String, String)>,
 ) -> laravel::Result<Json<Value>> {
     let (org_id, member) = managed(&user, &org, &id).await?;
+    if super::billing_owner::named(org_id).await? == Some(member) {
+        return Err(laravel::abort_with(422, "make someone else the billing owner first"));
+    }
     if !change_member(org_id, member, None).await? {
         return Err(laravel::abort_with(422, "the organization needs another admin first"));
     }

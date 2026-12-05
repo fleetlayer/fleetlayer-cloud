@@ -24,6 +24,8 @@ pub struct Organization {
     pub reloads_paused_at: Option<Timestamp>,
     pub billing_email: Option<String>,
     pub stripe_event_at: Option<Timestamp>,
+    /// The member who looks after the bill (`crate::auth::billing_owner`).
+    pub billing_owner_id: Option<i64>,
 }
 
 /// Paths an organization's slug can't take.
@@ -113,6 +115,9 @@ impl Organization {
                 .await?;
                 let org_id = org.id;
                 laravel::db::query!("UPDATE users SET personal_organization_id = {org_id} WHERE id = {user_id}")
+                    .update()
+                    .await?;
+                laravel::db::query!("UPDATE organizations SET billing_owner_id = {user_id} WHERE id = {org_id}")
                     .update()
                     .await?;
                 Ok(org)

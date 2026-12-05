@@ -3,7 +3,7 @@
 //! emails once a month, an invoice once), and sent through Postmark by [`DeliverEmails`]: queued right after an email
 //! is, and scheduled every five minutes for anything left over. A failed send stays pending and is retried; after five
 //! attempts it's marked failed for staff to retry or dismiss. Billing emails go to an organization's billing email, or
-//! else its admins; security emails go to the person concerned. People can turn off low-credit warnings and
+//! else its billing owner, or else its admins; security emails go to the person concerned. People can turn off low-credit warnings and
 //! receipt-style emails; security, billing problems and running out can't be.
 
 pub mod outbox;
