@@ -179,6 +179,13 @@ fresh code (`POST /api/ui/orgs/{org}/planes/{id}/setup-code` → the provisioner
 shown once, replacing the one before, usable within about a minute. A plane that's set up (its ID or root recorded,
 or the provisioner's 409) gets no new code: its root takes only the code that made its keys.
 
+**Signing in to its dashboard** (sc-9994). Each cell's plane has a view-only dashboard at its own address, which the
+`cells` job records (`planes.dashboard_url`, checked as a public `https://` address, like `hooks_url`). Once the plane
+runs and is set up, its card links there, and to the dashboard's `/_/browser` page. That page, served by the cell,
+makes the browser's key and shows it as a code for the owner's app to pair (Settings, then Plane root, then Browsers).
+The key is made on the dashboard's own address because only that address can use it. This app never makes a key, a
+person or a pairing (fleetlayer's `docs/browser-keys.md`).
+
 **Names held without a plane.** Reserved names keep ours and the mail ones. Beyond that, staff see every plane asked
 for on /staff (`GET /api/ui/staff/planes`) and release a name with nothing running behind it, `requested` or `failed`
 (`DELETE /api/ui/staff/planes/{id}`): the row goes, the release is written to `admin_audit`, and the organization can

@@ -16,7 +16,12 @@ afterEach(() => {
 
 const states: PlaneState[] = ['requested', 'creating', 'ready', 'failed', 'suspended']
 
-function plane(state: PlaneState, setup: Partial<Plane['setup']> = {}, hooks_url: string | null = null): Plane {
+function plane(
+  state: PlaneState,
+  setup: Partial<Plane['setup']> = {},
+  hooks_url: string | null = null,
+  dashboard_url: string | null = null,
+): Plane {
   return {
     id: 'p1',
     name: 'acme',
@@ -25,6 +30,7 @@ function plane(state: PlaneState, setup: Partial<Plane['setup']> = {}, hooks_url
     state,
     created_at: '2026-12-05T00:00:00Z',
     hooks_url,
+    dashboard_url,
     setup: { plane_id: null, waiting_for_owner: false, has_root: false, ...setup },
   }
 }
@@ -51,6 +57,24 @@ describe('the plane card', () => {
     }
     const none = render(<PlaneCard plane={plane('ready')} />)
     expect(none.container.textContent).not.toContain('Webhooks')
+  })
+
+  it('links a set-up running plane to its dashboard, where a browser is paired, and no other plane', () => {
+    const url = 'https://dash-acme.fleetlayer.cloud'
+    const done = { plane_id: 'fp_abc', has_root: true }
+    const { getByRole } = render(<PlaneCard plane={plane('ready', done, null, url)} />)
+    expect(getByRole('heading', { name: 'Dashboard' })).toBeTruthy()
+    expect(getByRole('link', { name: url }).getAttribute('href')).toBe(url)
+    const pair = getByRole('link', { name: 'Pair a browser' })
+    expect(pair.getAttribute('href')).toBe(`${url}/_/browser`)
+    expect(pair.getAttribute('rel')).toContain('noopener')
+    cleanup()
+    // Not set up yet (the app pairs browsers as plane root), not running, or no dashboard published
+    for (const p of [plane('ready', {}, null, url), plane('suspended', done, null, url), plane('ready', done)]) {
+      const other = render(<PlaneCard plane={p} />)
+      expect(other.container.textContent).not.toContain('Pair a browser')
+      cleanup()
+    }
   })
 
   it('says a stopped plane keeps its data', () => {

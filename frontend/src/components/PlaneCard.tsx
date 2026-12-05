@@ -1,6 +1,8 @@
 // An organization's hosted plane (sc-9535): its address and how far along it is. Once it runs, its owner sets it up
 // from the Fleetlayer app with a setup code an admin gets here (sc-9504); the code is shown once and never kept. A
-// running plane shows its public webhook address, for services that send it events (sc-9997).
+// running plane shows its public webhook address, for services that send it events (sc-9997), and once it's set up, its
+// dashboard, where the owner pairs a browser with the app to sign in (sc-9994: the browser makes its key on the
+// dashboard's own address, the only one that can use it).
 import { useState } from 'react'
 import type { Plane, PlaneState, SetupCode } from '../api/types'
 import { useSetupCode } from '../api/hooks'
@@ -48,6 +50,7 @@ export function PlaneCard({ plane, org, isAdmin = false }: { plane: Plane; org?:
           <p className="muted">Services that send your plane events, such as GitHub or Sentry, send them here.</p>
         </div>
       )}
+      {plane.state === 'ready' && setUp && plane.dashboard_url && <Dashboard url={plane.dashboard_url} />}
       {plane.setup?.plane_id && (
         <p className="muted">
           Plane ID <span className="mono">{plane.setup.plane_id}</span>: the Fleetlayer app shows the same one for your
@@ -55,6 +58,28 @@ export function PlaneCard({ plane, org, isAdmin = false }: { plane: Plane; org?:
         </p>
       )}
     </section>
+  )
+}
+
+function Dashboard({ url }: { url: string }) {
+  const pair = new URL('/_/browser', url).toString()
+  return (
+    <div className="plane-setup">
+      <h3>Dashboard</h3>
+      <p className="plane-hooks">
+        <a className="mono" href={url} target="_blank" rel="noopener noreferrer">
+          {url}
+        </a>
+      </p>
+      <p className="muted">
+        It shows your plane’s machines and sessions, and changes nothing. To sign in, pair a browser: the dashboard
+        shows a code, and you scan it in the Fleetlayer app under Settings, then Plane root, then Browsers. Check that
+        the fingerprint is the same on both.
+      </p>
+      <a className="btn btn-secondary" href={pair} target="_blank" rel="noopener noreferrer">
+        Pair a browser
+      </a>
+    </div>
   )
 }
 
