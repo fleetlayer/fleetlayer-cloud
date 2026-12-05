@@ -37,7 +37,9 @@ ENV BUILD_SHA=${BUILD_SHA}
 RUN cargo build --release --locked -p fleetlayer-cloud --bin fleetlayer-cloud
 
 FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates && rm -rf /var/lib/apt/lists/* \
+# Debian's security fixes land before the base image is rebuilt, so upgrade at build time (Trivy scans the result).
+RUN apt-get update && apt-get upgrade -y --no-install-recommends \
+ && apt-get install -y --no-install-recommends ca-certificates && rm -rf /var/lib/apt/lists/* \
  && useradd --uid 10001 --create-home fleetlayer
 WORKDIR /app
 COPY --from=build /src/target/release/fleetlayer-cloud /usr/local/bin/fleetlayer-cloud

@@ -1,0 +1,8 @@
+# Trivy exceptions for the image scan (CI's image job). Each needs a statement saying why it doesn't apply or can't be
+# fixed yet, and an expired_at no more than six months out, after which the scan fails again.
+#
+# vulnerabilities:
+#   - id: CVE-0000-0000
+#     statement: Why it doesn't apply to us, or what we're waiting for.
+#     expired_at: 2027-06-01
+vulnerabilities: []
