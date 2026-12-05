@@ -10,7 +10,14 @@ const states: PlaneState[] = ['requested', 'creating', 'ready', 'failed', 'suspe
 describe('the plane card', () => {
   it('shows every state the API sends', () => {
     for (const state of states) {
-      const plane = { id: 'p1', name: 'acme', address: 'acme.fleetlayer.cloud', region: 'eu', state, created_at: '2026-12-05T00:00:00Z' } as Plane
+      const plane = {
+        id: 'p1',
+        name: 'acme',
+        address: 'acme.fleetlayer.cloud',
+        region: 'eu',
+        state,
+        created_at: '2026-12-05T00:00:00Z',
+      } as Plane
       const { container } = render(<PlaneCard plane={plane} />)
       expect(container.textContent).toContain('acme.fleetlayer.cloud')
       cleanup()
@@ -18,7 +25,14 @@ describe('the plane card', () => {
   })
 
   it('says a stopped plane keeps its data', () => {
-    const plane = { id: 'p1', name: 'acme', address: 'acme.fleetlayer.cloud', region: 'eu', state: 'suspended', created_at: '2026-12-05T00:00:00Z' } as Plane
+    const plane = {
+      id: 'p1',
+      name: 'acme',
+      address: 'acme.fleetlayer.cloud',
+      region: 'eu',
+      state: 'suspended',
+      created_at: '2026-12-05T00:00:00Z',
+    } as Plane
     const { container } = render(<PlaneCard plane={plane} />)
     expect(container.textContent).toContain('Stopped')
     expect(container.textContent).toContain('data kept')
