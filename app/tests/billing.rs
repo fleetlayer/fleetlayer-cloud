@@ -34,7 +34,11 @@ async fn org() -> laravel::Result<i64> {
     .expect("an id"))
 }
 
-async fn post(app: &Application, event: serde_json::Value) -> TestResponse {
+async fn post(app: &Application, mut event: serde_json::Value) -> TestResponse {
+    // Test-mode events, unless the test says otherwise
+    if event.get("livemode").is_none() {
+        event["livemode"] = json!(false);
+    }
     let body = event.to_string();
     let now = laravel::now().timestamp().as_second();
     app.post("/webhooks/stripe")
@@ -58,37 +62,55 @@ async fn an_unsigned_event_is_refused(app: Application) {
     app.post("/webhooks/stripe").header("stripe-signature", "t=1,v1=00").body("{}").await.assert_status(401);
 }
 
+type Row = (String, Option<String>, bool, Option<i64>, Option<String>, Option<String>);
+
+async fn state(org: i64) -> laravel::Result<Row> {
+    let row = db::query!(
+        "SELECT plan, subscription_status, cancel_at_period_end, \
+           extract(epoch FROM current_period_end)::bigint AS renews, stripe_subscription_id, billing_problem \
+         FROM organizations WHERE id = {org}"
+    )
+    .select_one()
+    .await?
+    .expect("the organization");
+    Ok((
+        row.try_get("plan")?,
+        row.try_get("subscription_status")?,
+        row.try_get("cancel_at_period_end")?,
+        row.try_get("renews")?,
+        row.try_get("stripe_subscription_id")?,
+        row.try_get("billing_problem")?,
+    ))
+}
+
+fn checkout_completed(org: i64, sub: &str, plan: &str, created: i64) -> serde_json::Value {
+    json!({ "type": "checkout.session.completed", "created": created, "data": { "object": {
+        "mode": "subscription", "subscription": sub, "customer": "cus_1",
+        "metadata": { "organization_id": org.to_string(), "plan": plan } } } })
+}
+
+fn subscription(kind: &str, org: i64, sub: &str, status: &str, plan: &str, created: i64) -> serde_json::Value {
+    json!({ "type": format!("customer.subscription.{kind}"), "created": created, "data": { "object": {
+        "id": sub, "customer": "cus_1", "status": status, "cancel_at_period_end": false,
+        "metadata": { "organization_id": org.to_string() },
+        "items": { "data": [ { "price": { "lookup_key": format!("fleetlayer_{plan}_monthly") },
+                               "current_period_end": 1_900_000_000 } ] } } } })
+}
+
 #[laravel::test(app = stripe)]
 async fn subscriptions_set_the_plan_and_older_events_change_nothing(app: Application) -> laravel::Result<()> {
     let org = org().await?;
     member(org, "admin@example.com", "admin").await?;
     let meta = json!({ "organization_id": org.to_string() });
-    post(
-        &app,
-        json!({ "type": "checkout.session.completed", "created": 100, "data": { "object": {
-        "mode": "subscription", "subscription": "sub_1", "customer": "cus_1",
-        "metadata": { "organization_id": org.to_string(), "plan": "team" } } } }),
-    )
-    .await
-    .assert_ok();
-    let state = || async {
-        let row = db::query!(
-            "SELECT plan, subscription_status, cancel_at_period_end, \
-               extract(epoch FROM current_period_end)::bigint AS renews FROM organizations WHERE id = {org}"
-        )
-        .select_one()
-        .await?
-        .expect("the organization");
-        Ok::<_, laravel::Error>((
-            row.try_get::<String>("plan")?,
-            row.try_get::<Option<String>>("subscription_status")?,
-            row.try_get::<bool>("cancel_at_period_end")?,
-            row.try_get::<Option<i64>>("renews")?,
-        ))
-    };
-    assert_eq!(state().await?, ("team".into(), Some("active".into()), false, None));
-    let changed: Option<i64> = db::query!("SELECT count(*) FROM emails WHERE kind = 'plan_changed'").scalar().await?;
-    assert_eq!(changed, Some(1), "the billing contact hears of the new plan");
+    // Checkout records the subscription and the plan, but not a status: that's the subscription's own events'
+    post(&app, checkout_completed(org, "sub_1", "team", 100)).await.assert_ok();
+    assert_eq!(state(org).await?, ("team".into(), None, false, None, Some("sub_1".into()), None));
+    let emails =
+        || async { db::query!("SELECT count(*) FROM emails WHERE kind = 'plan_changed'").scalar::<i64>().await };
+    assert_eq!(emails().await?, Some(0), "nothing's paid yet");
+    // The subscription's created event, older than Checkout's, still applies
+    post(&app, subscription("created", org, "sub_1", "active", "team", 90)).await.assert_ok();
+    assert_eq!(state(org).await?.1.as_deref(), Some("active"));
 
     // A change in the portal: the plan comes from the price, with its renewal and a cancellation.
     post(
@@ -100,20 +122,14 @@ async fn subscriptions_set_the_plan_and_older_events_change_nothing(app: Applica
     )
     .await
     .assert_ok();
-    assert_eq!(state().await?, ("company".into(), Some("active".into()), true, Some(1_900_000_000)));
+    assert_eq!(
+        state(org).await?,
+        ("company".into(), Some("active".into()), true, Some(1_900_000_000), Some("sub_1".into()), None)
+    );
+    assert_eq!(emails().await?, Some(1), "the billing contact hears of the new plan");
 
-    post(
-        &app,
-        json!({ "type": "customer.subscription.updated", "created": 250, "data": { "object": {
-        "id": "sub_1", "customer": "cus_1", "status": "past_due",
-        "items": { "data": [ { "price": { "lookup_key": "fleetlayer_company_monthly" } } ] } } } }),
-    )
-    .await
-    .assert_ok();
-    let problem: Option<String> = db::query!("SELECT billing_problem FROM organizations WHERE id = {org}")
-        .scalar::<Option<String>>()
-        .await?
-        .flatten();
+    post(&app, subscription("updated", org, "sub_1", "past_due", "company", 250)).await.assert_ok();
+    let problem = state(org).await?.5;
     assert!(problem.is_some_and(|p| p.contains("payment failed")), "past due shows a problem");
 
     post(
@@ -123,17 +139,86 @@ async fn subscriptions_set_the_plan_and_older_events_change_nothing(app: Applica
     )
     .await
     .assert_ok();
-    assert_eq!(state().await?, ("none".into(), Some("canceled".into()), false, None));
-    // A late "active" from before the cancellation changes nothing
+    assert_eq!(state(org).await?, ("none".into(), Some("canceled".into()), false, None, Some("sub_1".into()), None));
+    // A late "active", from before the cancellation or the same second, can't bring it back
+    for created in [200, 300] {
+        post(&app, subscription("updated", org, "sub_1", "active", "company", created))
+            .await
+            .assert_ok()
+            .assert_json_path("ignored", "an ended subscription");
+    }
+    assert_eq!(state(org).await?.0, "none");
+
+    // Subscribing again starts afresh, whichever event comes first
+    post(&app, checkout_completed(org, "sub_2", "solo", 500)).await.assert_ok();
+    assert_eq!(state(org).await?, ("solo".into(), None, false, None, Some("sub_2".into()), None));
+    post(&app, subscription("created", org, "sub_2", "active", "solo", 490)).await.assert_ok();
+    assert_eq!(state(org).await?.1.as_deref(), Some("active"));
+    Ok(())
+}
+
+#[laravel::test(app = stripe_test_key)]
+async fn a_second_subscription_shows_until_one_is_cancelled(app: Application) -> laravel::Result<()> {
+    let org = org().await?;
+    post(&app, subscription("created", org, "sub_a", "active", "team", 100)).await.assert_ok();
+    // A second one, live: a notice, and it's not the one tracked
+    post(&app, subscription("created", org, "sub_b", "active", "solo", 110))
+        .await
+        .assert_ok()
+        .assert_json_path("ignored", "another subscription");
+    let row = state(org).await?;
+    assert_eq!((row.0.as_str(), row.4.as_deref()), ("team", Some("sub_a")));
+    assert!(row.5.as_deref().is_some_and(|p| p.contains("two subscriptions")));
+    // Cancelling the second clears it
     post(
         &app,
-        json!({ "type": "customer.subscription.updated", "created": 200, "data": { "object": {
-        "id": "sub_1", "customer": "cus_1", "status": "active" } } }),
+        json!({ "type": "customer.subscription.deleted", "created": 120, "data": { "object": {
+        "id": "sub_b", "customer": "cus_1", "status": "canceled" } } }),
     )
     .await
-    .assert_ok()
-    .assert_json_path("ignored", "an older event");
-    assert_eq!(state().await?.0, "none");
+    .assert_ok();
+    assert_eq!(state(org).await?.5, None);
+    // Again, and this time the tracked one is cancelled: the other is adopted from Stripe
+    post(&app, subscription("updated", org, "sub_c", "active", "solo", 130)).await.assert_ok();
+    let listed = json!({ "data": [
+        { "id": "sub_a", "status": "canceled" },
+        { "id": "sub_c", "customer": "cus_1", "status": "active",
+          "items": { "data": [ { "price": { "lookup_key": "fleetlayer_solo_monthly" },
+                                 "current_period_end": 1_900_000_000 } ] } } ] });
+    let stripe = client::fake().with("api.stripe.com/v1/subscriptions*", listed);
+    post(
+        &app,
+        json!({ "type": "customer.subscription.deleted", "created": 140, "data": { "object": {
+        "id": "sub_a", "customer": "cus_1", "status": "canceled" } } }),
+    )
+    .await
+    .assert_ok();
+    stripe.assert_sent(|r| r.url().contains("/v1/subscriptions?") && r.url().contains("customer=cus_1"));
+    assert_eq!(
+        state(org).await?,
+        ("solo".into(), Some("active".into()), false, Some(1_900_000_000), Some("sub_c".into()), None)
+    );
+    Ok(())
+}
+
+#[laravel::test]
+async fn an_unpaid_subscription_lapses(app: Application) -> laravel::Result<()> {
+    use app::billing::{Standing, standing};
+    let org = org().await?;
+    db::query!(
+        "UPDATE organizations SET stripe_subscription_id = 'sub_1', subscription_status = 'unpaid', \
+           trial_ends_at = now() - interval '1 day' WHERE id = {org}"
+    )
+    .update()
+    .await?;
+    let now = laravel::now().timestamp();
+    let mut o = app::models::Organization::find_or_fail(org).await?;
+    assert_eq!(standing(&o, now), Standing::Lapsed, "Stripe gave up retrying");
+    o.subscription_status = Some("past_due".into());
+    assert_eq!(standing(&o, now), Standing::PastDue);
+    o.subscription_status = Some("incomplete".into());
+    assert_eq!(standing(&o, now), Standing::Lapsed, "never paid");
+    let _ = app;
     Ok(())
 }
 

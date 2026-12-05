@@ -64,6 +64,13 @@ pub fn plan_by_id(id: &str) -> Option<Plan> {
     PLANS.iter().chain([&STAFF]).find(|p| p.id == id).copied()
 }
 
+/// Whether a subscription with this Stripe status still exists for billing: it charges, or will once its card is fixed.
+/// Incomplete (never paid), expired and cancelled ones don't count: a new Checkout may replace them.
+#[must_use]
+pub fn live_status(status: Option<&str>) -> bool {
+    matches!(status, Some("active" | "trialing" | "past_due" | "unpaid"))
+}
+
 /// Where an organization stands with billing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Standing {
@@ -71,7 +78,8 @@ pub enum Standing {
     Staff,
     /// A subscription that's paid up (or in the trial days it started with).
     Active,
-    /// A subscription whose last payment failed: Stripe keeps retrying; it still works meanwhile.
+    /// A subscription whose last payment failed: Stripe keeps retrying; it still works meanwhile. Once Stripe gives
+    /// up (`unpaid`), it's lapsed unless the trial is still on.
     PastDue,
     /// No subscription, within the trial.
     Trial,
@@ -106,7 +114,7 @@ pub fn standing(org: &Organization, now: Timestamp) -> Standing {
     }
     match org.subscription_status.as_deref() {
         Some("active" | "trialing") if org.stripe_subscription_id.is_some() => Standing::Active,
-        Some("past_due" | "unpaid") if org.stripe_subscription_id.is_some() => Standing::PastDue,
+        Some("past_due") if org.stripe_subscription_id.is_some() => Standing::PastDue,
         _ if org.trial_ends_at > now => Standing::Trial,
         _ => Standing::Lapsed,
     }
@@ -127,6 +135,8 @@ pub fn summary(org: &Organization) -> Value {
         "standing": standing.as_str(),
         "trial_ends_at": iso(org.trial_ends_at),
         "renews_at": org.current_period_end.map(iso),
+        // A subscription in Stripe's own trial days (one started during our trial): first charged at `renews_at`
+        "trialing": org.subscription_status.as_deref() == Some("trialing"),
         "cancel_at_period_end": org.cancel_at_period_end,
         "billing_problem": org.billing_problem,
     })

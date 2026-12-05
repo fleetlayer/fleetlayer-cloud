@@ -71,6 +71,8 @@ export type BillingSummary = {
   /** When the subscription renews, or stops if `cancel_at_period_end`. */
   renews_at: string | null
   cancel_at_period_end: boolean
+  /** In the subscription's own trial days (it started during the organization's trial): first charged at `renews_at`. */
+  trialing: boolean
   /** A failed payment, to fix in Stripe's portal. */
   billing_problem: string | null
 }

@@ -9,6 +9,7 @@ const base: BillingSummary = {
   trial_ends_at: '2026-12-19T12:00:00Z',
   renews_at: null,
   cancel_at_period_end: false,
+  trialing: false,
   billing_problem: null,
 }
 

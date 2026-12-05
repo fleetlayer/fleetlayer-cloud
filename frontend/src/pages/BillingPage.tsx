@@ -112,9 +112,14 @@ function StandingPanel({ org, canPay }: { org: Org; canPay: boolean }) {
         <>
           <div className="balance-big">No plan</div>
           <p className="notice" data-tone="changed">
-            The trial ended on {billingDate(b.trial_ends_at)}. Choose a plan to keep going.
+            The trial is over. Choose a plan to keep going.
           </p>
         </>
+      )}
+      {!subscribed && b.billing_problem && (
+        <p className="notice" data-tone="removed">
+          {b.billing_problem}
+        </p>
       )}
       {subscribed && (
         <>
@@ -123,7 +128,9 @@ function StandingPanel({ org, canPay }: { org: Org; canPay: boolean }) {
             <div className="muted">
               {b.cancel_at_period_end
                 ? `Ends ${billingDate(b.renews_at)}: it won’t renew, and nothing more is charged.`
-                : `Renews ${billingDate(b.renews_at)}.`}
+                : b.trialing
+                  ? `In the trial: first charged ${billingDate(b.renews_at)}.`
+                  : `Renews ${billingDate(b.renews_at)}.`}
             </div>
           )}
           {b.billing_problem && (
@@ -235,7 +242,7 @@ function PlanList({ org, plans, canPay }: { org: Org; plans: PlansData; canPay: 
       {plans.stripe_enabled && b.standing === 'trial' && (
         <p className="muted hint">
           Choose a plan now and the first charge comes when the trial ends, on {billingDate(b.trial_ends_at)} (or at once,
-          with two days or less left).
+          in its last two days).
         </p>
       )}
       {plans.stripe_enabled && !canPay && (

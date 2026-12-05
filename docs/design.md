@@ -117,7 +117,7 @@ Carried over from VisualCI and kept working, though only staff use them while th
   subscription with the trial's remaining days. `billing::standing` says trial, active, past due, lapsed or staff;
   anything new that costs money checks it. The billing owner or an admin cancels renewal with the login alone
   (design §2). Plan changes, the card and invoices go through Stripe's portal; the webhook keeps the plan (from the
-  price's lookup key), status, renewal date and cancellation on the organization. The prices are placeholders until
+  price's lookup key), status, renewal date and cancellation on the organization. Only a subscription's own events set its status (Checkout's only records it); an ended subscription keeps its ID so late events can't revive it; a second live subscription shows a notice until one is cancelled, and cancelling the tracked one adopts the other. `unpaid` (Stripe gave up) counts as lapsed. The prices are placeholders until
   Nathan sets them (sc-9579): until `billing::PRICES_DECIDED`, the app shows none and Checkout refuses with a live
   key. Stripe is optional: without its keys the app runs without billing. Renting a hosted machine will need a card
   whatever the standing.

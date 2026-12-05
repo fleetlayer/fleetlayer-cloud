@@ -10,7 +10,7 @@ use laravel::prelude::*;
 use serde_json::{Value, json};
 
 use super::stripe::{self, Method, catalog, checkout_tax_fields, ensure_customer};
-use super::{PLANS, PRICES_DECIDED, STAFF, TRIAL_DAYS, plan_by_id};
+use super::{PLANS, PRICES_DECIDED, STAFF, TRIAL_DAYS, live_status, plan_by_id};
 use crate::config::HostUrls;
 use crate::config::Stripe;
 use crate::models::User;
@@ -137,7 +137,7 @@ pub async fn checkout(
     if org.plan == STAFF.id {
         return Err(laravel::abort_with(400, "this organization is on the Staff plan"));
     }
-    if org.subscription.is_some() && org.status.as_deref() != Some("canceled") {
+    if org.subscription.is_some() && live_status(org.status.as_deref()) {
         return Err(laravel::abort_with(
             400,
             "this organization has a subscription: change its plan in Manage billing",
@@ -173,7 +173,7 @@ pub async fn checkout(
 async fn set_cancel(user: &User, org: &str, stripe: &Stripe, cancel: bool) -> laravel::Result<Json<Value>> {
     let key = key(stripe)?;
     let org = billing_org(user, org).await?;
-    let Some(subscription) = org.subscription.clone().filter(|_| org.status.as_deref() != Some("canceled")) else {
+    let Some(subscription) = org.subscription.clone().filter(|_| live_status(org.status.as_deref())) else {
         return Err(laravel::abort_with(400, "this organization has no subscription"));
     };
     let body = stripe::request(
@@ -221,6 +221,10 @@ pub async fn portal(
 ) -> laravel::Result<Json<Value>> {
     let key = key(&stripe)?;
     let org = billing_org(&user, &org).await?;
+    // The portal's configuration lists the plans' prices: none are made with a live key until they're decided
+    if !stripe.can_sell() {
+        return Err(laravel::abort_with(400, "the plans' prices aren't set yet"));
+    }
     let Some(customer) = org.customer.clone() else {
         return Err(laravel::abort_with(400, "this organization hasn't paid for anything yet"));
     };
@@ -319,7 +323,7 @@ pub async fn add_payment_method(
     Ok(Json(json!({ "url": session["url"] })))
 }
 
-/// "Make default": invoices and automatic reloads charge it from now on, and the subscription too.
+/// "Make default": invoices charge it from now on, and the subscription too.
 pub async fn default_payment_method(
     Authenticated(user): Authenticated<User>,
     Params((org, id)): Params<(String, String)>,
@@ -337,7 +341,7 @@ pub async fn default_payment_method(
     Ok(Json(json!({ "ok": true })))
 }
 
-/// "Remove": detach a payment method. The default can't go while the Team plan needs it.
+/// "Remove": detach a payment method. The default can't go while a subscription needs it.
 pub async fn remove_payment_method(
     Authenticated(user): Authenticated<User>,
     Params((org, id)): Params<(String, String)>,
@@ -347,8 +351,11 @@ pub async fn remove_payment_method(
     let org = billing_org(&user, &org).await?;
     let customer = org.customer.ok_or_else(|| laravel::abort(404))?;
     own_method(key, &customer, &id).await?;
-    if org.subscription.is_some() && default_method(key, &customer).await?.as_deref() == Some(id.as_str()) {
-        return Err(laravel::abort_with(400, "make another card the default first: the Team plan charges this one"));
+    if org.subscription.is_some()
+        && live_status(org.status.as_deref())
+        && default_method(key, &customer).await?.as_deref() == Some(id.as_str())
+    {
+        return Err(laravel::abort_with(400, "make another card the default first: the subscription charges this one"));
     }
     stripe::request(key, Method::Post, &format!("payment_methods/{id}/detach"), &[], None).await?;
     Ok(Json(json!({ "ok": true })))

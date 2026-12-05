@@ -176,7 +176,8 @@ async fn ensure_portal(key: &str, prices: &[(&'static str, String)]) -> laravel:
         ("features[subscription_cancel][mode]", "at_period_end".to_string()),
         ("features[subscription_update][enabled]", "true".to_string()),
         ("features[subscription_update][default_allowed_updates][]", "price".to_string()),
-        ("features[subscription_update][proration_behavior]", "create_prorations".to_string()),
+        // Switching up is invoiced at once, so a switch then a cancellation can't skip paying for it
+        ("features[subscription_update][proration_behavior]", "always_invoice".to_string()),
         ("metadata[fleetlayer]", "billing".to_string()),
     ];
     let names: Vec<(String, String)> = prices

@@ -244,7 +244,7 @@ export function useResolveEmail() {
   })
 }
 
-/** Turn low-credit warnings or receipt emails on or off for yourself. */
+/** Turn receipt emails (plan changes) on or off for yourself. */
 export function useUpdateNotifications() {
   const qc = useQueryClient()
   return useMutation({
