@@ -21,5 +21,20 @@ export default defineConfig({
     colorScheme: 'light',
     timezoneId: 'UTC',
     locale: 'en-US',
+    reducedMotion: 'reduce',
+    // Chromium rasterises on the GPU in tiles on several threads, so anti-aliased edges (rounded corners, icons)
+    // can come out a shade different between runs on the same machine. Software raster on one thread, one colour
+    // profile and greyscale text keep every run's pixels the same.
+    launchOptions: {
+      args: [
+        '--disable-gpu',
+        '--force-color-profile=srgb',
+        '--disable-partial-raster',
+        '--disable-skia-runtime-opts',
+        '--disable-lcd-text',
+        '--font-render-hinting=none',
+        '--num-raster-threads=1',
+      ],
+    },
   },
 })
