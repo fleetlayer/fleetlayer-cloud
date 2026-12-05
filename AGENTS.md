@@ -52,6 +52,11 @@ and the fleetlayer.ai site; this one is private.
 - Migrations (`app/database/migrations/`) are named `YYYY_MM_DD_NNNNNN_name.rs`. `scripts/ci/check-migrations`
   fails a duplicate timestamp, a renamed or removed migration that main already has, and a new one that sorts before
   main's newest: after a rebase, give yours a later timestamp.
+- Expand, then contract. Migrations run before the rollout, so the release still serving reads the new schema for a
+  while. `scripts/ci/migration_safety.py` fails a new migration that drops, renames or retypes a column or table that
+  main's `app/src` still names, or adds a NOT NULL column with no default. Add the new column and copy the data in
+  one change, stop reading the old one, and drop it in a later change. A name the old code uses for something else:
+  `-- contract: <name>: <why>` in the migration.
 - An ignore needs its reason beside it: `deny.toml`'s advisory ignores (and a date to revisit), `.betterleaks.toml`
   for placeholder values, `.betterleaksignore` only for findings already in history, `_typos.toml` for words misspelt
   on purpose, `.hadolint.yaml` for rules that don't fit, `.trivyignore.yaml` with an expiry of six months at most.

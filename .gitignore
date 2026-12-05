@@ -5,3 +5,4 @@ target/
 frontend/dist
 frontend/dist-site
 .dev-host
+__pycache__/
