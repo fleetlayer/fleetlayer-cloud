@@ -34,15 +34,17 @@ until docker exec "$run-db" pg_isready -q -U fleetlayer -d fleetlayer 2>/dev/nul
   sleep 1
 done
 
-# The production settings, as placeholders (app/src/config.rs marks which are required in production).
+# The production settings, as placeholders (app/src/config.rs marks which are required in production). Production
+# routes by hostname and refuses to boot when two hosts share a name (app/src/http/hosts.rs), so the app and the API get
+# names of their own and each check below sends its request to the host that serves it.
 env_file=$(mktemp)
 cat >"$env_file" <<ENV
 DATABASE_URL=$db_url
 APP_KEY=base64:$(head -c 32 /dev/urandom | base64)
-APP_URL=http://localhost:5150
+APP_URL=http://app.localhost:5150
 FLEETLAYER_SITE_URL=https://fleetlayer.ai
-FLEETLAYER_APP_URL=http://localhost:5150
-FLEETLAYER_API_URL=http://localhost:5150
+FLEETLAYER_APP_URL=http://app.localhost:5150
+FLEETLAYER_API_URL=http://api.localhost:5150
 FLEETLAYER_WAITLIST=true
 FLEETLAYER_POSTMARK_SERVER_TOKEN=image-smoke-placeholder
 GITHUB_CLIENT_ID=image-smoke-placeholder
@@ -58,29 +60,32 @@ port=$(docker port "$run-web" 5150/tcp | head -1 | sed 's/.*://')
 base=http://127.0.0.1:$port
 
 i=0
-until curl -fsS --max-time 2 "$base/status" >/dev/null 2>&1; do
+until curl -fsS --max-time 2 -H 'Host: api.localhost' "$base/status" >/dev/null 2>&1; do
   i=$((i + 1))
   [ "$i" -lt 60 ] || { echo "image-smoke: the web server didn't answer /status in 60s" >&2; exit 1; }
   sleep 1
 done
 
 failed=0
-expect() { # <name> <path> <status> <text the body must contain>
+expect() { # <name> <host> <path> <status> <text the body must contain>
+  name=$1
+  host=$2
+  shift 2
   body=$(mktemp)
-  code=$(curl -sS --max-time 10 -o "$body" -w '%{http_code}' "$base$2" || echo 000)
-  if [ "$code" != "$3" ] || ! grep -qF -- "$4" "$body"; then
-    echo "image-smoke: $1 failed: $2 answered $code (want $3 containing '$4')" >&2
+  code=$(curl -sS --max-time 10 -H "Host: $host" -o "$body" -w '%{http_code}' "$base$1" || echo 000)
+  if [ "$code" != "$2" ] || ! grep -qF -- "$3" "$body"; then
+    echo "image-smoke: $name failed: $host$1 answered $code (want $2 containing '$3')" >&2
     head -c 400 "$body" >&2
     echo >&2
     failed=1
   else
-    echo "image-smoke: $1 ok"
+    echo "image-smoke: $name ok"
   fi
   rm -f "$body"
 }
-expect status /status 200 '"ok":true'
-expect waitlist / 200 '<title>'
-expect sign-in /login 200 '/auth/github'
+expect status api.localhost /status 200 '"ok":true'
+expect waitlist app.localhost / 200 '<title>'
+expect sign-in app.localhost /login 200 '/auth/github'
 
 sleep 5
 for c in worker scheduler; do
