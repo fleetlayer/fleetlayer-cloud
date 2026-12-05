@@ -112,7 +112,9 @@ async fn charges_at_once_never_pass_the_cap_together(app: Application) -> larave
     let org = org().await?;
     db::query!("UPDATE organizations SET monthly_cap_cents = 1000 WHERE id = {org}").update().await?;
     let tasks: Vec<_> = (0..8)
-        .map(|i| laravel::task::spawn(async move { charge(org, "machine_hours", 1.0, 300, &format!("burst:{i}")).await }))
+        .map(|i| {
+            laravel::task::spawn(async move { charge(org, "machine_hours", 1.0, 300, &format!("burst:{i}")).await })
+        })
         .collect();
     let mut results = Vec::new();
     for t in tasks {
