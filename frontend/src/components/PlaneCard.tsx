@@ -29,7 +29,7 @@ const STATES: Record<PlaneState, { label: string; tone: Tone; text: string }> = 
 export function PlaneCard({ plane, org, isAdmin = false }: { plane: Plane; org?: string; isAdmin?: boolean }) {
   const s = STATES[plane.state]
   const setUp = plane.setup?.plane_id != null || plane.setup?.has_root
-  const waiting = plane.state === 'ready' && !setUp
+  const waiting = plane.state === 'ready' && !setUp && plane.setup?.waiting_for_owner
   return (
     <section className="panel" aria-labelledby="plane-title">
       <div className="section-head">
@@ -57,9 +57,11 @@ function SetUp({ plane, org, isAdmin }: { plane: Plane; org?: string; isAdmin: b
   const error =
     mutation.error instanceof ApiError && mutation.error.status === 409
       ? 'It’s set up already.'
-      : mutation.error
-        ? 'We couldn’t get a setup code just now. Try again in a minute.'
-        : null
+      : mutation.error instanceof ApiError && mutation.error.status === 429
+        ? 'You just got one. Wait a few seconds for another.'
+        : mutation.error
+          ? 'We couldn’t get a setup code just now. Try again in a minute.'
+          : null
   return (
     <div className="plane-setup">
       <p>
@@ -74,7 +76,7 @@ function SetUp({ plane, org, isAdmin }: { plane: Plane; org?: string; isAdmin: b
           </p>
           <p className="muted">
             It works from {new Date(code.usable_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}. We
-            don’t keep it: getting another one replaces this one.
+            don’t keep it: getting another one replaces this one within about a minute.
           </p>
         </>
       ) : null}

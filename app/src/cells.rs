@@ -223,10 +223,10 @@ impl Provisioner {
                 Some(code) if is_setup_code(code) => Ok(SetupCode::New(code.to_string())),
                 _ => Err(laravel::Error::msg(format!("the provisioner's new setup code for cell {name} isn't one"))),
             },
-            // The body of an error carries no code, so it can be shown
-            _ => Err(laravel::Error::msg(format!(
-                "the provisioner refused a setup code for cell {name}: HTTP {status}: {body}"
-            ))),
+            // Only the status: an error's body carries no code under the contract, but this is a secret's path
+            _ => {
+                Err(laravel::Error::msg(format!("the provisioner refused a setup code for cell {name}: HTTP {status}")))
+            }
         }
     }
 

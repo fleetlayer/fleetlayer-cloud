@@ -6,7 +6,7 @@ use laravel::auth::Authenticated;
 use laravel::config::Section;
 use laravel::db;
 use laravel::prelude::*;
-use serde_json::{Value, json};
+use serde_json::json;
 
 use crate::auth::Role;
 use crate::config::Onboarding;
@@ -15,15 +15,19 @@ use crate::models::User;
 /// How long the cell may take to read a new setup code (Kubernetes updates a mounted Secret within about a minute).
 pub const SETUP_CODE_DELAY_SECS: i64 = 90;
 
+/// The least time between two setup codes for one plane: each rewrites the cell's secret, and a code replaced while
+/// its owner types it is a code that fails.
+pub const SETUP_CODE_EVERY_SECS: i64 = 20;
+
 /// `POST /api/ui/orgs/{org}/planes/{id}/setup-code`: `{setup_code, usable_at}`, a new setup code for the plane,
 /// replacing the one before, which the cell takes by `usable_at`. Shown once: the app neither stores nor logs it. 403
-/// for a member who isn't an admin; 409 while the plane isn't running, or once it's set up; 503 when the provisioner
-/// isn't configured or can't be reached.
+/// for a member who isn't an admin; 409 while the plane isn't running, or once it's set up; 429 within
+/// [`SETUP_CODE_EVERY_SECS`] of the last one; 503 when the provisioner isn't configured or can't be reached.
 pub async fn setup_code(
     Authenticated(user): Authenticated<User>,
     onboarding: Section<Onboarding>,
     Params((org, id)): Params<(String, String)>,
-) -> laravel::Result<Json<Value>> {
+) -> laravel::Result<laravel::http::Response> {
     if !onboarding.enabled {
         return Err(laravel::abort(404));
     }
@@ -52,13 +56,24 @@ pub async fn setup_code(
         .ok()
         .flatten()
         .ok_or_else(|| laravel::abort_with(503, "setup codes aren't available right now"))?;
+    let every = SETUP_CODE_EVERY_SECS;
+    let allowed: Option<i64> = db::query!(
+        "UPDATE planes SET setup_code_at = now() WHERE pid::text = {pid} \
+           AND (setup_code_at IS NULL OR setup_code_at < now() - make_interval(secs => {every})) RETURNING id"
+    )
+    .scalar()
+    .await?;
+    if allowed.is_none() {
+        return Err(laravel::abort_with(429, "you just got a setup code: wait a few seconds for another"));
+    }
     let unavailable = || laravel::abort_with(503, "the plane's cell didn't answer: try again in a minute");
     match provisioner.setup_code(&name).await {
         Ok(crate::cells::SetupCode::New(code)) => {
             tracing::info!(org_id, plane = %pid, by = user.id, "new setup code");
             let usable_at =
                 laravel::now().timestamp() + laravel::time::SignedDuration::from_secs(SETUP_CODE_DELAY_SECS);
-            Ok(Json(json!({ "setup_code": code, "usable_at": usable_at.to_string() })))
+            Ok(laravel::http::Response::new(Json(json!({ "setup_code": code, "usable_at": usable_at.to_string() })))
+                .with_header("cache-control", "no-store"))
         }
         Ok(crate::cells::SetupCode::SetUp) => {
             db::query!("UPDATE planes SET waiting_for_owner = false WHERE pid::text = {pid}").update().await?;

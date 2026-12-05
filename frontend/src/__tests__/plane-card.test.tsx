@@ -55,13 +55,21 @@ describe('the plane card', () => {
     const code = `frs_${'q'.repeat(32)}`
     act(() => done.onSuccess({ setup_code: code, usable_at: '2026-12-06T10:01:30Z' }))
     expect(container.textContent).toContain(code)
-    expect(container.textContent).toContain('getting another one replaces this one')
+    expect(container.textContent).toContain('replaces this one within about a minute')
     expect(getByRole('button', { name: 'Get another setup code' })).toBeTruthy()
   })
 
   it('tells a member an admin sets it up, with no code to get', () => {
-    const { container, queryByRole } = render(<PlaneCard plane={plane('ready')} org="acme" />)
+    const { container, queryByRole } = render(
+      <PlaneCard plane={plane('ready', { waiting_for_owner: true })} org="acme" />,
+    )
     expect(container.textContent).toContain('set up by an admin')
+    expect(queryByRole('button')).toBeNull()
+  })
+
+  it('offers no code once the cell stops waiting for its owner', () => {
+    const { container, queryByRole } = render(<PlaneCard plane={plane('ready')} org="acme" isAdmin />)
+    expect(container.textContent).toContain('Running')
     expect(queryByRole('button')).toBeNull()
   })
 

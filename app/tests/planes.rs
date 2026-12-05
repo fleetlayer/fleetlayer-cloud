@@ -424,6 +424,7 @@ async fn an_admin_gets_a_setup_code_for_a_running_plane_until_its_set_up(app: Ap
     ask(&bob).await.assert_status(403);
     let answer = ask(&ada).await;
     answer.assert_ok().assert_json_path("setup_code", code.as_str());
+    assert_eq!(answer.header("cache-control"), Some("no-store"));
     assert!(answer.json()["usable_at"].as_str().is_some_and(|t| t.ends_with('Z')), "{}", answer.json());
     assert_eq!(fake.sent().len(), 1, "the member's refusal never reached the provisioner");
     let stored: Option<i64> =
@@ -431,6 +432,10 @@ async fn an_admin_gets_a_setup_code_for_a_running_plane_until_its_set_up(app: Ap
             .scalar()
             .await?;
     assert_eq!(stored, Some(0), "the code isn't stored");
+    // One every 20 seconds per plane, without asking the provisioner
+    ask(&ada).await.assert_status(429);
+    assert_eq!(fake.sent().len(), 1);
+    db::query!("UPDATE planes SET setup_code_at = now() - interval '1 minute'").update().await?;
 
     // The provisioner says it's set up (the sync hasn't caught up): a 409, and the page stops offering one
     ask(&ada).await.assert_status(409);
@@ -438,7 +443,7 @@ async fn an_admin_gets_a_setup_code_for_a_running_plane_until_its_set_up(app: Ap
     assert_eq!(page.json()["planes"][0]["setup"]["waiting_for_owner"], false);
     // Once the app knows the plane is set up, it doesn't ask
     let id = format!("fp_{}", "a".repeat(26));
-    db::query!("UPDATE planes SET plane_id = {id}").update().await?;
+    db::query!("UPDATE planes SET plane_id = {id}, setup_code_at = NULL").update().await?;
     let sent = fake.sent().len();
     ask(&ada).await.assert_status(409);
     assert_eq!(fake.sent().len(), sent);
