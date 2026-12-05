@@ -82,9 +82,6 @@ export function useOrg(org: string) {
   return useQuery({ queryKey: keys.org(org), queryFn: () => get<Org>(orgPath(org)) })
 }
 
-
-
-
 export function usePlans() {
   return useQuery({ queryKey: keys.plans, queryFn: () => get<PlansData>('/api/ui/billing/plans'), staleTime: 300_000 })
 }
@@ -319,7 +316,8 @@ export function useRevokeInvitation() {
 export function useHeardAbout() {
   const qc = useQueryClient()
   return useMutation({
-    mutationFn: (answer: { source: string; detail?: string } | { skip: true }) => post('/api/ui/me/heard-about', answer),
+    mutationFn: (answer: { source: string; detail?: string } | { skip: true }) =>
+      post('/api/ui/me/heard-about', answer),
     onSuccess: () => qc.invalidateQueries({ queryKey: keys.me }),
   })
 }
@@ -392,7 +390,8 @@ export function useInvoices(org: string) {
       get<{ invoices: Invoice[]; has_more: boolean }>(
         `${orgPath(org)}/billing/invoices${pageParam ? `?after=${enc(pageParam)}` : ''}`,
       ),
-    getNextPageParam: (last) => (last.has_more && last.invoices.length ? last.invoices[last.invoices.length - 1].id : undefined),
+    getNextPageParam: (last) =>
+      last.has_more && last.invoices.length ? last.invoices[last.invoices.length - 1].id : undefined,
   })
 }
 

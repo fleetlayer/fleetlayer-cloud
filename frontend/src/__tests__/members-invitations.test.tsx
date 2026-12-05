@@ -17,7 +17,14 @@ const { Members } = await import('../components/Members')
 
 const soon = new Date(Date.now() + 3 * 86400_000).toISOString()
 const invitations: Invitation[] = [
-  { id: 'live', invitee: 'ada@example.com', role: 'member', created_at: '2026-12-01T09:00:00Z', expires_at: soon, expired: false },
+  {
+    id: 'live',
+    invitee: 'ada@example.com',
+    role: 'member',
+    created_at: '2026-12-01T09:00:00Z',
+    expires_at: soon,
+    expired: false,
+  },
   {
     id: 'old',
     invitee: '@grace (GitHub)',

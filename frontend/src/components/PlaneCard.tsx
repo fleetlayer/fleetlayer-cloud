@@ -10,7 +10,11 @@ const STATES: Record<PlaneState, { label: string; tone: Tone; text: string }> = 
   },
   creating: { label: 'Starting', tone: 'changed', text: 'It’s starting.' },
   ready: { label: 'Running', tone: 'added', text: 'It’s running.' },
-  failed: { label: 'Failed', tone: 'removed', text: 'It didn’t start. Write to support@fleetlayer.ai and we’ll look into it.' },
+  failed: {
+    label: 'Failed',
+    tone: 'removed',
+    text: 'It didn’t start. Write to support@fleetlayer.ai and we’ll look into it.',
+  },
 }
 
 export function PlaneCard({ plane }: { plane: Plane }) {

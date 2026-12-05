@@ -51,8 +51,8 @@ export function BillingPage({ tab }: { tab: BillingTab }) {
           <h1>
             Billing{' '}
             <Help>
-              A monthly plan for the organization, after a trial. Admins and the billing owner choose it, and can stop it
-              renewing at any time.
+              A monthly plan for the organization, after a trial. Admins and the billing owner choose it, and can stop
+              it renewing at any time.
             </Help>
           </h1>
         </div>
@@ -112,8 +112,9 @@ function StandingPanel({ org, canPay }: { org: Org; canPay: boolean }) {
         <>
           <div className="balance-big">Trial</div>
           <div className="muted">
-            Ends {billingDate(b.trial_ends_at)} ({daysLeft(b.trial_ends_at) === 0 ? 'today' : `${daysLeft(b.trial_ends_at)} days left`}).
-            No card needed until you choose a plan.
+            Ends {billingDate(b.trial_ends_at)} (
+            {daysLeft(b.trial_ends_at) === 0 ? 'today' : `${daysLeft(b.trial_ends_at)} days left`}). No card needed
+            until you choose a plan.
           </div>
         </>
       )}
@@ -269,8 +270,8 @@ function PlanList({ org, plans, canPay }: { org: Org; plans: PlansData; canPay: 
       )}
       {plans.stripe_enabled && b.standing === 'trial' && (
         <p className="muted hint">
-          Choose a plan now and the first charge comes when the trial ends, on {billingDate(b.trial_ends_at)} (or at once,
-          in its last two days).
+          Choose a plan now and the first charge comes when the trial ends, on {billingDate(b.trial_ends_at)} (or at
+          once, in its last two days).
         </p>
       )}
       {plans.stripe_enabled && !canPay && (
@@ -304,8 +305,8 @@ export function Storage({ org, plans, canPay }: { org: Org; plans: PlansData | u
         <h2>
           Storage{' '}
           <Help label="About storage">
-            Storage for synced files and backups. Each plan includes some; storage packs add {st.pack_gb} GB each, on the
-            same monthly bill.
+            Storage for synced files and backups. Each plan includes some; storage packs add {st.pack_gb} GB each, on
+            the same monthly bill.
           </Help>
         </h2>
       </div>
@@ -341,7 +342,11 @@ export function Storage({ org, plans, canPay }: { org: Org; plans: PlansData | u
               value={Number.isNaN(packs) ? '' : packs}
               onChange={(e) => setPacks(e.target.valueAsNumber)}
             />
-            <Button type="submit" disabled={!valid || packs === st.packs || !plans.stripe_enabled} loading={set.isPending}>
+            <Button
+              type="submit"
+              disabled={!valid || packs === st.packs || !plans.stripe_enabled}
+              loading={set.isPending}
+            >
               Save
             </Button>
           </form>
@@ -408,7 +413,9 @@ export function SpendingCap({
           Save
         </Button>
       </form>
-      {!valid && <p className="field-error">Enter an amount from 0 to 100,000 dollars, or leave it empty for no cap.</p>}
+      {!valid && (
+        <p className="field-error">Enter an amount from 0 to 100,000 dollars, or leave it empty for no cap.</p>
+      )}
       {set.isError && <p className="field-error">{errorMessage(set.error)}</p>}
     </section>
   )
@@ -452,17 +459,29 @@ function PaymentMethods({ org }: { org: string }) {
                     {cardLabel(m)} {m.default && <Pill tone="accent">default</Pill>}
                   </td>
                   <td className="muted mono nowrap">
-                    {m.exp_month && m.exp_year ? `${String(m.exp_month).padStart(2, '0')}/${String(m.exp_year).slice(-2)}` : ''}
+                    {m.exp_month && m.exp_year
+                      ? `${String(m.exp_month).padStart(2, '0')}/${String(m.exp_year).slice(-2)}`
+                      : ''}
                   </td>
                   <td className="num nowrap">
                     {!m.default && (
-                      <Button size="sm" variant="ghost" loading={makeDefault.isPending && makeDefault.variables === m.id} onClick={() => makeDefault.mutate(m.id)}>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        loading={makeDefault.isPending && makeDefault.variables === m.id}
+                        onClick={() => makeDefault.mutate(m.id)}
+                      >
                         Make default
                       </Button>
                     )}
                     {confirming === m.id ? (
                       <>
-                        <Button size="sm" variant="danger" loading={remove.isPending} onClick={() => remove.mutate(m.id, { onSettled: () => setConfirming(null) })}>
+                        <Button
+                          size="sm"
+                          variant="danger"
+                          loading={remove.isPending}
+                          onClick={() => remove.mutate(m.id, { onSettled: () => setConfirming(null) })}
+                        >
                           Remove
                         </Button>
                         <Button size="sm" variant="ghost" onClick={() => setConfirming(null)}>
@@ -535,8 +554,7 @@ function Invoices({ org }: { org: string }) {
                           Pay
                         </a>
                       )}{' '}
-                      {i.pdf && <a href={i.pdf}>PDF</a>}{' '}
-                      {i.url && i.status !== 'open' && <a href={i.url}>View</a>}
+                      {i.pdf && <a href={i.pdf}>PDF</a>} {i.url && i.status !== 'open' && <a href={i.url}>View</a>}
                     </td>
                   </tr>
                 )

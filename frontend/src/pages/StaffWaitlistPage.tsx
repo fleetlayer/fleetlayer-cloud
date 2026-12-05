@@ -104,7 +104,11 @@ export function StaffWaitlistPage() {
                     )}
                   </td>
                   <td className="num">
-                    <InviteCell entry={e} pending={invite.isPending && invite.variables === e.id} onInvite={() => invite.mutate(e.id)} />
+                    <InviteCell
+                      entry={e}
+                      pending={invite.isPending && invite.variables === e.id}
+                      onInvite={() => invite.mutate(e.id)}
+                    />
                   </td>
                 </tr>
               ))}

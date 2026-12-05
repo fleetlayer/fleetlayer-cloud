@@ -34,7 +34,15 @@ export function SignIn({ compact, returnTo }: { compact?: boolean; returnTo?: st
           {returnTo && <input type="hidden" name="return_to" value={returnTo} />}
           <label htmlFor={linkId}>Or sign in with a link by email</label>
           <div className="input-row">
-            <input id={linkId} className="input" name="email" type="email" required autoComplete="email" maxLength={254} />
+            <input
+              id={linkId}
+              className="input"
+              name="email"
+              type="email"
+              required
+              autoComplete="email"
+              maxLength={254}
+            />
             <button type="submit" className={forges.length ? 'btn btn-secondary' : 'btn btn-primary'}>
               Email me a link
             </button>

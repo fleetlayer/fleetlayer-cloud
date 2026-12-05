@@ -23,7 +23,13 @@ const plane: Plane = {
   state: 'requested',
   created_at: '2026-12-06T09:00:00Z',
 }
-const base: Planes = { planes: [], can_create: true, self_hosted: false, domain: 'fleetlayer.cloud', regions: [{ key: 'eu', label: 'EU (Germany)' }] }
+const base: Planes = {
+  planes: [],
+  can_create: true,
+  self_hosted: false,
+  domain: 'fleetlayer.cloud',
+  regions: [{ key: 'eu', label: 'EU (Germany)' }],
+}
 let planes: Planes | null = base
 const create = vi.fn()
 const choose = vi.fn()
@@ -35,7 +41,10 @@ vi.mock('../api/hooks', () => ({
   usePlanes: () => ({ data: planes, isPending: false, error: null }),
   usePlaneName: (name: string) => {
     checked(name)
-    return { data: name === 'acme' ? { available: true, problem: null } : { available: false, problem: 'that name is taken' }, isFetching: false }
+    return {
+      data: name === 'acme' ? { available: true, problem: null } : { available: false, problem: 'that name is taken' },
+      isFetching: false,
+    }
   },
   useCreatePlane: () => ({ mutate: create, isPending: false, error: null }),
   usePlaneChoice: () => ({ mutate: choose, isPending: false, error: null }),

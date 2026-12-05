@@ -2,13 +2,7 @@
 import { forgeLabel } from '../lib/forges'
 import { useState } from 'react'
 import { TrashIcon } from '@phosphor-icons/react'
-import {
-  useCreateUserToken,
-  useDeleteUserToken,
-  useMe,
-  useUpdateNotifications,
-  useUserTokens,
-} from '../api/hooks'
+import { useCreateUserToken, useDeleteUserToken, useMe, useUpdateNotifications, useUserTokens } from '../api/hooks'
 import { errorMessage } from '../api/client'
 import type { Notifications, Token } from '../api/types'
 import { QueryState } from '../components/QueryState'
@@ -29,11 +23,7 @@ export function AccountPage() {
       <div className="page-head">
         <div>
           <h1>Account</h1>
-          {me && (
-            <p className="muted">
-              Signed in as {me.user.login ? `@${me.user.login}` : me.user.email}
-            </p>
-          )}
+          {me && <p className="muted">Signed in as {me.user.login ? `@${me.user.login}` : me.user.email}</p>}
         </div>
       </div>
 
@@ -41,9 +31,7 @@ export function AccountPage() {
         {me && (
           <section>
             <div className="section-head">
-              <h2>
-                Sign-in accounts
-              </h2>
+              <h2>Sign-in accounts</h2>
             </div>
             {me.user.identities.length === 0 ? (
               <p className="muted">None linked. You signed in with {me.user.email}.</p>
@@ -114,11 +102,7 @@ export function AccountPage() {
           <div className="section-head">
             <h2>Personal tokens</h2>
           </div>
-          {!q.data ? (
-            <QueryState error={q.error} isPending={q.isPending} />
-          ) : (
-            <TokenTable tokens={q.data.tokens} />
-          )}
+          {!q.data ? <QueryState error={q.error} isPending={q.isPending} /> : <TokenTable tokens={q.data.tokens} />}
         </section>
 
         {me && <NotificationSettings notifications={me.notifications} />}
@@ -171,12 +155,7 @@ function TokenTable({ tokens }: { tokens: Token[] }) {
                     </Button>
                   </span>
                 ) : (
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    aria-label={`Delete ${t.name}`}
-                    onClick={() => setConfirming(t.id)}
-                  >
+                  <Button size="sm" variant="ghost" aria-label={`Delete ${t.name}`} onClick={() => setConfirming(t.id)}>
                     <TrashIcon size={14} /> Delete
                   </Button>
                 )}
@@ -192,9 +171,7 @@ function TokenTable({ tokens }: { tokens: Token[] }) {
 /** The emails a person can turn off. Security emails and billing problems always go. */
 function NotificationSettings({ notifications }: { notifications: Notifications }) {
   const update = useUpdateNotifications()
-  const items: { key: keyof Notifications; label: string }[] = [
-    { key: 'receipts', label: 'Plan changes' },
-  ]
+  const items: { key: keyof Notifications; label: string }[] = [{ key: 'receipts', label: 'Plan changes' }]
   return (
     <section>
       <div className="section-head">
@@ -206,19 +183,19 @@ function NotificationSettings({ notifications }: { notifications: Notifications 
         </h2>
       </div>
       <div className="check-list">
-      {items.map((i) => (
-        <label className="check" key={i.key}>
-          <input
-            type="checkbox"
-            checked={notifications[i.key]}
-            disabled={update.isPending}
-            onChange={(e) => update.mutate({ [i.key]: e.target.checked })}
-          />
-          <span>
-            <strong>{i.label}</strong>
-          </span>
-        </label>
-      ))}
+        {items.map((i) => (
+          <label className="check" key={i.key}>
+            <input
+              type="checkbox"
+              checked={notifications[i.key]}
+              disabled={update.isPending}
+              onChange={(e) => update.mutate({ [i.key]: e.target.checked })}
+            />
+            <span>
+              <strong>{i.label}</strong>
+            </span>
+          </label>
+        ))}
       </div>
       {update.isError && <p className="field-error">{errorMessage(update.error)}</p>}
     </section>
