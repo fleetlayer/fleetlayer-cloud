@@ -9,9 +9,17 @@
 //! - `POST /api/ui/orgs/{org}/planes`: an admin asks for the organization's plane. One per organization for now.
 //! - `PUT /api/ui/orgs/{org}/plane-choice`: an admin says the organization runs its own plane (or no longer does), so
 //!   the app stops (or starts again) offering to set up a hosted one.
+//! - `GET /api/ui/orgs/{org}/planes/{id}`: one plane, for a member.
 //! - `GET /api/ui/staff/planes` and `DELETE /api/ui/staff/planes/{id}`: staff see every plane asked for and release a
 //!   name someone holds without a running plane behind it, recorded in `admin_audit`. While sign-up is invite-only
 //!   that, with the reserved names, is how a squatted name is handled.
+//!
+//! The customer API (sc-9504) offers the same with a personal token, on the API host: `GET` and `POST
+//! /api/v1/orgs/{org}/planes`, `GET /api/v1/orgs/{org}/planes/{id}`, and `DELETE` on it, which is refused until the
+//! gate's device chains exist: deleting a plane needs a device's signature, never the login alone (design §2).
+//!
+//! Asking for a plane needs the organization in good standing (in its trial or paid up, `billing::standing`). A deleted
+//! plane's row stays (`deleted_at`), left out of everything here but the staff list, and its name is free again.
 
 use laravel::auth::Authenticated;
 use laravel::config::Section;
@@ -26,6 +34,7 @@ use crate::models::User;
 pub fn routes(route: &mut Router) {
     route.get("/api/ui/orgs/{org}/planes", list);
     route.post("/api/ui/orgs/{org}/planes", create);
+    route.get("/api/ui/orgs/{org}/planes/{id}", show);
     route.get("/api/ui/plane-names/{name}", name_check);
     route.put("/api/ui/orgs/{org}/plane-choice", choose);
     route.get("/api/ui/staff/planes", staff_list);
@@ -121,11 +130,13 @@ fn enabled(onboarding: &Onboarding) -> laravel::Result<()> {
     if onboarding.enabled { Ok(()) } else { Err(laravel::abort(404)) }
 }
 
-async fn planes_json(org_id: i64) -> laravel::Result<Vec<Value>> {
+/// The organization's planes that aren't deleted, oldest first; with `pid`, only that one.
+pub(crate) async fn planes_json(org_id: i64, pid: Option<&str>) -> laravel::Result<Vec<Value>> {
     db::query!(
         "SELECT pid::text AS id, name, region, state, \
            to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS created_at \
-         FROM planes WHERE organization_id = {org_id} ORDER BY id"
+         FROM planes WHERE organization_id = {org_id} AND deleted_at IS NULL \
+           AND ({pid}::text IS NULL OR pid::text = {pid}) ORDER BY id"
     )
     .select()
     .await?
@@ -144,6 +155,98 @@ async fn planes_json(org_id: i64) -> laravel::Result<Vec<Value>> {
     .collect()
 }
 
+/// Why a plane wasn't made.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Refused {
+    /// Not an admin of the organization (403).
+    NotAdmin,
+    /// The trial is over and there's no plan (402).
+    Lapsed,
+    /// A name or region it can't take (422).
+    Invalid(String),
+    /// The name is taken, or the organization has its plane (409).
+    Conflict(&'static str),
+}
+
+impl Refused {
+    #[must_use]
+    pub fn status(&self) -> u16 {
+        match self {
+            Self::NotAdmin => 403,
+            Self::Lapsed => 402,
+            Self::Invalid(_) => 422,
+            Self::Conflict(_) => 409,
+        }
+    }
+
+    #[must_use]
+    pub fn message(&self) -> String {
+        match self {
+            Self::NotAdmin => "only admins can ask for the organization's plane".into(),
+            Self::Lapsed => "the organization's trial is over: choose a plan on the billing page first".into(),
+            Self::Invalid(m) => m.clone(),
+            Self::Conflict(m) => (*m).into(),
+        }
+    }
+}
+
+/// `user` asks for organization `org_id`'s plane (`role` is theirs there): recorded as `requested`, for the cell
+/// manager to start. One per organization for now.
+///
+/// # Errors
+/// On a database error; `Ok(Err(..))` when refused.
+pub async fn request_plane(
+    user: &User,
+    org_id: i64,
+    role: Role,
+    name: &str,
+    region: &str,
+) -> laravel::Result<Result<Value, Refused>> {
+    if role < Role::Admin {
+        return Ok(Err(Refused::NotAdmin));
+    }
+    let org = crate::models::Organization::find_or_fail(org_id).await?;
+    if !crate::billing::standing(&org, laravel::now().timestamp()).in_good_standing() {
+        return Ok(Err(Refused::Lapsed));
+    }
+    let name = name.trim().to_string();
+    if let Some(problem) = name_problem(&name) {
+        return Ok(Err(Refused::Invalid(problem)));
+    }
+    if !REGIONS.iter().any(|(key, _)| *key == region) {
+        return Ok(Err(Refused::Invalid("that region isn't offered".into())));
+    }
+    let user_id = user.id;
+    let created = db::transaction(async |tx| {
+        // One request at a time per organization: the lock makes a second, concurrent one wait and then see the first.
+        db::query!(tx, "SELECT id FROM organizations WHERE id = {org_id} FOR UPDATE").scalar::<i64>().await?;
+        let has: Option<i64> =
+            db::query!(tx, "SELECT id FROM planes WHERE organization_id = {org_id} AND deleted_at IS NULL LIMIT 1")
+                .scalar()
+                .await?;
+        if has.is_some() {
+            return Ok(Err(Refused::Conflict("the organization already has its plane")));
+        }
+        let pid: Option<String> = db::query!(
+            tx,
+            "INSERT INTO planes (pid, organization_id, name, region, created_by) \
+             VALUES (gen_random_uuid(), {org_id}, {name}, {region}, {user_id}) \
+             ON CONFLICT (name) WHERE deleted_at IS NULL DO NOTHING RETURNING pid::text"
+        )
+        .scalar()
+        .await?;
+        Ok(pid.ok_or(Refused::Conflict("that name is taken")))
+    })
+    .await?;
+    let pid = match created {
+        Ok(pid) => pid,
+        Err(refused) => return Ok(Err(refused)),
+    };
+    tracing::info!(org_id, plane = %pid, by = user_id, "plane requested");
+    let plane = planes_json(org_id, Some(&pid)).await?.into_iter().next().unwrap_or(Value::Null);
+    Ok(Ok(plane))
+}
+
 /// `GET /api/ui/orgs/{org}/planes`.
 pub async fn list(
     Authenticated(user): Authenticated<User>,
@@ -152,7 +255,7 @@ pub async fn list(
 ) -> laravel::Result<Json<Value>> {
     enabled(&onboarding)?;
     let (org_id, _, role) = crate::auth::invitations::org_role(&user, &org).await?;
-    let planes = planes_json(org_id).await?;
+    let planes = planes_json(org_id, None).await?;
     let self_hosted: bool = db::query!("SELECT self_hosted_at IS NOT NULL FROM organizations WHERE id = {org_id}")
         .scalar()
         .await?
@@ -177,7 +280,8 @@ pub async fn name_check(
     if let Some(problem) = name_problem(&name) {
         return Ok(Json(json!({ "available": false, "problem": problem })));
     }
-    let taken: Option<i64> = db::query!("SELECT id FROM planes WHERE name = {name}").scalar().await?;
+    let taken: Option<i64> =
+        db::query!("SELECT id FROM planes WHERE name = {name} AND deleted_at IS NULL").scalar().await?;
     Ok(Json(json!({
         "available": taken.is_none(),
         "problem": taken.map(|_| "that name is taken"),
@@ -193,8 +297,9 @@ pub struct CreateInput {
     region: String,
 }
 
-/// `POST /api/ui/orgs/{org}/planes`: the organization's plane, `requested`. 403 for a member who isn't an admin, 422
-/// for a name or region it refuses, 409 for a name that's taken or an organization that has its plane.
+/// `POST /api/ui/orgs/{org}/planes`: the organization's plane, `requested`. 403 for a member who isn't an admin, 402
+/// once the trial is over without a plan, 422 for a name or region it refuses, 409 for a name that's taken or an
+/// organization that has its plane.
 pub async fn create(
     Authenticated(user): Authenticated<User>,
     onboarding: Section<Onboarding>,
@@ -203,41 +308,23 @@ pub async fn create(
 ) -> laravel::Result<Json<Value>> {
     enabled(&onboarding)?;
     let (org_id, _, role) = crate::auth::invitations::org_role(&user, &org).await?;
-    if role < Role::Admin {
-        return Err(laravel::abort_with(403, "only admins can ask for the organization's plane"));
+    match request_plane(&user, org_id, role, &p.name, &p.region).await? {
+        Ok(plane) => Ok(Json(json!({ "plane": plane }))),
+        Err(refused) => Err(laravel::abort_with(refused.status(), refused.message())),
     }
-    let name = p.name.trim().to_string();
-    if let Some(problem) = name_problem(&name) {
-        return Err(laravel::abort_with(422, problem));
-    }
-    let region = p.region;
-    if !REGIONS.iter().any(|(key, _)| *key == region) {
-        return Err(laravel::abort_with(422, "that region isn't offered"));
-    }
-    let user_id = user.id;
-    let created = db::transaction(async |tx| {
-        // One request at a time per organization: the lock makes a second, concurrent one wait and then see the first.
-        db::query!(tx, "SELECT id FROM organizations WHERE id = {org_id} FOR UPDATE").scalar::<i64>().await?;
-        let has: Option<i64> =
-            db::query!(tx, "SELECT id FROM planes WHERE organization_id = {org_id} LIMIT 1").scalar().await?;
-        if has.is_some() {
-            return Ok(Err("the organization already has its plane"));
-        }
-        let id: Option<i64> = db::query!(
-            tx,
-            "INSERT INTO planes (pid, organization_id, name, region, created_by) \
-             VALUES (gen_random_uuid(), {org_id}, {name}, {region}, {user_id}) ON CONFLICT (name) DO NOTHING RETURNING id"
-        )
-        .scalar()
-        .await?;
-        Ok(if id.is_some() { Ok(()) } else { Err("that name is taken") })
-    })
-    .await?;
-    if let Err(e) = created {
-        return Err(laravel::abort_with(409, e));
-    }
-    let planes = planes_json(org_id).await?;
-    Ok(Json(json!({ "plane": planes.into_iter().next() })))
+}
+
+/// `GET /api/ui/orgs/{org}/planes/{id}`: one of the organization's planes, for a member.
+pub async fn show(
+    Authenticated(user): Authenticated<User>,
+    onboarding: Section<Onboarding>,
+    Params((org, id)): Params<(String, String)>,
+) -> laravel::Result<Json<Value>> {
+    enabled(&onboarding)?;
+    let (org_id, _, _) = crate::auth::invitations::org_role(&user, &org).await?;
+    let pid = laravel::str::Uuid::parse_str(&id).map_err(|_| laravel::abort(404))?.to_string();
+    let plane = planes_json(org_id, Some(&pid)).await?.into_iter().next().ok_or_else(|| laravel::abort(404))?;
+    Ok(Json(json!({ "plane": plane })))
 }
 
 #[laravel::input]
@@ -262,7 +349,9 @@ pub async fn choose(
     let self_hosted = p.self_hosted;
     if self_hosted {
         let has: Option<i64> =
-            db::query!("SELECT id FROM planes WHERE organization_id = {org_id} LIMIT 1").scalar().await?;
+            db::query!("SELECT id FROM planes WHERE organization_id = {org_id} AND deleted_at IS NULL LIMIT 1")
+                .scalar()
+                .await?;
         if has.is_some() {
             return Err(laravel::abort_with(409, "the organization has asked for a hosted plane"));
         }
@@ -289,7 +378,8 @@ pub async fn staff_list(
     staff_only(&user)?;
     let list = db::query!(
         "SELECT p.pid::text AS id, p.name, p.state, o.slug AS org_slug, o.name AS org_name, u.name AS created_by, \
-           to_char(p.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS created_at \
+           to_char(p.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS created_at, \
+           to_char(p.deleted_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS deleted_at \
          FROM planes p JOIN organizations o ON o.id = p.organization_id LEFT JOIN users u ON u.id = p.created_by \
          ORDER BY p.id DESC LIMIT 500"
     )
@@ -299,11 +389,13 @@ pub async fn staff_list(
     .map(|r| {
         let name: String = r.try_get("name")?;
         let state: String = r.try_get("state")?;
+        let deleted_at: Option<String> = r.try_get("deleted_at")?;
         Ok(json!({
             "id": r.try_get::<String>("id")?,
             "address": format!("{name}.{DOMAIN}"),
             "name": name,
-            "releasable": releasable(&state),
+            "releasable": deleted_at.is_none() && releasable(&state),
+            "deleted_at": deleted_at,
             "state": state,
             "organization": { "slug": r.try_get::<String>("org_slug")?, "name": r.try_get::<String>("org_name")? },
             "created_by": r.try_get::<Option<String>>("created_by")?,
@@ -334,7 +426,7 @@ pub async fn staff_release(
         let row = db::query!(
             tx,
             "SELECT p.id, p.name, p.state, o.slug FROM planes p JOIN organizations o ON o.id = p.organization_id \
-             WHERE p.pid = {pid}::uuid FOR UPDATE OF p"
+             WHERE p.pid = {pid}::uuid AND p.deleted_at IS NULL FOR UPDATE OF p"
         )
         .select_one()
         .await?;

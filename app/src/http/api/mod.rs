@@ -2,6 +2,7 @@
 //! `{"error": <kind>, "description": <message>}`, and an unreadable body is a 422 `{"error": "invalid body: …"}`. From
 //! VisualCI (Apache-2.0, changed: the builds API is gone).
 
+pub mod planes;
 pub mod support;
 
 use axum::http::StatusCode;
@@ -14,6 +15,10 @@ pub fn routes(route: &mut Router) {
     });
     route.get("/v1/whoami", crate::auth::whoami);
     route.post("/v1/support/feedback", support::feedback);
+    route.get("/v1/orgs/{org}/planes", planes::list);
+    route.post("/v1/orgs/{org}/planes", planes::create);
+    route.get("/v1/orgs/{org}/planes/{id}", planes::show);
+    route.delete("/v1/orgs/{org}/planes/{id}", planes::delete);
     crate::auth::device::api_routes(route);
     route.fallback(async || laravel::abort(404));
 }
@@ -26,6 +31,15 @@ pub struct ApiError {
 }
 
 impl ApiError {
+    /// Any status, with an error kind and a message.
+    #[must_use]
+    pub fn new(status: u16, error: &str, message: impl Into<String>) -> Self {
+        Self {
+            status: StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR),
+            body: json!({ "error": error, "description": message.into() }),
+        }
+    }
+
     #[must_use]
     pub fn bad_request(message: impl Into<String>) -> Self {
         Self { status: StatusCode::BAD_REQUEST, body: json!({ "error": "Bad Request", "description": message.into() }) }
