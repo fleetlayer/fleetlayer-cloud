@@ -1,17 +1,20 @@
 import { Link } from '@tanstack/react-router'
-import { useStaffWaitlist } from '../api/hooks'
+import { useInviteFromWaitlist, useStaffWaitlist } from '../api/hooks'
+import { errorMessage } from '../api/client'
 import type { WaitlistEntry } from '../api/types'
 import { QueryState } from '../components/QueryState'
-import { Empty, Pill } from '../components/ui'
+import { Button, Empty, Pill } from '../components/ui'
 import { fullDate, n, timeAgo } from '../lib/format'
 
 const FOR: Record<NonNullable<WaitlistEntry['use_case']>, string> = { own: 'Own use', team: 'A team' }
 
-/** Staff only: who joined the waitlist, newest first (the API sends the newest 1,000), and the CSV of everyone. */
+/** Staff only: who joined the waitlist, newest first (the API sends the newest 1,000), the CSV of everyone, and an
+ * invitation to the beta for a confirmed address. */
 export function StaffWaitlistPage() {
   const q = useStaffWaitlist()
+  const invite = useInviteFromWaitlist()
   if (!q.data) return <QueryState error={q.error} isPending={q.isPending} />
-  const { total, confirmed, last_7_days, entries } = q.data
+  const { total, confirmed, last_7_days, invited, joined, entries } = q.data
   return (
     <div className="page">
       <div className="page-head">
@@ -39,7 +42,20 @@ export function StaffWaitlistPage() {
           <dt className="muted">Last 7 days</dt>
           <dd className="mono">{n(last_7_days)}</dd>
         </div>
+        <div>
+          <dt className="muted">Invited</dt>
+          <dd className="mono">{n(invited)}</dd>
+        </div>
+        <div>
+          <dt className="muted">Joined</dt>
+          <dd className="mono">{n(joined)}</dd>
+        </div>
       </dl>
+      {invite.isError && (
+        <p className="field-error" role="alert">
+          {errorMessage(invite.error)}
+        </p>
+      )}
       {entries.length === 0 ? (
         <Empty title="Nobody on the waitlist yet" />
       ) : (
@@ -54,6 +70,7 @@ export function StaffWaitlistPage() {
                 <th className="hide-sm">Source</th>
                 <th className="num">Joined</th>
                 <th className="num">Confirmed</th>
+                <th className="num">Beta</th>
               </tr>
             </thead>
             <tbody>
@@ -64,7 +81,9 @@ export function StaffWaitlistPage() {
                   <td className="waitlist-note">{e.note || <span className="muted">—</span>}</td>
                   <td className="hide-sm">{e.handle || <span className="muted">—</span>}</td>
                   <td className="hide-sm">
-                    {e.source === 'github' ? (
+                    {e.source === 'google' ? (
+                      'Google'
+                    ) : e.source === 'github' ? (
                       <span title={e.github_login ? `@${e.github_login}` : undefined}>
                         GitHub{e.github_login && <span className="muted"> @{e.github_login}</span>}
                       </span>
@@ -84,6 +103,9 @@ export function StaffWaitlistPage() {
                       <Pill>Not yet</Pill>
                     )}
                   </td>
+                  <td className="num">
+                    <InviteCell entry={e} pending={invite.isPending && invite.variables === e.id} onInvite={() => invite.mutate(e.id)} />
+                  </td>
                 </tr>
               ))}
             </tbody>
@@ -91,5 +113,30 @@ export function StaffWaitlistPage() {
         </div>
       )}
     </div>
+  )
+}
+
+/** A row's beta invitation: none yet (Invite, once the address is confirmed), or when it went (Resend). */
+function InviteCell({ entry, pending, onInvite }: { entry: WaitlistEntry; pending: boolean; onInvite: () => void }) {
+  if (!entry.confirmed_at) return <span className="muted">—</span>
+  if (!entry.invited_at) {
+    return (
+      <Button size="sm" loading={pending} onClick={onInvite}>
+        Invite
+      </Button>
+    )
+  }
+  return (
+    <span className="row-actions">
+      <span
+        className="muted"
+        title={`Sent ${fullDate(entry.invited_at)}${entry.invite_expires_at ? `; works until ${fullDate(entry.invite_expires_at)}` : ''}`}
+      >
+        Invited {timeAgo(entry.invited_at)}
+      </span>
+      <Button size="sm" loading={pending} onClick={onInvite}>
+        Resend
+      </Button>
+    </span>
   )
 }

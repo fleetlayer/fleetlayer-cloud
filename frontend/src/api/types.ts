@@ -2,7 +2,8 @@
 // Shapes of the `/api/ui` and `/auth` JSON responses, kept by hand next to the server's (app/src/auth, billing, waitlist.rs).
 import type { CreditOverride } from '../lib/credits'
 
-export type Providers = { forges: string[]; dev_login: boolean }
+/** `email`: the sign-in link by email is offered. */
+export type Providers = { forges: string[]; email?: boolean; dev_login: boolean }
 
 /** admin: settings, billing, members · member: use the organization · read: look only. */
 export type Role = 'admin' | 'member' | 'read'
@@ -163,11 +164,22 @@ export type WaitlistEntry = {
   use_case: 'own' | 'team' | null
   note: string | null
   handle: string | null
-  source: 'form' | 'github'
+  source: 'form' | 'github' | 'google'
   github_login: string | null
   created_at: string
   confirmed_at: string | null
+  /** The pending beta invitation: when it was last sent, and when its link stops working. */
+  invited_at: string | null
+  invite_expires_at: string | null
 }
 
 /** `GET /api/ui/staff/waitlist`: the counts and the newest 1,000 entries. */
-export type Waitlist = { total: number; confirmed: number; last_7_days: number; entries: WaitlistEntry[] }
+export type Waitlist = {
+  total: number
+  confirmed: number
+  last_7_days: number
+  /** Beta invitations still pending, and those that made an account. */
+  invited: number
+  joined: number
+  entries: WaitlistEntry[]
+}

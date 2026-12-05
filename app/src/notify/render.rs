@@ -72,6 +72,16 @@ pub enum Kind {
         confirm_url: String,
         leave_url: String,
     },
+    /// Staff invited an address to the beta: the link that makes its account. To an address, not an account.
+    BetaInvite {
+        join_url: String,
+        days: i32,
+    },
+    /// Someone asked for a sign-in link by email. Security: it can't be turned off.
+    SignInLink {
+        url: String,
+        minutes: i32,
+    },
     /// To the team (`FLEETLAYER_TEAM_EMAIL`): someone signed up. Plain text; replying reaches them.
     NewSignup {
         subject: String,
@@ -98,6 +108,8 @@ impl Kind {
             Self::DeviceSignIn { .. } => "device_sign_in",
             Self::TokenCreated { .. } => "token_created",
             Self::WaitlistConfirm { .. } => "waitlist_confirm",
+            Self::BetaInvite { .. } => "beta_invite",
+            Self::SignInLink { .. } => "sign_in_link",
             Self::NewSignup { .. } => "new_signup",
         }
     }
@@ -358,6 +370,27 @@ pub fn render(kind: &Kind, about: &About<'_>) -> Rendered {
             ],
             ("Confirm my address".into(), confirm_url.clone()),
         ),
+        Kind::BetaInvite { join_url, days } => (
+            "You're invited to hosted Fleetlayer".to_string(),
+            vec![
+                "You're invited to the hosted Fleetlayer beta: we run the control plane for your agents, and \
+                 Fleetlayer stays open source."
+                    .to_string(),
+                format!(
+                    "Open the link to make your account: sign in with Google, GitHub or a link by email. It works once, \
+                     for {days} days. Not you, or not interested? Ignore this email."
+                ),
+            ],
+            ("Make my account".into(), join_url.clone()),
+        ),
+        Kind::SignInLink { url, minutes } => (
+            "Your Fleetlayer sign-in link".to_string(),
+            vec![
+                format!("Here's your link to sign in to Fleetlayer. It works once, for {minutes} minutes."),
+                "If you didn't ask for it, ignore this email: nobody can sign in without the link.".to_string(),
+            ],
+            ("Sign in".into(), url.clone()),
+        ),
     };
     let button = (button.0.as_str(), button.1.as_str());
     Rendered { text: text(&paragraphs, button, footer), html: html(&paragraphs, button, footer), subject }
@@ -420,5 +453,7 @@ pub fn samples() -> Vec<(&'static str, Kind)> {
             confirm_url: "https://app.fleetlayer.ai/waitlist/confirm?t=sample".into(),
             leave_url: "https://app.fleetlayer.ai/waitlist/leave?t=sample".into(),
         }),
+        ("Beta invitation", Kind::BetaInvite { join_url: "https://app.fleetlayer.ai/join/sample".into(), days: 14 }),
+        ("Sign-in link", Kind::SignInLink { url: "https://app.fleetlayer.ai/auth/email/sample".into(), minutes: 15 }),
     ]
 }

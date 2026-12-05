@@ -11,8 +11,9 @@
 //!   [`JOINS_PER_ADDRESS_10_MIN`] tries per network address in ten minutes and [`JOINS_PER_ADDRESS_DAY`] a day, counted
 //!   by an HMAC of the address that's deleted after a day. A confirmation goes to one email address at most
 //!   [`MAX_CONFIRMATIONS`] times, ten minutes apart.
-//! - **Closed sign-ups:** someone new who signs in with GitHub joins with GitHub's verified address, already
-//!   confirmed ([`from_sign_in`]).
+//! - **Closed sign-ups:** someone new who signs in with GitHub or Google and isn't invited ([`crate::auth::beta`])
+//!   joins with the provider's verified address, already confirmed ([`from_sign_in`]). Staff invite people from the
+//!   list; joining takes them off it.
 //! - **Staff:** the list (`GET /api/ui/staff/waitlist`, the staff page) and a CSV of it (`GET /staff/waitlist.csv`).
 //!
 //! The pages are plain HTML forms with no script, in fleetlayer.ai's colours, light or dark as the system is.
@@ -94,7 +95,7 @@ pub async fn page(
 pub struct AddressHash(pub String);
 
 /// An HMAC-SHA256 of `value` keyed with the app's key, hex.
-fn keyed_hash(value: &str) -> String {
+pub(crate) fn keyed_hash(value: &str) -> String {
     let key = laravel::config().app.key.clone().unwrap_or_default();
     let Ok(mut mac) = Hmac::<Sha256>::new_from_slice(format!("waitlist:{key}").as_bytes()) else {
         return token_hash(value);
@@ -283,22 +284,26 @@ pub async fn record(join: &Join, app_url: &str) -> laravel::Result<bool> {
     Ok(true)
 }
 
-/// Closed sign-ups: someone new signed in with GitHub. Their GitHub-verified address joins the list, confirmed (GitHub
-/// checked it), and they see the page that says so. With no verified address, they get the form.
+/// Closed sign-ups: someone new and not invited signed in with GitHub or Google. Their verified address joins the
+/// list, confirmed (the provider checked it), and they see the page that says so. With no verified address, they get
+/// the form.
 ///
 /// # Errors
 /// On a database error.
 pub async fn from_sign_in(id: &Identity, session: &Session) -> laravel::Result<laravel::http::Response> {
     let Some(email) = id.trusted_emails().first().cloned() else {
         let hosts = laravel::config().section::<HostUrls>().clone();
-        let prefill = PrefillQuery { email: None, use_case: None, handle: Some(id.login.clone()) };
+        let github = (id.forge == crate::forge::ForgeKind::Github).then(|| id.login.clone());
+        let prefill = PrefillQuery { email: None, use_case: None, handle: github };
         return Ok(form_page(session, &prefill, &hosts, None));
     };
-    let (login, hash, pid) = (id.login.clone(), token_hash(&laravel::str::random(40)), laravel::str::uuid7());
+    // A GitHub login is a handle worth keeping; a Google account's "login" is its address, kept already
+    let login = (id.forge == crate::forge::ForgeKind::Github).then(|| id.login.clone());
+    let (source, hash, pid) = (id.forge.as_str(), token_hash(&laravel::str::random(40)), laravel::str::uuid7());
     db::query!(
         "INSERT INTO waitlist (pid, email, handle, source, github_login, token_hash, confirmed_at) \
-         VALUES ({pid}::uuid, {email}, {login}, 'github', {login}, {hash}, now()) \
-         ON CONFLICT ((lower(email))) DO UPDATE SET github_login = EXCLUDED.github_login, \
+         VALUES ({pid}::uuid, {email}, {login}, {source}, {login}, {hash}, now()) \
+         ON CONFLICT ((lower(email))) DO UPDATE SET github_login = COALESCE(EXCLUDED.github_login, waitlist.github_login), \
            confirmed_at = COALESCE(waitlist.confirmed_at, now()), updated_at = now()"
     )
     .statement()
@@ -455,11 +460,14 @@ pub struct Pruned {
     pub unconfirmed: u64,
     pub attempts: u64,
     pub emails_cleared: u64,
+    pub invites: crate::auth::beta::Pruned,
+    pub sign_in_links: crate::auth::email_login::Pruned,
 }
 
 /// The hourly prune (with its heartbeat, `console`): addresses nobody confirmed within [`UNCONFIRMED_DAYS`] go, and
 /// their emails; rate-limit records go after a day; a sent confirmation's links are cleared from the outbox an hour
-/// after it went.
+/// after it went. Beta invitations and sign-in links are pruned in the same run ([`crate::auth::beta::prune`],
+/// [`crate::auth::email_login::prune`]), under the same heartbeat.
 ///
 /// # Errors
 /// On a database error.
@@ -483,17 +491,22 @@ pub async fn prune() -> laravel::Result<Pruned> {
     )
     .update()
     .await?;
-    Ok(Pruned { unconfirmed: stale.len() as u64, attempts, emails_cleared })
+    let invites = crate::auth::beta::prune().await?;
+    let sign_in_links = crate::auth::email_login::prune().await?;
+    Ok(Pruned { unconfirmed: stale.len() as u64, attempts, emails_cleared, invites, sign_in_links })
 }
 
 /// The waitlist, newest first, as staff see it.
 async fn entries(limit: i64) -> laravel::Result<Vec<Value>> {
     let rows = db::query!(
-        "SELECT json_build_object('id', pid, 'email', email, 'use_case', use_case, 'note', note, 'handle', handle, \
-           'source', source, 'github_login', github_login, \
-           'created_at', to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), \
-           'confirmed_at', to_char(confirmed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'))::text AS j \
-         FROM waitlist ORDER BY id DESC LIMIT {limit}"
+        "SELECT json_build_object('id', w.pid, 'email', w.email, 'use_case', w.use_case, 'note', w.note, \
+           'handle', w.handle, 'source', w.source, 'github_login', w.github_login, \
+           'created_at', to_char(w.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), \
+           'confirmed_at', to_char(w.confirmed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), \
+           'invited_at', to_char(b.sent_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), \
+           'invite_expires_at', to_char(b.expires_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'))::text AS j \
+         FROM waitlist w LEFT JOIN beta_invites b ON lower(b.email) = lower(w.email) AND b.accepted_at IS NULL \
+         ORDER BY w.id DESC LIMIT {limit}"
     )
     .select()
     .await?;
@@ -504,12 +517,14 @@ fn staff_only(user: &User) -> laravel::Result<()> {
     if user.staff { Ok(()) } else { Err(laravel::abort(404)) }
 }
 
-/// `GET /api/ui/staff/waitlist`: the newest 1,000 entries and the counts.
+/// `GET /api/ui/staff/waitlist`: the newest 1,000 entries, each with its pending beta invitation, and the counts.
 pub async fn staff_list(Authenticated(user): Authenticated<User>) -> laravel::Result<Json<Value>> {
     staff_only(&user)?;
     let counts = db::query!(
         "SELECT count(*) AS total, count(confirmed_at) AS confirmed, \
-           count(*) FILTER (WHERE created_at > now() - interval '7 days') AS week FROM waitlist"
+           count(*) FILTER (WHERE created_at > now() - interval '7 days') AS week, \
+           (SELECT count(*) FROM beta_invites WHERE accepted_at IS NULL AND expires_at > now()) AS invited, \
+           (SELECT count(*) FROM beta_invites WHERE accepted_at IS NOT NULL) AS joined FROM waitlist"
     )
     .select_one()
     .await?
@@ -518,6 +533,9 @@ pub async fn staff_list(Authenticated(user): Authenticated<User>) -> laravel::Re
         "total": counts.try_get::<i64>("total")?,
         "confirmed": counts.try_get::<i64>("confirmed")?,
         "last_7_days": counts.try_get::<i64>("week")?,
+        // Beta invitations: pending (and still usable), and those that made an account
+        "invited": counts.try_get::<i64>("invited")?,
+        "joined": counts.try_get::<i64>("joined")?,
         "entries": entries(1000).await?,
     })))
 }
@@ -557,7 +575,7 @@ pub async fn staff_csv(Authenticated(user): Authenticated<User>) -> laravel::Res
         .with_header("cache-control", "no-store"))
 }
 
-fn escape(s: &str) -> String {
+pub(crate) fn escape(s: &str) -> String {
     s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;").replace('\'', "&#39;")
 }
 
@@ -682,6 +700,9 @@ fieldset{border:0;padding:0;margin:0 0 .75rem;display:grid;gap:.25rem}legend{pad
 .btn{justify-self:start;font:600 .9375rem/1 inherit;font-family:inherit;color:var(--accent-ink);\
 background:var(--accent);border:0;border-radius:6px;padding:.8rem 1.25rem;cursor:pointer}\
 .btn:hover{background:var(--accent-strong)}\
+.providers{display:grid;gap:.625rem;margin:0 0 1.5rem}.btn-wide{display:block;text-align:center;text-decoration:none;\
+justify-self:stretch}.btn-quiet{color:var(--ink);background:var(--paper-2);border:1px solid var(--rule-2)}\
+.btn-quiet:hover{background:var(--accent-wash)}\
 .hp{position:absolute;left:-10000px;width:1px;height:1px;overflow:hidden}\
 .error{color:var(--fail);font-weight:600}\
 .privacy{font-size:.875rem;color:var(--muted);border-top:1px solid var(--rule);padding-top:1rem}\

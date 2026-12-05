@@ -45,6 +45,7 @@ Every variable is in [environment-variables.md](environment-variables.md). For p
 | `FLEETLAYER_WAITLIST` | `true` (sign-ups closed; production refuses to boot without it set) |
 | `FLEETLAYER_TRUSTED_PROXIES` | the cluster's pod networks |
 | `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` | the Fleetlayer cloud GitHub OAuth app; callback `https://app.fleetlayer.ai/auth/github/callback` (required in production) |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | the Fleetlayer cloud Google OAuth client (web application); redirect URI `https://app.fleetlayer.ai/auth/google/callback`. Optional: without them the sign-in page offers GitHub and the emailed link |
 | `FLEETLAYER_POSTMARK_SERVER_TOKEN` | the Postmark server's token (required in production) |
 | `FLEETLAYER_MAIL_FROM`, `FLEETLAYER_MAIL_REPLY_TO`, `FLEETLAYER_TEAM_EMAIL` | `Fleetlayer <hello@fleetlayer.ai>`, the support address, the team's address for sign-up notices |
 | `FLEETLAYER_STRIPE_SECRET_KEY`, `FLEETLAYER_STRIPE_WEBHOOK_SECRET` | leave unset while only the waitlist runs |
@@ -55,7 +56,8 @@ Every variable is in [environment-variables.md](environment-variables.md). For p
 - Ingress: the products cluster's Cloudflare tunnel → Contour → web:5150, for `app.fleetlayer.ai` and
   `api.fleetlayer.ai`. fleetlayer.ai itself stays the public site; the app only links back to it.
 - Email: Postmark, sending domain `fleetlayer.ai` (DKIM and Return-Path DNS records).
-- web egress: Postgres, api.github.com and github.com, api.postmarkapp.com, api.stripe.com.
+- web egress: Postgres, api.github.com and github.com, oauth2.googleapis.com (Google sign-in), api.postmarkapp.com,
+  api.stripe.com.
 - worker and scheduler egress: Postgres, api.postmarkapp.com, the Gatus heartbeats.
 
 ## Monitoring

@@ -37,6 +37,9 @@ pub const RESERVED_SLUGS: &[&str] = &[
     "device",
     "docs",
     "github",
+    "google",
+    "join",
+    "login",
     "mcp",
     "new",
     "settings",
@@ -75,16 +78,17 @@ pub fn slug_from(name: &str) -> String {
 impl Organization {
     /// A new user's own organization, named after them, with them as its admin and no projects yet (setting up the
     /// GitHub App makes them, sc-9027). The slug
-    /// is their forge login's (else their email's local part), with `-2`, `-3`… when it's taken.
+    /// is their GitHub login's (else their email's local part), with `-2`, `-3`… when it's taken.
     ///
     /// # Errors
     /// On a database error, or when the first hundred slugs are taken.
     pub async fn create_personal(user: &crate::models::User) -> laravel::Result<Self> {
         let user_id = user.id;
-        let login: Option<String> =
-            laravel::db::query!("SELECT login FROM identities WHERE user_id = {user_id} ORDER BY id LIMIT 1")
-                .scalar()
-                .await?;
+        let login: Option<String> = laravel::db::query!(
+            "SELECT login FROM identities WHERE user_id = {user_id} AND forge = 'github' ORDER BY id LIMIT 1"
+        )
+        .scalar()
+        .await?;
         let base = slug_from(login.as_deref().unwrap_or_else(|| user.email.split('@').next().unwrap_or("")));
         for n in 1..=100 {
             let slug = if n == 1 { base.clone() } else { format!("{base}-{n}") };

@@ -109,6 +109,8 @@ The framework reads these itself, under its own names.
 | `QUEUE_CONNECTION` | string |  | `database`: the job queue in Postgres, worked by `queue:work`. |
 | `GITHUB_CLIENT_ID` | string |  | **Required in production.** The GitHub OAuth app's client ID, for signing in with GitHub. |
 | `GITHUB_CLIENT_SECRET` | string |  | **Required in production.** Secret. The GitHub OAuth app's client secret. |
+| `GOOGLE_CLIENT_ID` | string |  | The Google OAuth client's ID, for signing in with Google (callback `/auth/google/callback`). Without it and its secret, the sign-in page offers GitHub and the emailed link only. |
+| `GOOGLE_CLIENT_SECRET` | string |  | Secret. The Google OAuth client's secret. |
 
 ## Development and tests
 

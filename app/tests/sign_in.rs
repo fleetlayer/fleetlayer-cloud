@@ -179,7 +179,10 @@ fn with_github() -> Application {
 
 #[laravel::test(app = with_github)]
 async fn providers_are_the_configured_forges(app: Application) {
-    app.get("/auth/providers").await.assert_ok().assert_json(json!({ "forges": ["github"], "dev_login": false }));
+    app.get("/auth/providers")
+        .await
+        .assert_ok()
+        .assert_json(json!({ "forges": ["github"], "email": true, "dev_login": false }));
 }
 
 fn with_site_and_app() -> Application {
@@ -222,7 +225,10 @@ fn with_github_id_only() -> Application {
 
 #[laravel::test(app = with_github_id_only)]
 async fn a_forge_without_its_secret_is_not_offered(app: Application) {
-    app.get("/auth/providers").await.assert_ok().assert_json(json!({ "forges": [], "dev_login": false }));
+    app.get("/auth/providers")
+        .await
+        .assert_ok()
+        .assert_json(json!({ "forges": [], "email": true, "dev_login": false }));
 }
 
 fn dev_login() -> Application {

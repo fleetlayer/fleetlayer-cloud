@@ -52,8 +52,9 @@ The app host's `/` shows a signed-out visitor the form; a signed-in person gets 
    records after a day, and the links in sent confirmations an hour after they went. It pushes the
    `waitlist_prune` heartbeat.
 7. With sign-ups closed (`FLEETLAYER_WAITLIST=true`, required to be set in production), someone new who signs in
-   with GitHub goes on the waitlist, confirmed with their GitHub-verified address, and gets no account. People with
-   an account sign in as usual. Staff accounts are made with `user:create --email … --name … --staff`.
+   with GitHub or Google and isn't invited (below) goes on the waitlist, confirmed with the provider's verified
+   address, and gets no account. People with an account sign in as usual. Staff accounts are made with
+   `user:create --email … --name … --staff`.
 
 Staff see the list at `/staff/waitlist` in the React app (`GET /api/ui/staff/waitlist`: totals and the newest
 1,000) and export every row at `/staff/waitlist.csv`. CSV fields that start with `=`, `+`, `-` or `@` are made
@@ -62,11 +63,40 @@ inert.
 `/status` reports the waitlist's size, how many confirmed, and the oldest unconfirmed row's age, next to the job
 queue's and the email outbox's.
 
+## The invite-only beta and sign-in (`app/src/auth/beta.rs`, `email_login.rs`, `sign_in.rs`)
+
+Three ways to sign in, all on the sign-in page (`/login`) and the React app's signed-out screen: Google, GitHub, and
+a link by email. Google and GitHub find an account by the provider's permanent ID, else by a verified address; a
+Google identity keeps its address as its `login`, which only its owner and staff see (member lists show GitHub logins
+alone).
+
+While sign-ups are closed, someone new gets an account only when they're admitted:
+
+- **A beta invitation.** Staff invite a confirmed waitlist address from `/staff/waitlist` (`POST
+  /api/ui/staff/waitlist/{id}/invite`), or any address with `beta:invite --email …`. The email links to
+  `/join/<token>`: opening it remembers the invitation in the browser's session (scanners that open it change
+  nothing) and shows the sign-in page. The token is kept hashed, works once and for 14 days, and a resend replaces
+  it. A pending invitation also admits its own address without the link.
+- **An organization's invitation** to one of their verified addresses or their GitHub login, so a team in the beta
+  brings its teammates; they still accept it in the app.
+
+Joining spends the beta invitation (its token is cleared; the row stays as the record of who invited whom) and takes
+the account's address and the invitation's off the waitlist, with their waitlist emails.
+
+**The emailed link** (`POST /auth/email`) goes to an address that has an account, that's admitted, or to anyone while
+sign-ups are open; the answer is the same page either way. The link opens a page with one button that posts it
+back, works once, for 15 minutes, in any browser, and carries the invitation the requesting browser held. Limits: 3
+links to an address in ten minutes and 10 a day, 20 tries an hour per network address (an HMAC of it). A try that
+sends nothing keeps a hash of the address, not the address.
+
+The hourly prune (beside the waitlist's, under its heartbeat) deletes invitations a week after they expire, sign-in
+links and tries after a day with their emails, and clears a sent invitation's or link's email body after an hour.
+
 ## Accounts, organizations and billing
 
 Carried over from VisualCI and kept working, though only staff use them while the waitlist runs:
 
-- Sign-in with GitHub (verified addresses only). A development sign-in by email exists only with
+- Sign-in with Google, GitHub or an emailed link (above). A development sign-in by email exists only with
   `FLEETLAYER_DEV_LOGIN` outside production.
 - Each person gets a personal organization; organizations have admins, members and read-only members, and
   invitations by email or GitHub login.

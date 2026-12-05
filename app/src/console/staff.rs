@@ -1,5 +1,6 @@
 //! Staff commands, run in a web pod (`fleetlayer-cloud <command>`): make an account, make someone staff, add someone
-//! to an organization, put an organization on a plan, delete an empty organization, and set up the Stripe catalog.
+//! to an organization, put an organization on a plan, delete an empty organization, set up the Stripe catalog, and
+//! invite an address to the beta.
 //! Each refuses clearly (an error naming what's wrong), and running one again with the same arguments changes nothing
 //! more. From VisualCI (Apache-2.0, changed: `user:create` is new; the OAuth and GitHub App commands are gone).
 
@@ -254,6 +255,26 @@ impl StripeSetup {
             "Team price {}, credit pack price {}, portal configuration {}",
             catalog.team_price, catalog.pack_price, catalog.portal_configuration
         ));
+        Ok(())
+    }
+}
+
+/// `beta:invite --email <address>`: invite an address to the beta while sign-ups are closed, whether or not it's on
+/// the waitlist (the staff waitlist page invites from the list). Running it again sends a fresh link and the old one
+/// stops working. Refused for an address that has an account.
+#[derive(clap::Parser)]
+#[command(name = "beta:invite")]
+pub struct BetaInvite {
+    /// The address to invite.
+    #[arg(long)]
+    email: String,
+}
+
+#[command]
+impl BetaInvite {
+    async fn handle(self, console: &mut Console) -> laravel::Result<()> {
+        let invited = crate::auth::beta::invite(&self.email, None).await.map_err(|e| refuse(e.to_string()))?;
+        console.line(format!("{}: invited, the link works until {}", invited.email, invited.expires_at));
         Ok(())
     }
 }
