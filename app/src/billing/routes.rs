@@ -1,5 +1,6 @@
 //! The billing page's routes (`/api/ui/...`, the web app's session), ported from today's server: the plans, Checkout
-//! for a plan, Stripe's customer portal, cancelling and resuming renewal, payment methods and invoices. Only an
+//! for a plan, switching plans, storage packs, the monthly spending cap, Stripe's customer portal (card, invoices),
+//! cancelling and resuming renewal, payment methods and invoices. Only an
 //! organization's admins and its billing owner choose the plan and pay; another member gets a 403, anyone else a 404.
 //! Cancelling renewal needs only the login (design §2: a lost device never keeps charges going). From VisualCI
 //! (Apache-2.0, changed: hosted plans with a trial; no credit packs or automatic reloads).
@@ -10,7 +11,8 @@ use laravel::prelude::*;
 use serde_json::{Value, json};
 
 use super::stripe::{self, Method, catalog, checkout_tax_fields, ensure_customer};
-use super::{PLANS, PRICES_DECIDED, STAFF, TRIAL_DAYS, live_status, plan_by_id};
+use super::stripe::{STORAGE_PRICE, plan_for_lookup_key};
+use super::{MAX_STORAGE_PACKS, PLANS, PRICES_DECIDED, STAFF, STORAGE_PACK, TRIAL_DAYS, live_status, plan_by_id};
 use crate::config::HostUrls;
 use crate::config::Stripe;
 use crate::models::User;
@@ -22,6 +24,9 @@ pub fn routes(route: &mut Router) {
     route.post("/api/ui/orgs/{org}/billing/portal", portal);
     route.post("/api/ui/orgs/{org}/billing/cancel", cancel);
     route.post("/api/ui/orgs/{org}/billing/resume", resume);
+    route.put("/api/ui/orgs/{org}/billing/plan", switch_plan);
+    route.put("/api/ui/orgs/{org}/billing/storage", set_storage);
+    route.put("/api/ui/orgs/{org}/billing/cap", set_cap);
     route.get("/api/ui/orgs/{org}/billing/payment-methods", payment_methods);
     route.post("/api/ui/orgs/{org}/billing/payment-methods/setup", add_payment_method);
     route.post("/api/ui/orgs/{org}/billing/payment-methods/{id}/default", default_payment_method);
@@ -95,13 +100,15 @@ pub async fn plans(stripe: laravel::config::Section<Stripe>) -> Json<Value> {
     let plans: Vec<Value> = PLANS
         .iter()
         .map(|p| {
-            json!({ "id": p.id, "name": p.name, "summary": p.summary,
+            json!({ "id": p.id, "name": p.name, "summary": p.summary, "storage_gb": p.storage_gb,
                     "price_cents": show_prices.then_some(p.price_cents) })
         })
         .collect();
     Json(json!({
         "plans": plans,
         "trial_days": TRIAL_DAYS,
+        "storage_pack": { "gb": STORAGE_PACK.gb, "price_cents": show_prices.then_some(STORAGE_PACK.price_cents) },
+        "max_storage_packs": MAX_STORAGE_PACKS,
         "prices_decided": PRICES_DECIDED,
         "stripe_enabled": stripe.can_sell(),
     }))
@@ -211,8 +218,183 @@ pub async fn resume(
     set_cancel(&user, &org, &stripe, false).await
 }
 
-/// Stripe's customer portal: change the card, name, address, tax ID and plan, see invoices, cancel at the end of the
-/// period.
+/// The organization's live subscription, as Stripe has it now: its ID and object. A 400 without one, and (`paid_up`)
+/// unless it's paid up: a subscription whose payment failed takes no new charges until the card is fixed.
+async fn live_subscription(key: &str, org: &BillingOrg, paid_up: bool) -> laravel::Result<(String, Value)> {
+    let Some(id) = org.subscription.clone().filter(|_| live_status(org.status.as_deref())) else {
+        return Err(laravel::abort_with(400, "this organization has no subscription: choose a plan first"));
+    };
+    if paid_up {
+        require_paid_up(org)?;
+    }
+    let sub = stripe::get(key, &format!("subscriptions/{id}"), &[]).await?;
+    Ok((id, sub))
+}
+
+/// A 402 unless the subscription is paid up (active, or in its trial days).
+fn require_paid_up(org: &BillingOrg) -> laravel::Result<()> {
+    if matches!(org.status.as_deref(), Some("active" | "trialing")) {
+        return Ok(());
+    }
+    Err(laravel::abort_with(
+        402,
+        "the last payment failed: update the card under Payment methods before adding to the subscription",
+    ))
+}
+
+/// A change that charges goes through only if its invoice is paid: with Stripe's default (`allow_incomplete`), a
+/// declined card would still get the bigger plan or more storage.
+const CHARGED: [(&str, &str); 2] =
+    [("proration_behavior", "always_invoice"), ("payment_behavior", "error_if_incomplete")];
+
+/// The subscription's item whose price has this lookup key, or (`plan`) any plan's: its ID and quantity.
+fn item(sub: &Value, plan: bool, lookup_key: &str) -> Option<(String, i64)> {
+    sub["items"]["data"].as_array()?.iter().find_map(|i| {
+        let key = i["price"]["lookup_key"].as_str()?;
+        let wanted = if plan { plan_for_lookup_key(key).is_some() } else { key == lookup_key };
+        if !wanted {
+            return None;
+        }
+        Some((i["id"].as_str()?.to_string(), i["quantity"].as_i64().unwrap_or(1)))
+    })
+}
+
+#[laravel::input]
+#[validate(authenticated)]
+pub struct SwitchParams {
+    #[validate(required)]
+    plan: String,
+}
+
+/// `PUT /api/ui/orgs/{org}/billing/plan` (admins and the billing owner): switch the subscription to another plan.
+/// The difference is invoiced at once, so a switch up and then a cancellation can't skip paying for it.
+pub async fn switch_plan(
+    Authenticated(user): Authenticated<User>,
+    Params(org): Params<String>,
+    stripe: laravel::config::Section<Stripe>,
+    Valid(p): Valid<SwitchParams>,
+) -> laravel::Result<Json<Value>> {
+    let key = key(&stripe)?;
+    let plan = plan_by_id(&p.plan)
+        .filter(|plan| plan.id != STAFF.id)
+        .ok_or_else(|| laravel::abort_with(400, "the plans are solo, team and company"))?;
+    let org = billing_org(&user, &org).await?;
+    if !stripe.can_sell() {
+        return Err(laravel::abort_with(400, "the plans' prices aren't set yet"));
+    }
+    let (id, sub) = live_subscription(key, &org, true).await?;
+    let (item_id, _) = item(&sub, true, "").ok_or_else(|| laravel::Error::msg("the subscription has no plan"))?;
+    let price = catalog(key).await?.price(plan.id).ok_or_else(|| laravel::Error::msg("no price"))?.to_string();
+    let mut form = vec![("items[0][id]", item_id), ("items[0][price]", price)];
+    form.extend(CHARGED.map(|(k, v)| (k, v.to_string())));
+    stripe::request(key, Method::Post, &format!("subscriptions/{id}"), &form, None).await?;
+    tracing::info!(org_id = org.id, plan = plan.id, by = user.id, "plan switched");
+    // The webhook records it, and emails the billing contact
+    Ok(Json(json!({ "plan": plan.id })))
+}
+
+#[laravel::input]
+#[validate(authenticated)]
+pub struct StorageParams {
+    #[validate(required)]
+    packs: i32,
+}
+
+/// `PUT /api/ui/orgs/{org}/billing/storage` (admins and the billing owner): how many storage packs the subscription
+/// has. A change is invoiced (or credited) at once.
+pub async fn set_storage(
+    Authenticated(user): Authenticated<User>,
+    Params(org): Params<String>,
+    stripe: laravel::config::Section<Stripe>,
+    Valid(p): Valid<StorageParams>,
+) -> laravel::Result<Json<Value>> {
+    let key = key(&stripe)?;
+    if !(0..=MAX_STORAGE_PACKS).contains(&p.packs) {
+        return Err(laravel::abort_with(400, format!("storage packs go from 0 to {MAX_STORAGE_PACKS}")));
+    }
+    let org = billing_org(&user, &org).await?;
+    if !stripe.can_sell() {
+        return Err(laravel::abort_with(400, "the plans' prices aren't set yet"));
+    }
+    let packs = p.packs;
+    let org_id = org.id;
+    // One change at a time per organization: two quick saves would both see no storage item and both add one
+    let packs = db::transaction(async |tx| {
+        db::query!(tx, "SELECT pg_advisory_xact_lock(hashtext('fleetlayer-storage'), {org_id}::int)").select().await?;
+        // Fewer packs charge nothing, so they're allowed with a failed payment; more need a paid-up subscription
+        let (id, sub) = live_subscription(key, &org, false).await?;
+        let current = item(&sub, false, STORAGE_PRICE);
+        let more = packs > current.as_ref().map_or(0, |(_, n)| i32::try_from(*n).unwrap_or(i32::MAX));
+        if more {
+            require_paid_up(&org)?;
+        }
+        let mut form = Vec::new();
+        match (current, packs) {
+            (None, 0) => {}
+            // Removing the item credits the unused time; error_if_incomplete doesn't take deleted items
+            (Some((item_id, _)), 0) => {
+                form.push(("items[0][id]", item_id));
+                form.push(("items[0][deleted]", "true".to_string()));
+                form.push(("proration_behavior", "always_invoice".to_string()));
+            }
+            (Some((item_id, _)), n) => {
+                form.push(("items[0][id]", item_id));
+                form.push(("items[0][quantity]", n.to_string()));
+                form.extend(CHARGED.map(|(k, v)| (k, v.to_string())));
+            }
+            (None, n) => {
+                form.push(("items[0][price]", catalog(key).await?.storage_price.clone()));
+                form.push(("items[0][quantity]", n.to_string()));
+                form.extend(CHARGED.map(|(k, v)| (k, v.to_string())));
+            }
+        }
+        // The count as Stripe has it after the change (the webhook keeps it from then on)
+        let packs = if form.is_empty() {
+            packs
+        } else {
+            let updated = stripe::request(key, Method::Post, &format!("subscriptions/{id}"), &form, None).await?;
+            item(&updated, false, STORAGE_PRICE).map_or(0, |(_, n)| i32::try_from(n).unwrap_or(0))
+        };
+        db::query!(tx, "UPDATE organizations SET storage_packs = {packs}, updated_at = now() WHERE id = {org_id}")
+            .update()
+            .await?;
+        Ok(packs)
+    })
+    .await?;
+    tracing::info!(org_id, packs, by = user.id, "storage packs set");
+    Ok(Json(json!({ "packs": packs })))
+}
+
+/// The highest monthly cap anyone sets here: $100,000.
+const MAX_CAP_CENTS: i64 = 10_000_000;
+
+#[laravel::input]
+#[validate(authenticated)]
+pub struct CapParams {
+    /// US cents a month; absent or null takes the cap away.
+    cap_cents: Option<i64>,
+}
+
+/// `PUT /api/ui/orgs/{org}/billing/cap` (admins and the billing owner): the most metered usage may cost in a month.
+/// It needs no Stripe call: the account service enforces it before anything metered starts (`billing::usage`).
+pub async fn set_cap(
+    Authenticated(user): Authenticated<User>,
+    Params(org): Params<String>,
+    Valid(p): Valid<CapParams>,
+) -> laravel::Result<Json<Value>> {
+    if p.cap_cents.is_some_and(|c| !(0..=MAX_CAP_CENTS).contains(&c)) {
+        return Err(laravel::abort_with(400, "the cap goes from $0 to $100,000 a month"));
+    }
+    let org = billing_org(&user, &org).await?;
+    let (org_id, cap) = (org.id, p.cap_cents);
+    db::query!("UPDATE organizations SET monthly_cap_cents = {cap}, updated_at = now() WHERE id = {org_id}")
+        .update()
+        .await?;
+    tracing::info!(org_id, cap, by = user.id, "spending cap set");
+    Ok(Json(json!({ "cap_cents": cap })))
+}
+
+/// Stripe's customer portal: change the card, name, address and tax ID, see invoices, cancel at the end of the period.
 pub async fn portal(
     Authenticated(user): Authenticated<User>,
     Params(org): Params<String>,

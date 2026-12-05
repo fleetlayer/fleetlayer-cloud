@@ -9,7 +9,7 @@ use laravel::http::client;
 use serde_json::Value;
 use tokio::sync::OnceCell;
 
-use super::{PLANS, Plan};
+use super::{PLANS, Plan, STORAGE_PACK};
 
 /// Product tax code: Software as a service (SaaS), business use.
 const TAX_CODE: &str = "txcd_10103001";
@@ -48,9 +48,18 @@ pub async fn request(
     let response = pending.await?;
     let body: Value = response.json().unwrap_or_default();
     if !response.successful() {
+        if response.status() == 402 {
+            return Err(laravel::abort_with(402, declined(&body)));
+        }
         return Err(laravel::Error::msg(format!("Stripe: HTTP {}: {}", response.status(), body["error"]["message"])));
     }
     Ok(body)
+}
+
+/// What to tell the person when Stripe refused a payment (HTTP 402): its own reason, which names no card details.
+fn declined(body: &Value) -> String {
+    let reason = body["error"]["message"].as_str().unwrap_or("the payment was declined");
+    format!("{reason} Nothing was changed: update the card under Payment methods and try again.")
 }
 
 /// # Errors
@@ -77,6 +86,10 @@ pub fn price_lookup_key(plan: &Plan) -> String {
     format!("fleetlayer_{}_monthly", plan.id)
 }
 
+/// The storage add-on's product ID and monthly price's lookup key.
+pub const STORAGE_PRODUCT: &str = "fleetlayer_storage";
+pub const STORAGE_PRICE: &str = "fleetlayer_storage_monthly";
+
 /// The plan a price's lookup key names.
 #[must_use]
 pub fn plan_for_lookup_key(key: &str) -> Option<Plan> {
@@ -88,6 +101,8 @@ pub fn plan_for_lookup_key(key: &str) -> Option<Plan> {
 pub struct Catalog {
     /// Each plan's monthly price, by plan ID.
     pub prices: Vec<(&'static str, String)>,
+    /// The storage add-on's monthly price (per pack).
+    pub storage_price: String,
     pub portal_configuration: String,
 }
 
@@ -120,9 +135,11 @@ pub async fn ensure_catalog(key: &str) -> laravel::Result<Catalog> {
         ensure_product(key, &product, &format!("Fleetlayer {}", plan.name)).await?;
         prices.push((plan.id, ensure_price(key, &price_lookup_key(plan), &product, plan.price_cents).await?));
     }
-    let portal_configuration = ensure_portal(key, &prices).await?;
-    tracing::info!(?prices, portal_configuration, "Stripe catalog ready");
-    Ok(Catalog { prices, portal_configuration })
+    ensure_product(key, STORAGE_PRODUCT, &format!("Fleetlayer storage: {} GB", STORAGE_PACK.gb)).await?;
+    let storage_price = ensure_price(key, STORAGE_PRICE, STORAGE_PRODUCT, STORAGE_PACK.price_cents).await?;
+    let portal_configuration = ensure_portal(key).await?;
+    tracing::info!(?prices, storage_price, portal_configuration, "Stripe catalog ready");
+    Ok(Catalog { prices, storage_price, portal_configuration })
 }
 
 async fn ensure_product(key: &str, id: &str, name: &str) -> laravel::Result<()> {
@@ -160,10 +177,11 @@ async fn ensure_price(key: &str, lookup_key: &str, product: &str, cents: i64) ->
     price["id"].as_str().map(str::to_string).ok_or_else(|| laravel::Error::msg("Stripe: a price without an id"))
 }
 
-/// The customer portal: update the card, name, address and tax ID, see invoices, switch plans, and cancel at the end of
-/// the period.
-async fn ensure_portal(key: &str, prices: &[(&'static str, String)]) -> laravel::Result<String> {
-    let mut form = vec![
+/// The customer portal: update the card, name, address and tax ID, see invoices, and cancel at the end of the period.
+/// Switching plans and storage packs happen in the app (`routes`): the portal can't change a subscription with more
+/// than one item, which storage packs make.
+async fn ensure_portal(key: &str) -> laravel::Result<String> {
+    let form = vec![
         ("business_profile[headline]", "Fleetlayer billing".to_string()),
         ("features[customer_update][enabled]", "true".to_string()),
         ("features[customer_update][allowed_updates][]", "email".to_string()),
@@ -174,27 +192,9 @@ async fn ensure_portal(key: &str, prices: &[(&'static str, String)]) -> laravel:
         ("features[payment_method_update][enabled]", "true".to_string()),
         ("features[subscription_cancel][enabled]", "true".to_string()),
         ("features[subscription_cancel][mode]", "at_period_end".to_string()),
-        ("features[subscription_update][enabled]", "true".to_string()),
-        ("features[subscription_update][default_allowed_updates][]", "price".to_string()),
-        // Switching up is invoiced at once, so a switch then a cancellation can't skip paying for it
-        ("features[subscription_update][proration_behavior]", "always_invoice".to_string()),
+        ("features[subscription_update][enabled]", "false".to_string()),
         ("metadata[fleetlayer]", "billing".to_string()),
     ];
-    let names: Vec<(String, String)> = prices
-        .iter()
-        .enumerate()
-        .map(|(i, _)| {
-            (
-                format!("features[subscription_update][products][{i}][product]"),
-                format!("features[subscription_update][products][{i}][prices][]"),
-            )
-        })
-        .collect();
-    for ((product, price), (plan, id)) in names.iter().zip(prices) {
-        let plan = PLANS.iter().find(|p| p.id == *plan).ok_or_else(|| laravel::Error::msg("no such plan"))?;
-        form.push((product.as_str(), product_id(plan)));
-        form.push((price.as_str(), id.clone()));
-    }
     let existing =
         get(key, "billing_portal/configurations", &[("active", "true".into()), ("limit", "100".into())]).await?;
     let ours = existing["data"]

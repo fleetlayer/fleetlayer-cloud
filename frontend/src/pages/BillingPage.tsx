@@ -1,4 +1,5 @@
-// From VisualCI (Apache-2.0), changed: hosted plans with a trial (sc-9503); no credits, packs, usage tab or rates.
+// From VisualCI (Apache-2.0), changed: hosted plans with a trial, storage packs and a spending cap (sc-9503); no
+// credits, credit packs, usage tab or rates.
 import { useState } from 'react'
 import { Link, useParams } from '@tanstack/react-router'
 import {
@@ -12,7 +13,10 @@ import {
   useBillingEmail,
   usePlans,
   useRemoveMethod,
+  useSetCap,
   useSetRenewal,
+  useSetStorage,
+  useSwitchPlan,
 } from '../api/hooks'
 import type { BillingSummary, Org, PlansData } from '../api/types'
 import { QueryState } from '../components/QueryState'
@@ -76,6 +80,11 @@ export function BillingPage({ tab }: { tab: BillingTab }) {
               {plans.data && <PlanList org={o} plans={plans.data} canPay={canPay} />}
             </section>
           </div>
+          {/* Keyed on the saved values, so a save or a webhook's update resets the forms to them */}
+          <Storage key={o.billing.storage.packs} org={o} plans={plans.data} canPay={canPay} />
+          {canPay && o.spending && (
+            <SpendingCap key={String(o.spending.cap_cents)} org={o.slug} spending={o.spending} />
+          )}
           {canPay && <BillingEmail org={o.slug} current={o.billing_email} />}
         </>
       )}
@@ -183,11 +192,13 @@ function StandingPanel({ org, canPay }: { org: Org; canPay: boolean }) {
   )
 }
 
-/** The plans: choose one (Stripe Checkout) without a subscription, or switch in Stripe's portal with one. */
+/** The plans: choose one (Stripe Checkout) without a subscription, or switch to another with one (charged or credited
+ * at once, for the rest of the month). */
 function PlanList({ org, plans, canPay }: { org: Org; plans: PlansData; canPay: boolean }) {
   const b = org.billing
   const checkout = useCheckout(org.slug)
-  const portal = useBillingPortal(org.slug)
+  const switchPlan = useSwitchPlan(org.slug)
+  const [switching, setSwitching] = useState<string | null>(null)
   const subscribed = b.standing === 'active' || b.standing === 'past_due'
   if (b.standing === 'staff') return <p className="muted">The Staff plan has no price and no limits.</p>
   return (
@@ -201,7 +212,9 @@ function PlanList({ org, plans, canPay }: { org: Org; plans: PlansData; canPay: 
                 <div className="plan-name">
                   {p.name} {current && <Pill tone="accent">current</Pill>}
                 </div>
-                <div className="muted">{p.summary}</div>
+                <div className="muted">
+                  {p.summary} {p.storage_gb} GB of storage.
+                </div>
               </div>
               <div className="plan-price">
                 {p.price_cents === null ? (
@@ -214,10 +227,25 @@ function PlanList({ org, plans, canPay }: { org: Org; plans: PlansData; canPay: 
                 )}
               </div>
               <div className="plan-action">
-                {!current && subscribed && (
-                  <Button size="sm" disabled={!canPay} loading={portal.isPending} onClick={() => portal.mutate()}>
+                {!current && subscribed && switching !== p.id && (
+                  <Button size="sm" disabled={!canPay || !plans.stripe_enabled} onClick={() => setSwitching(p.id)}>
                     Switch
                   </Button>
+                )}
+                {!current && subscribed && switching === p.id && (
+                  <>
+                    <Button
+                      size="sm"
+                      variant="primary"
+                      loading={switchPlan.isPending}
+                      onClick={() => switchPlan.mutate(p.id, { onSuccess: () => setSwitching(null) })}
+                    >
+                      Switch to {p.name}
+                    </Button>
+                    <Button size="sm" variant="ghost" onClick={() => setSwitching(null)}>
+                      Cancel
+                    </Button>
+                  </>
                 )}
                 {!subscribed && (
                   <Button
@@ -248,9 +276,141 @@ function PlanList({ org, plans, canPay }: { org: Org; plans: PlansData; canPay: 
       {plans.stripe_enabled && !canPay && (
         <p className="muted hint">Only admins and the billing owner can choose the plan.</p>
       )}
+      {switching && (
+        <p className="muted hint">
+          The difference for the rest of this billing period is charged (or credited) now, on the card on file.
+        </p>
+      )}
       {checkout.isError && <p className="field-error">{errorMessage(checkout.error)}</p>}
-      {portal.isError && <p className="field-error">{errorMessage(portal.error)}</p>}
+      {switchPlan.isError && <p className="field-error">{errorMessage(switchPlan.error)}</p>}
     </>
+  )
+}
+
+/** Sync and backup storage: the plan's, plus storage packs on the subscription, which admins and the billing owner
+ * change here. */
+export function Storage({ org, plans, canPay }: { org: Org; plans: PlansData | undefined; canPay: boolean }) {
+  const st = org.billing.storage
+  const subscribed = org.billing.standing === 'active' || org.billing.standing === 'past_due'
+  const set = useSetStorage(org.slug)
+  const [packs, setPacks] = useState(st.packs)
+  if (org.billing.standing === 'staff') return null
+  const max = plans?.max_storage_packs ?? 0
+  const price = plans?.storage_pack.price_cents ?? null
+  const valid = Number.isInteger(packs) && packs >= 0 && packs <= max
+  return (
+    <section>
+      <div className="section-head">
+        <h2>
+          Storage{' '}
+          <Help label="About storage">
+            Storage for synced files and backups. Each plan includes some; storage packs add {st.pack_gb} GB each, on the
+            same monthly bill.
+          </Help>
+        </h2>
+      </div>
+      <p>
+        <strong className="mono">{st.total_gb} GB</strong>{' '}
+        <span className="muted">
+          {st.packs > 0
+            ? `(${st.included_gb} GB with the plan and ${st.packs} storage ${st.packs === 1 ? 'pack' : 'packs'})`
+            : org.billing.standing === 'trial'
+              ? '(the trial includes the Solo plan’s storage)'
+              : org.billing.standing === 'lapsed'
+                ? '(none until there’s a plan)'
+                : '(with the plan)'}
+        </span>
+      </p>
+      {canPay && subscribed && plans && (
+        <>
+          <form
+            className="input-row wrap"
+            onSubmit={(e) => {
+              e.preventDefault()
+              set.mutate(packs)
+            }}
+          >
+            <label htmlFor="storage-packs">Storage packs</label>
+            <input
+              id="storage-packs"
+              className="input input-short"
+              type="number"
+              min={0}
+              max={max}
+              step={1}
+              value={Number.isNaN(packs) ? '' : packs}
+              onChange={(e) => setPacks(e.target.valueAsNumber)}
+            />
+            <Button type="submit" disabled={!valid || packs === st.packs || !plans.stripe_enabled} loading={set.isPending}>
+              Save
+            </Button>
+          </form>
+          <p className="muted hint">
+            {price === null ? `${st.pack_gb} GB each.` : `${st.pack_gb} GB for ${money(price)} a month each.`} A change
+            is charged or credited at once for the rest of the billing period. Up to {max} here; for more, write to
+            support.
+          </p>
+        </>
+      )}
+      {canPay && !subscribed && <p className="muted hint">Storage packs can be added once there’s a plan.</p>}
+      {set.isError && <p className="field-error">{errorMessage(set.error)}</p>}
+    </section>
+  )
+}
+
+/** The monthly spending cap: the most usage billed by the amount used may cost in a calendar month. */
+export function SpendingCap({
+  org,
+  spending,
+}: {
+  org: string
+  spending: { cap_cents: number | null; this_month_cents: number }
+}) {
+  const set = useSetCap(org)
+  const [value, setValue] = useState(spending.cap_cents === null ? '' : (spending.cap_cents / 100).toFixed(2))
+  const dollars = value.trim() === '' ? null : Number(value)
+  const cents = dollars === null ? null : Math.round(dollars * 100)
+  const valid = cents === null || (Number.isFinite(cents) && cents >= 0 && cents <= 10_000_000)
+  return (
+    <section>
+      <div className="section-head">
+        <h2>
+          Spending cap{' '}
+          <Help label="About the spending cap">
+            The most that usage billed by the amount used can cost in a calendar month (UTC). Once it’s reached, nothing
+            new that costs by use starts until next month or a higher cap. The plan and storage packs aren’t counted.
+          </Help>
+        </h2>
+      </div>
+      <p>
+        <strong className="mono">{money(spending.this_month_cents)}</strong>{' '}
+        <span className="muted">
+          used this month{spending.cap_cents === null ? ', no cap' : ` of a ${money(spending.cap_cents)} cap`}
+        </span>
+      </p>
+      <form
+        className="input-row wrap"
+        onSubmit={(e) => {
+          e.preventDefault()
+          set.mutate(cents)
+        }}
+      >
+        <label htmlFor="spending-cap">Cap in US dollars</label>
+        <input
+          id="spending-cap"
+          className="input input-short"
+          inputMode="decimal"
+          placeholder="No cap"
+          value={value}
+          onChange={(e) => setValue(e.target.value)}
+        />
+        <Button type="submit" disabled={!valid || cents === spending.cap_cents} loading={set.isPending}>
+          Save
+        </Button>
+      </form>
+      {!valid && <p className="field-error">Enter an amount from 0 to 100,000 dollars, or leave it empty for no cap.</p>}
+      {set.isError && <p className="field-error">{errorMessage(set.error)}</p>}
+    </section>
   )
 }
 

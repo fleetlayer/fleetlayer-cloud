@@ -116,11 +116,21 @@ Carried over from VisualCI and kept working, though only staff use them while th
   no card (it's the person's trial: organizations made later share its end). Subscribing in the trial starts the
   subscription with the trial's remaining days. `billing::standing` says trial, active, past due, lapsed or staff;
   anything new that costs money checks it. The billing owner or an admin cancels renewal with the login alone
-  (design §2). Plan changes, the card and invoices go through Stripe's portal; the webhook keeps the plan (from the
-  price's lookup key), status, renewal date and cancellation on the organization. Only a subscription's own events set its status (Checkout's only records it); an ended subscription keeps its ID so late events can't revive it; a second live subscription shows a notice until one is cancelled, and cancelling the tracked one adopts the other. `unpaid` (Stripe gave up) counts as lapsed. The prices are placeholders until
+  (design §2). Switching plans and storage packs are our own endpoints (Stripe's portal can't change a subscription
+  with more than one item), charged or credited at once (`always_invoice`). Anything that charges uses
+  `error_if_incomplete`, so a declined card changes nothing, and a subscription whose payment failed takes no
+  additions until the card is fixed. The card and invoices go through Stripe's portal. The webhook keeps the plan (from the plan item's lookup key), status, renewal date, cancellation and storage
+  packs on the organization. Only a subscription's own events set its status (Checkout's only records it); an ended subscription keeps its ID so late events can't revive it; a second live subscription shows a notice until one is cancelled, and cancelling the tracked one adopts the other. `unpaid` (Stripe gave up) counts as lapsed. The prices are placeholders until
   Nathan sets them (sc-9579): until `billing::PRICES_DECIDED`, the app shows none and Checkout refuses with a live
   key. Stripe is optional: without its keys the app runs without billing. Renting a hosted machine will need a card
   whatever the standing.
+- **Storage and the spending cap** (`app/src/billing/usage.rs`, sc-9503): each plan includes sync and backup storage,
+  and storage packs (50 GB each, placeholder sizes and prices until sc-9579) are a quantity on the subscription. The
+  billing owner sets a monthly cap on metered usage. Anything that costs by use calls `usage::charge` before it starts:
+  it locks the organization, refuses once lapsed or past the cap (counted per calendar month, UTC), and records the
+  charge once per organization by its reference in `usage_charges` (the same reference with other values is an
+  error, never a free charge). Nothing is metered yet; reporting charges to Stripe's usage meters
+  (with a heartbeat) comes with the first metered item.
 - VisualCI's credits are gone from the code; their columns and tables stay until production shows them empty.
 - Staff pages: sign-ups, the email outbox, feedback and the waitlist.
 

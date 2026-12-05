@@ -139,6 +139,8 @@ pub async fn show(
     Ok(Json(json!({
         "slug": org.slug, "name": org.name, "role": role.as_str(),
         "billing": crate::billing::summary(&org),
+        // This month's metered usage against the cap, for those who manage billing
+        "spending": if billing { Some(crate::billing::usage::spending(&org).await?) } else { None },
         "billing_email": if billing { org.billing_email.clone() } else { None },
         // Whether this person manages billing: an admin, or the billing owner
         "can_manage_billing": billing,
