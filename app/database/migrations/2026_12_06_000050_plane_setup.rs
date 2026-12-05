@@ -19,6 +19,7 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
 }
 
 const SCHEMA: &str = r#"
+SET LOCAL lock_timeout = '5s';
 ALTER TABLE planes
     ADD COLUMN plane_id TEXT,
     ADD COLUMN waiting_for_owner BOOLEAN NOT NULL DEFAULT false,
