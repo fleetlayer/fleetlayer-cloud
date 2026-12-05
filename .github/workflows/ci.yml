@@ -77,7 +77,16 @@ jobs:
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: rustup show active-toolchain || rustup toolchain install
-      - run: cargo test --locked --workspace
+      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+        with:
+          install_args: aqua:taiki-e/cargo-llvm-cov
+      # The tests, measured: fails when line coverage drops below the floor, which sits just under main's. Raise it
+      # when coverage goes up; never lower it to get a change through (write the tests instead).
+      - run: rustup component add llvm-tools
+      - name: cargo test with coverage
+        env:
+          FLOOR: "0"
+        run: cargo llvm-cov --locked --workspace --summary-only --fail-under-lines "$FLOOR"
 
   frontend:
     runs-on: ubuntu-latest
