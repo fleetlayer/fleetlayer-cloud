@@ -42,3 +42,10 @@ envschema = { path = "../crates/envschema" }
 regex = "1"
 # Capturing logs in config.rs's tests
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std"] }
+
+# Unused dependencies and files (cargo-shear, CI's checks job). sqlx is here only to turn on its Postgres and rustls
+# features for the sqlx Laravel Rust uses (the code reaches it through laravel::db::sqlx); the migrations are loaded by
+# laravel::db::migrations!("database/migrations"), not by `mod`.
+[package.metadata.cargo-shear]
+ignored = ["sqlx"]
+ignored-paths = ["database/migrations/*.rs"]

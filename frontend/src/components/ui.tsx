@@ -103,24 +103,6 @@ export function CopyButton({ text, label = 'Copy' }: { text: string; label?: str
   )
 }
 
-export function CodeBlock({ code, label }: { code: string; label?: string }) {
-  return (
-    <figure className="code">
-      <div className="code-head">
-        <span>{label ?? 'shell'}</span>
-        <CopyButton text={code.replace(/^\$ /gm, '')} />
-      </div>
-      <pre>
-        <code>{code}</code>
-      </pre>
-    </figure>
-  )
-}
-
-export function Kbd({ children }: { children: ReactNode }) {
-  return <kbd className="kbd">{children}</kbd>
-}
-
 export function Avatar({ name, url, size = 26 }: { name: string; url: string | null; size?: number }) {
   if (url) return <img className="avatar" src={url} alt="" width={size} height={size} />
   return (

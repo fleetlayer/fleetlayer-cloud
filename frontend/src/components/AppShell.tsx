@@ -22,7 +22,7 @@ import { SignIn } from './SignIn'
 
 const nextTheme: Record<ThemePref, ThemePref> = { system: 'light', light: 'dark', dark: 'system' }
 
-export function ThemeToggle() {
+function ThemeToggle() {
   const [pref, setPref] = useTheme()
   const Icon = pref === 'light' ? SunIcon : pref === 'dark' ? MoonIcon : MonitorIcon
   return (

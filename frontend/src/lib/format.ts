@@ -30,17 +30,6 @@ export const money = (cents: number, currency = 'usd') =>
     maximumFractionDigits: cents % 100 ? 2 : 0,
   }).format(cents / 100)
 
-export const shortSha = (sha: string) => sha.slice(0, 7)
-
-export function percent(fraction: number): string {
-  if (fraction === 0) return '0%'
-  const p = fraction * 100
-  if (p < 0.01) return '<0.01%'
-  return `${p < 1 ? p.toFixed(2) : p.toFixed(1)}%`
-}
-
-export const plural = (count: number, one: string, many = `${one}s`) => `${n(count)} ${count === 1 ? one : many}`
-
 /** A slug from a display name: lowercase letters, digits and dashes. */
 export const slugify = (s: string) =>
   s

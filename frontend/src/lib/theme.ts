@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, useSyncExternalStore } from 'react'
+import { useCallback, useSyncExternalStore } from 'react'
 
 export type ThemePref = 'system' | 'light' | 'dark'
 const KEY = 'fleetlayer-theme'
@@ -43,23 +43,4 @@ export function useTheme(): [ThemePref, (t: ThemePref) => void] {
     for (const l of listeners) l()
   }, [])
   return [pref, set]
-}
-
-export function usePersistentState<T extends string>(key: string, initial: T, allowed: readonly T[]) {
-  const [value, setValue] = useState<T>(() => {
-    try {
-      const v = localStorage.getItem(key) as T | null
-      return v && allowed.includes(v) ? v : initial
-    } catch {
-      return initial
-    }
-  })
-  useEffect(() => {
-    try {
-      localStorage.setItem(key, value)
-    } catch {
-      // ignore
-    }
-  }, [key, value])
-  return [value, setValue] as const
 }
