@@ -85,6 +85,8 @@ Each scheduled job pushes its result to a [Gatus](https://gatus.io) external end
 | `FLEETLAYER_DEVICE_PRUNE_HEARTBEAT_TOKEN` | string |  | Secret. Device sign-in pruning's token. |
 | `FLEETLAYER_WAITLIST_PRUNE_HEARTBEAT_URL` | string |  | The waitlist's hourly prune: unconfirmed sign-ups after a week, and old rate-limit records. |
 | `FLEETLAYER_WAITLIST_PRUNE_HEARTBEAT_TOKEN` | string |  | Secret. The waitlist prune's token. |
+| `FLEETLAYER_CELLS_HEARTBEAT_URL` | string |  | Hosted planes' cells: asking the provisioner for each plane asked for, and following it until it runs (every minute). It fails while a plane waits too long. |
+| `FLEETLAYER_CELLS_HEARTBEAT_TOKEN` | string |  | Secret. The cells job's token. |
 
 ## Hosted planes
 
@@ -93,6 +95,16 @@ Hosted control planes (sc-9535), while they're built.
 | Variable | Type | Default | Description |
 | --- | --- | --- | --- |
 | `FLEETLAYER_ONBOARDING` | boolean | `false` | `true` lets an organization's admins ask for a hosted control plane: the app's getting-started page and its `/api/ui/orgs/{org}/planes` endpoints. Off, the page and the endpoints aren't there. |
+
+## Cells
+
+The cell provisioner (sc-9504, sc-9505), which starts each hosted plane's cell. The app sends it requests signed with an Ed25519 key it holds alone; the provisioner has only the public key. Unset, a plane asked for stays `requested`.
+
+| Variable | Type | Default | Description |
+| --- | --- | --- | --- |
+| `FLEETLAYER_CELLS_URL` | string |  | The provisioner's address, inside the cluster. Example: `http://provisioner.fleetlayer-cells.svc:7701`. |
+| `FLEETLAYER_CELLS_KEY_ID` | string |  | The signing key's ID, which the provisioner looks its public key up by (`keyid` in `Fleetlayer-Signature`). Example: `fleetlayer-cloud-1`. |
+| `FLEETLAYER_CELLS_SIGNING_KEY` | string |  | Secret. The Ed25519 signing key: its 32-byte seed, base64. |
 
 ## Laravel Rust
 

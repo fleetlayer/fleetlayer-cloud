@@ -148,11 +148,24 @@ its admins "Set up your control plane", which opens `/<org>/start`: "Where shoul
   organization's page says the control plane is self-hosted, with a link back to the getting-started page, where an
   admin can choose hosted instead.
 
-`POST /api/ui/orgs/{org}/planes` (admins only) records the request in `planes` with state `requested`, and that's
-all: nothing starts a plane yet. The page says so ("Hosted planes aren't running yet"), and the organization's page
-shows the address with its state. One plane per organization for now. The cell manager (sc-9505), through the
-customer API (sc-9504), moves the state on (`creating`, `ready`, `failed`); sc-9504 adds the plane's address in the
-cluster and `deleted_at`.
+`POST /api/ui/orgs/{org}/planes` (admins only, and only while the organization is in good standing: in its trial or
+paid up, else a 402) records the request in `planes` with state `requested`. The organization's page shows the
+address with its state. One plane per organization for now.
+
+**The customer API** (sc-9504) offers the same with a personal token on the API host: `GET`/`POST
+/api/v1/orgs/{org}/planes` and `GET /api/v1/orgs/{org}/planes/{id}`. `DELETE` on a plane is refused (403
+`device_signature_required`) until the gate's device chains exist: deleting needs a device's signature, never a login
+or token alone (design §2). A deleted plane keeps its row (`deleted_at`), and its name is free again: names are unique
+only among planes that aren't deleted (a plane is its key, so a reused name can't stand in for the old one).
+
+**Cells** (`app/src/cells.rs`). The app never touches the cluster: a provisioner run by the cells side (sc-9505,
+`fleetlayer-cells provision`) makes each cell and picks its release. Every minute, while `FLEETLAYER_CELLS_URL` is set,
+the `cells` job asks the provisioner for each `requested` plane (`POST /v1/cells {name, region, plane}`, idempotent
+for the same plane) and follows the others (`GET /v1/cells/{name}`), recording the state (`creating`, `ready`,
+`failed`, `suspended`) and the cell's address in the cluster; a cell the provisioner has lost is asked for again.
+Requests are signed with the app's Ed25519 key (`Fleetlayer-Signature: keyid=…,t=…,sig=…` over the time, method, path
+and body's SHA-256); the provisioner holds only the public key, refuses a time more than 300 seconds off and a
+signature it has already seen. Unset, planes stay `requested`.
 
 **Names held without a plane.** Reserved names keep ours and the mail ones. Beyond that, staff see every plane asked
 for on /staff (`GET /api/ui/staff/planes`) and release a name with nothing running behind it, `requested` or `failed`
@@ -170,3 +183,4 @@ Every scheduled task pushes its result to its own Gatus external endpoint (`FLEE
 | signups | every minute | a sign-up waited too long for the team's email |
 | device_prune | daily | the prune failed |
 | waitlist_prune | hourly | the prune failed |
+| cells | every minute | the provisioner can't be reached or refuses, a cell failed or is gone under a live plane, a plane waited over 10 minutes to be asked for or a cell over 30 to start |

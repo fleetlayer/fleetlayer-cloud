@@ -1,0 +1,143 @@
+//! The cell provisioner's client (sc-9504): signed requests, and the sync that asks for each plane's cell and follows
+//! it until it runs.
+
+use app::cells::{Provisioner, sync};
+use app::config::Cells;
+use app::testing::fixtures;
+use base64::Engine as _;
+use ed25519_dalek::{Signature, SigningKey, Verifier as _};
+use laravel::db;
+use laravel::http::client;
+use laravel::testing::prelude::*;
+use sha2::{Digest as _, Sha256};
+
+const SEED: [u8; 32] = [7; 32];
+
+fn settings() -> Cells {
+    Cells {
+        url: Some("http://provisioner.test:7701/".into()),
+        key_id: Some("cloud-1".into()),
+        signing_key: Some(base64::engine::general_purpose::STANDARD.encode(SEED)),
+    }
+}
+
+fn provisioner() -> Provisioner {
+    Provisioner::from_settings(&settings()).expect("valid settings").expect("configured")
+}
+
+#[test]
+fn requests_are_signed_with_the_key_the_provisioner_knows() {
+    let header = provisioner().signature(1_700_000_000, "POST", "/v1/cells", br#"{"name":"acme"}"#);
+    let parts: std::collections::HashMap<&str, &str> = header.split(',').filter_map(|p| p.split_once('=')).collect();
+    assert_eq!(parts["keyid"], "cloud-1");
+    assert_eq!(parts["t"], "1700000000");
+    let sig = base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(parts["sig"]).expect("base64url");
+    let message = format!("1700000000\nPOST\n/v1/cells\n{}", hex::encode(Sha256::digest(br#"{"name":"acme"}"#)));
+    let public = SigningKey::from_bytes(&SEED).verifying_key();
+    let signature = Signature::from_slice(&sig).expect("64 bytes");
+    public.verify(message.as_bytes(), &signature).expect("it verifies");
+    assert!(public.verify(b"another message", &signature).is_err());
+}
+
+#[test]
+fn settings_need_the_key_with_the_url() {
+    assert!(Provisioner::from_settings(&Cells { url: None, key_id: None, signing_key: None }).expect("ok").is_none());
+    let no_key = Cells { signing_key: None, ..settings() };
+    assert!(Provisioner::from_settings(&no_key).is_err());
+    let short = Cells { signing_key: Some(base64::engine::general_purpose::STANDARD.encode([1u8; 16])), ..settings() };
+    assert!(Provisioner::from_settings(&short).is_err());
+    let no_id = Cells { key_id: Some(" ".into()), ..settings() };
+    assert!(Provisioner::from_settings(&no_id).is_err());
+}
+
+async fn plane(name: &str) -> laravel::Result<String> {
+    let org = fixtures::organization(name).await?;
+    let org_id = org.id;
+    Ok(db::query!(
+        "INSERT INTO planes (pid, organization_id, name, region) VALUES (gen_random_uuid(), {org_id}, {name}, 'eu') \
+         RETURNING pid::text"
+    )
+    .scalar()
+    .await?
+    .expect("a plane"))
+}
+
+async fn state(name: &str) -> laravel::Result<(String, Option<String>)> {
+    let row =
+        db::query!("SELECT state, address FROM planes WHERE name = {name}").select_one().await?.expect("the plane");
+    Ok((row.try_get("state")?, row.try_get("address")?))
+}
+
+#[laravel::test]
+async fn a_plane_is_asked_for_then_followed_until_it_runs(app: Application) -> laravel::Result<()> {
+    let pid = plane("acme").await?;
+    let fake =
+        client::fake().with("provisioner.test:7701/v1/cells", json!({ "name": "acme", "state": "creating" })).with(
+            "provisioner.test:7701/v1/cells/acme",
+            client::sequence()
+                .push(json!({ "name": "acme", "state": "creating", "address": null }))
+                .push(json!({ "name": "acme", "state": "ready", "address": "control.cell-acme.svc:7600" })),
+        );
+    let p = provisioner();
+
+    assert_eq!(sync(&p).await?, Vec::<String>::new());
+    assert_eq!(state("acme").await?, ("creating".into(), None));
+    fake.assert_sent(|r| {
+        let body = String::from_utf8_lossy(r.body()).into_owned();
+        r.method().as_str() == "POST"
+            && r.url().ends_with("/v1/cells")
+            && body.contains(&format!(r#""plane":"{pid}""#))
+            && body.contains(r#""region":"eu""#)
+            && r.header("fleetlayer-signature").is_some_and(|h| h.starts_with("keyid=cloud-1,t="))
+    });
+
+    assert!(sync(&p).await?.is_empty());
+    assert_eq!(state("acme").await?, ("creating".into(), None));
+    assert!(sync(&p).await?.is_empty());
+    assert_eq!(state("acme").await?, ("ready".into(), Some("control.cell-acme.svc:7600".into())));
+    let _ = app;
+    Ok(())
+}
+
+#[laravel::test]
+async fn problems_fail_the_heartbeat_and_a_lost_cell_is_asked_for_again(app: Application) -> laravel::Result<()> {
+    plane("lost").await?;
+    plane("broken").await?;
+    plane("slow").await?;
+    plane("refused").await?;
+    db::query!("UPDATE planes SET state = 'creating' WHERE name IN ('lost', 'broken', 'slow')").update().await?;
+    db::query!("UPDATE planes SET updated_at = now() - interval '45 minutes' WHERE name IN ('slow', 'refused')")
+        .update()
+        .await?;
+    let fake = client::fake()
+        .with("provisioner.test:7701/v1/cells/lost", client::response().status(404).json(json!({})))
+        .with("provisioner.test:7701/v1/cells/broken", json!({ "name": "broken", "state": "failed" }))
+        .with("provisioner.test:7701/v1/cells/slow", json!({ "name": "slow", "state": "creating" }))
+        .with(
+            "provisioner.test:7701/v1/cells",
+            client::sequence()
+                .push(json!({ "name": "lost", "state": "creating" }))
+                .push(client::response().status(409).json(json!({ "error": "taken" }))),
+        );
+
+    let problems = sync(&provisioner()).await?;
+    let all = problems.join("\n");
+    assert!(all.contains("plane broken's cell failed"), "{all}");
+    assert!(all.contains("plane slow's cell has been starting for 45 minutes"), "{all}");
+    assert!(all.contains("plane refused: the provisioner refused cell refused: HTTP 409"), "{all}");
+    assert!(all.contains("plane refused has waited 45 minutes"), "{all}");
+    assert!(!all.contains("lost"), "{all}");
+    assert_eq!(state("broken").await?.0, "failed");
+    assert_eq!(state("refused").await?.0, "requested");
+    fake.assert_sent(|r| {
+        r.method().as_str() == "POST" && String::from_utf8_lossy(r.body()).contains(r#""name":"lost""#)
+    });
+
+    // A deleted plane isn't followed
+    db::query!("UPDATE planes SET deleted_at = now()").update().await?;
+    let sent = fake.sent().len();
+    assert!(sync(&provisioner()).await?.is_empty());
+    assert_eq!(fake.sent().len(), sent);
+    let _ = app;
+    Ok(())
+}

@@ -36,6 +36,8 @@ pub struct Config {
     pub heartbeats: Heartbeats,
     #[settings(nested)]
     pub onboarding: Onboarding,
+    #[settings(nested)]
+    pub cells: Cells,
 }
 
 /// Routing by hostname: one server answers for the app and the API, and each host serves only its own paths. Set all
@@ -161,6 +163,13 @@ pub struct Heartbeats {
     /// The waitlist prune's token.
     #[env("FLEETLAYER_WAITLIST_PRUNE_HEARTBEAT_TOKEN", secret)]
     pub waitlist_prune_token: Option<String>,
+    /// Hosted planes' cells: asking the provisioner for each plane asked for, and following it until it runs (every
+    /// minute). It fails while a plane waits too long.
+    #[env("FLEETLAYER_CELLS_HEARTBEAT_URL")]
+    pub cells_url: Option<String>,
+    /// The cells job's token.
+    #[env("FLEETLAYER_CELLS_HEARTBEAT_TOKEN", secret)]
+    pub cells_token: Option<String>,
 }
 
 /// Hosted control planes (sc-9535), while they're built.
@@ -171,6 +180,23 @@ pub struct Onboarding {
     /// `/api/ui/orgs/{org}/planes` endpoints. Off, the page and the endpoints aren't there.
     #[env("FLEETLAYER_ONBOARDING", default = false)]
     pub enabled: bool,
+}
+
+/// The cell provisioner (sc-9504, sc-9505), which starts each hosted plane's cell. The app sends it requests signed
+/// with an Ed25519 key it holds alone; the provisioner has only the public key. Unset, a plane asked for stays
+/// `requested`.
+#[derive(Clone, Settings)]
+#[settings(title = "Cells")]
+pub struct Cells {
+    /// The provisioner's address, inside the cluster.
+    #[env("FLEETLAYER_CELLS_URL", example = "http://provisioner.fleetlayer-cells.svc:7701")]
+    pub url: Option<String>,
+    /// The signing key's ID, which the provisioner looks its public key up by (`keyid` in `Fleetlayer-Signature`).
+    #[env("FLEETLAYER_CELLS_KEY_ID", example = "fleetlayer-cloud-1")]
+    pub key_id: Option<String>,
+    /// The Ed25519 signing key: its 32-byte seed, base64.
+    #[env("FLEETLAYER_CELLS_SIGNING_KEY", secret)]
+    pub signing_key: Option<String>,
 }
 
 /// The variables Laravel Rust reads itself. Fleetlayer keeps the framework's names for them.
