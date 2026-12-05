@@ -15,7 +15,7 @@
 //! than the last one applied: Stripe sends events in any order and retries them for days. From VisualCI
 //! (Apache-2.0, changed: hosted plans; no credit packs or automatic reloads).
 
-use hmac::{Hmac, Mac};
+use hmac::{Hmac, KeyInit, Mac};
 use laravel::db;
 use laravel::prelude::*;
 use serde_json::{Value, json};
