@@ -39,7 +39,7 @@ run = [
   "pnpm install --frozen-lockfile",
   "pnpm exec tsc -b",
   "pnpm knip",
-  "pnpm test",
+  "pnpm test --coverage",
   "pnpm build",
 ]
 
