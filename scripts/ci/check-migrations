@@ -1,0 +1,56 @@
+#!/bin/sh
+# The app's migrations, checked before they reach a deployed database. Laravel Rust runs them in name order and records
+# each by name, so:
+# - every name is YYYY_MM_DD_NNNNNN_snake_case.rs, and no two share a timestamp (two branches that each added
+#   2026_12_06_000040 merge cleanly, then the order between them depends on the rest of the name);
+# - against a base commit (default origin/main; CI gives the push's or the pull request's base), every migration the
+#   base has is still there under the same name (a deployed database has applied it by that name), and every new one
+#   sorts after all of them (an earlier one would run after later ones already applied, or never on a database that
+#   thinks it is up to date).
+#
+#   scripts/ci/check-migrations [<base commit>]
+set -eu
+export LC_ALL=C
+cd "$(dirname "$0")/../.."
+dir=app/database/migrations
+base=${1-origin/main}
+pattern='^[0-9]{4}_[0-9]{2}_[0-9]{2}_[0-9]{6}_[a-z0-9_]+\.rs$'
+
+all=$(cd "$dir" && printf '%s\n' *)
+now=$(echo "$all" | grep -E "$pattern" | sort)
+bad=$(echo "$all" | grep -vE "$pattern" || true)
+if [ -n "$bad" ]; then
+  echo "check-migrations: not named YYYY_MM_DD_NNNNNN_snake_case.rs: $bad" >&2
+  exit 1
+fi
+
+dupes=$(echo "$now" | cut -c1-17 | uniq -d)
+if [ -n "$dupes" ]; then
+  for d in $dupes; do
+    echo "check-migrations: $d is used by more than one migration ($(echo "$now" | grep "^$d" | tr '\n' ' ')): give the newer one a later timestamp" >&2
+  done
+  exit 1
+fi
+
+if [ -z "$base" ] || ! git cat-file -e "$base^{commit}" 2>/dev/null; then
+  echo "check-migrations: $(echo "$now" | wc -l) migrations, all named and unique (no base to compare with)."
+  exit 0
+fi
+before=$(git ls-tree --name-only "$base" "$dir/" | xargs -rn1 basename | grep -E "$pattern" | sort || true)
+for f in $before; do
+  if ! echo "$now" | grep -qxF "$f"; then
+    echo "check-migrations: $f is on $base already, so deployed databases may have applied it: never rename or remove it" >&2
+    exit 1
+  fi
+done
+last=$(echo "$before" | tail -1)
+new=0
+for f in $now; do
+  echo "$before" | grep -qxF "$f" && continue
+  new=$((new + 1))
+  if [ -n "$last" ] && ! expr "$f" \> "$last" >/dev/null; then
+    echo "check-migrations: $f is new, but $base already has $last: give it a later timestamp" >&2
+    exit 1
+  fi
+done
+echo "check-migrations: $(echo "$now" | wc -l) migrations, in order, $new new since $base."

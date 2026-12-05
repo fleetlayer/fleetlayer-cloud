@@ -75,9 +75,7 @@ export function UserMenu() {
     if ((e.target as Element).closest('.menu-item')) menu.current?.removeAttribute('open')
   }
   return (
-    // A click handler on the menu itself, delegated: each item inside is a real link or button with its own keyboard
-    // handling, and this only closes the menu after one of them was used.
-    // oxlint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-noninteractive-element-interactions
+    // oxlint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-noninteractive-element-interactions -- delegated: each item inside is a real link or button with its own keyboard handling, and this only closes the menu after one was used
     <details className="menu" ref={menu} onClick={close}>
       <summary aria-label="Account">
         <Avatar name={me.user.name || me.user.email} url={me.user.avatar_url} />

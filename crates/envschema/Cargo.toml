@@ -15,5 +15,8 @@ categories = ["config"]
 # envschema-derive and envschema to crates.io, together with the envschema jobs in .github/workflows/release.yml.
 publish = false
 
+[lints]
+workspace = true
+
 [dependencies]
 envschema-derive = { path = "../envschema-derive", version = "0.1.0" }

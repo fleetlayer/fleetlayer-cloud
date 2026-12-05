@@ -53,9 +53,20 @@ jobs:
           fi
           betterleaks git --no-banner --redact --config .betterleaks.toml --log-opts="$range" .
       - run: hadolint docker/app.Dockerfile
-      - run: shellcheck -S warning scripts/on-dev
-      - run: oxlint -c .oxlintrc.json src
+      - run: shellcheck -S warning scripts/on-dev scripts/ci/check-*
+      - run: oxlint -c .oxlintrc.json --report-unused-disable-directives-severity=error src
         working-directory: frontend
+      - run: scripts/ci/check-suppressions
+      - run: scripts/ci/check-file-length
+      - name: check-migrations
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if [ -n "$BASE" ] && [ "$BASE" != 0000000000000000000000000000000000000000 ]; then
+            scripts/ci/check-migrations "$BASE"
+          else
+            scripts/ci/check-migrations ""
+          fi
       - run: cargo deny --locked check
       - run: cargo shear
 

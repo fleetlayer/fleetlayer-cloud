@@ -19,9 +19,9 @@ pre-commit:
     oxlint:
       root: frontend/
       glob: "*.{ts,tsx,js,mjs}"
-      run: mise x -- oxlint -c .oxlintrc.json {staged_files}
+      run: mise x -- oxlint -c .oxlintrc.json --report-unused-disable-directives-severity=error {staged_files}
     shellcheck:
-      glob: "{*.sh,scripts/on-dev}"
+      glob: "{*.sh,scripts/on-dev,scripts/ci/check-*}"
       run: mise x -- shellcheck -S warning {staged_files}
     typos:
       run: mise x -- typos -w --force-exclude {staged_files}
@@ -37,3 +37,10 @@ pre-commit:
     hadolint:
       glob: "docker/*Dockerfile"
       run: mise x -- hadolint {staged_files}
+    suppressions:
+      run: scripts/ci/check-suppressions
+    file-length:
+      run: scripts/ci/check-file-length
+    migrations:
+      glob: "app/database/migrations/*"
+      run: scripts/ci/check-migrations
