@@ -34,6 +34,8 @@ pub struct Config {
     pub stripe: Stripe,
     #[settings(nested)]
     pub heartbeats: Heartbeats,
+    #[settings(nested)]
+    pub onboarding: Onboarding,
 }
 
 /// Routing by hostname: one server answers for the app and the API, and each host serves only its own paths. Set all
@@ -167,6 +169,16 @@ pub struct Heartbeats {
     pub waitlist_prune_token: Option<String>,
 }
 
+/// Hosted control planes (sc-9535), while they're built.
+#[derive(Clone, Settings)]
+#[settings(title = "Hosted planes")]
+pub struct Onboarding {
+    /// `true` lets an organization's admins ask for a hosted control plane: the app's getting-started page and its
+    /// `/api/ui/orgs/{org}/planes` endpoints. Off, the page and the endpoints aren't there.
+    #[env("FLEETLAYER_ONBOARDING", default = false)]
+    pub enabled: bool,
+}
+
 /// The variables Laravel Rust reads itself. Fleetlayer keeps the framework's names for them.
 const FRAMEWORK: &[Variable] = &[
     Variable::new("APP_ENV", "`production`, `local` or `testing`. The image sets `production`.").default("production"),
@@ -266,6 +278,7 @@ pub fn install(config: &mut laravel::config::Config, env: &laravel::config::Env)
         .set(settings.team.clone())
         .set(settings.stripe.clone())
         .set(settings.heartbeats.clone())
+        .set(settings.onboarding.clone())
         .set(settings);
 }
 

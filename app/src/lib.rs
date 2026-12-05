@@ -14,6 +14,7 @@ pub mod jobs;
 pub mod listeners;
 pub mod models;
 pub mod notify;
+pub mod planes;
 #[path = "../database/seeders/mod.rs"]
 pub mod seeders;
 pub mod testing;

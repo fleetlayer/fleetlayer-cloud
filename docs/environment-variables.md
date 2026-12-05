@@ -88,6 +88,14 @@ Each scheduled job pushes its result to a [Gatus](https://gatus.io) external end
 | `FLEETLAYER_WAITLIST_PRUNE_HEARTBEAT_URL` | string |  | The waitlist's hourly prune: unconfirmed sign-ups after a week, and old rate-limit records. |
 | `FLEETLAYER_WAITLIST_PRUNE_HEARTBEAT_TOKEN` | string |  | Secret. The waitlist prune's token. |
 
+## Hosted planes
+
+Hosted control planes (sc-9535), while they're built.
+
+| Variable | Type | Default | Description |
+| --- | --- | --- | --- |
+| `FLEETLAYER_ONBOARDING` | boolean | `false` | `true` lets an organization's admins ask for a hosted control plane: the app's getting-started page and its `/api/ui/orgs/{org}/planes` endpoints. Off, the page and the endpoints aren't there. |
+
 ## Laravel Rust
 
 The framework reads these itself, under its own names.
