@@ -63,4 +63,15 @@ pub mod fixtures {
     pub async fn member(organization: &Organization, user: &User, role: &str) -> laravel::Result<Membership> {
         create!(Membership { organization_id: organization.id, user_id: user.id, role: role, source: "created" }).await
     }
+
+    /// A new user, named "Someone", who is a `role` member of the organization with id `organization_id`.
+    ///
+    /// # Errors
+    /// On a database error.
+    pub async fn user_in(organization_id: i64, email: &str, role: &str) -> laravel::Result<User> {
+        let user = create!(User { pid: laravel::str::uuid7(), name: "Someone", email: email, staff: false }).await?;
+        create!(Membership { organization_id: organization_id, user_id: user.id, role: role, source: "created" })
+            .await?;
+        Ok(user)
+    }
 }

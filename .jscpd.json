@@ -1,0 +1,10 @@
+{
+  "path": ["app", "crates", "frontend/src", "scripts"],
+  "format": ["rust", "typescript", "tsx", "javascript", "bash", "python"],
+  "ignore": ["**/target/**", "**/node_modules/**", "**/dist/**", "frontend/src/bindings/**"],
+  "gitignore": true,
+  "minLines": 10,
+  "minTokens": 70,
+  "exitCode": 1,
+  "reporters": ["console"]
+}

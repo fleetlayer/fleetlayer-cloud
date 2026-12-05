@@ -99,23 +99,26 @@ pub async fn create(
     )
 }
 
+/// One of the organization's planes, for a member of it: 404 when the id is malformed or names no plane of theirs.
+async fn plane(
+    principal: Result<Principal, laravel::Error>,
+    onboarding: &Onboarding,
+    org: &str,
+    id: &str,
+) -> Result<Value, ApiError> {
+    let user = user(principal)?;
+    let (org_id, _) = membership(&user, org, onboarding).await?;
+    let pid = laravel::str::Uuid::parse_str(id).map_err(|_| ApiError::not_found())?.to_string();
+    planes::planes_json(org_id, Some(&pid)).await?.into_iter().next().ok_or_else(ApiError::not_found)
+}
+
 /// `GET /api/v1/orgs/{org}/planes/{id}`: `{plane}`.
 pub async fn show(
     principal: Result<Principal, laravel::Error>,
     onboarding: laravel::config::Section<Onboarding>,
     Params((org, id)): Params<(String, String)>,
 ) -> Response {
-    answer(
-        async {
-            let user = user(principal)?;
-            let (org_id, _) = membership(&user, &org, &onboarding).await?;
-            let pid = laravel::str::Uuid::parse_str(&id).map_err(|_| ApiError::not_found())?.to_string();
-            let plane =
-                planes::planes_json(org_id, Some(&pid)).await?.into_iter().next().ok_or_else(ApiError::not_found)?;
-            Ok(json!({ "plane": plane }))
-        }
-        .await,
-    )
+    answer(async { Ok(json!({ "plane": plane(principal, &onboarding, &org, &id).await? })) }.await)
 }
 
 /// `DELETE /api/v1/orgs/{org}/planes/{id}`: refused (403 `device_signature_required`) until the gate's device chains
@@ -127,12 +130,7 @@ pub async fn delete(
 ) -> Response {
     answer(
         async {
-            let user = user(principal)?;
-            let (org_id, _) = membership(&user, &org, &onboarding).await?;
-            let pid = laravel::str::Uuid::parse_str(&id).map_err(|_| ApiError::not_found())?.to_string();
-            if planes::planes_json(org_id, Some(&pid)).await?.is_empty() {
-                return Err(ApiError::not_found());
-            }
+            plane(principal, &onboarding, &org, &id).await?;
             Err(ApiError::new(
                 403,
                 "device_signature_required",

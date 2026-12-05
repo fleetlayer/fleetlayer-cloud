@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 
 use super::stripe::{self, Method, catalog, checkout_tax_fields, ensure_customer};
 use super::stripe::{STORAGE_PRICE, plan_for_lookup_key};
-use super::{MAX_STORAGE_PACKS, PLANS, PRICES_DECIDED, STAFF, STORAGE_PACK, TRIAL_DAYS, live_status, plan_by_id};
+use super::{MAX_STORAGE_PACKS, PLANS, PRICES_DECIDED, Plan, STAFF, STORAGE_PACK, TRIAL_DAYS, live_status, plan_by_id};
 use crate::config::HostUrls;
 use crate::config::Stripe;
 use crate::models::User;
@@ -81,6 +81,18 @@ async fn billing_org(user: &User, slug: &str) -> laravel::Result<BillingOrg> {
 }
 
 /// Stripe's secret key, or a 400 when payments aren't set up.
+/// A paid plan (never Staff) to buy or switch to, for an organization the user may bill, once the prices are set.
+async fn paid_plan(user: &User, org: &str, plan: &str, stripe: &Stripe) -> laravel::Result<(Plan, BillingOrg)> {
+    let plan = plan_by_id(plan)
+        .filter(|plan| plan.id != STAFF.id)
+        .ok_or_else(|| laravel::abort_with(400, "the plans are solo, team and company"))?;
+    let org = billing_org(user, org).await?;
+    if !stripe.can_sell() {
+        return Err(laravel::abort_with(400, "the plans' prices aren't set yet"));
+    }
+    Ok((plan, org))
+}
+
 fn key(stripe: &Stripe) -> laravel::Result<&str> {
     stripe
         .secret_key
@@ -134,13 +146,7 @@ pub async fn checkout(
     Valid(p): Valid<CheckoutParams>,
 ) -> laravel::Result<Json<Value>> {
     let key = key(&stripe)?;
-    let plan = plan_by_id(&p.plan)
-        .filter(|plan| plan.id != STAFF.id)
-        .ok_or_else(|| laravel::abort_with(400, "the plans are solo, team and company"))?;
-    let org = billing_org(&user, &org).await?;
-    if !stripe.can_sell() {
-        return Err(laravel::abort_with(400, "the plans' prices aren't set yet"));
-    }
+    let (plan, org) = paid_plan(&user, &org, &p.plan, &stripe).await?;
     if org.plan == STAFF.id {
         return Err(laravel::abort_with(400, "this organization is on the Staff plan"));
     }
@@ -275,13 +281,7 @@ pub async fn switch_plan(
     Valid(p): Valid<SwitchParams>,
 ) -> laravel::Result<Json<Value>> {
     let key = key(&stripe)?;
-    let plan = plan_by_id(&p.plan)
-        .filter(|plan| plan.id != STAFF.id)
-        .ok_or_else(|| laravel::abort_with(400, "the plans are solo, team and company"))?;
-    let org = billing_org(&user, &org).await?;
-    if !stripe.can_sell() {
-        return Err(laravel::abort_with(400, "the plans' prices aren't set yet"));
-    }
+    let (plan, org) = paid_plan(&user, &org, &p.plan, &stripe).await?;
     let (id, sub) = live_subscription(key, &org, true).await?;
     let (item_id, _) = item(&sub, true, "").ok_or_else(|| laravel::Error::msg("the subscription has no plan"))?;
     let price = catalog(key).await?.price(plan.id).ok_or_else(|| laravel::Error::msg("no price"))?.to_string();
