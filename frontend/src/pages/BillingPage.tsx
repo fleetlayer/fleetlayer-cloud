@@ -533,7 +533,9 @@ function Invoices({ org }: { org: string }) {
                 <th>Description</th>
                 <th className="num">Amount</th>
                 <th>Status</th>
-                <th />
+                <th>
+                  <span className="sr-only">Actions</span>
+                </th>
               </tr>
             </thead>
             <tbody>

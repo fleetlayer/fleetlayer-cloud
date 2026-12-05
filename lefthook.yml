@@ -16,6 +16,13 @@ pre-commit:
       glob: "*.{ts,tsx,js,mjs,css}"
       run: mise x -- oxfmt {staged_files}
       stage_fixed: true
+    oxlint:
+      root: frontend/
+      glob: "*.{ts,tsx,js,mjs}"
+      run: mise x -- oxlint -c .oxlintrc.json {staged_files}
+    shellcheck:
+      glob: "{*.sh,scripts/on-dev}"
+      run: mise x -- shellcheck -S warning {staged_files}
     typos:
       run: mise x -- typos -w --force-exclude {staged_files}
       stage_fixed: true
