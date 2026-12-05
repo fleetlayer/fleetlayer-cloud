@@ -18,7 +18,9 @@ use crate::planes::{self, REGIONS};
 fn user(principal: Result<Principal, laravel::Error>) -> Result<User, ApiError> {
     match principal {
         Ok(Principal::User { user, .. }) => Ok(*user),
-        Err(_) => Err(ApiError::unauthorized("a personal access token is required")),
+        Err(e) if e.status() == 401 => Err(ApiError::unauthorized("a personal access token is required")),
+        // The token couldn't be checked (the database): an outage, not a refusal
+        Err(e) => Err(ApiError::server(&e)),
     }
 }
 
@@ -29,7 +31,8 @@ async fn membership(user: &User, org: &str, onboarding: &Onboarding) -> Result<(
     }
     match crate::auth::invitations::org_role(user, org).await {
         Ok((org_id, _, role)) => Ok((org_id, role)),
-        Err(_) => Err(ApiError::not_found()),
+        Err(e) if e.status() == 404 => Err(ApiError::not_found()),
+        Err(e) => Err(ApiError::server(&e)),
     }
 }
 

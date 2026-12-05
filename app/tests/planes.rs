@@ -180,7 +180,13 @@ async fn staff_release_a_held_name(app: Application) -> laravel::Result<()> {
     release(&ada).await.assert_status(404);
     db::query!("UPDATE planes SET state = 'ready'").update().await?;
     release(&sam).await.assert_status(409);
-    db::query!("UPDATE planes SET state = 'requested'").update().await?;
+    // Failed, or asked for at the provisioner: the provisioner holds the name for this plane
+    db::query!("UPDATE planes SET state = 'failed'").update().await?;
+    release(&sam).await.assert_status(409);
+    db::query!("UPDATE planes SET state = 'requested', sent_at = now()").update().await?;
+    release(&sam).await.assert_status(409);
+    app.get("/api/ui/staff/planes").acting_as(&sam).await.assert_json_path("planes.0.releasable", false);
+    db::query!("UPDATE planes SET sent_at = NULL").update().await?;
     release(&sam).await.assert_ok();
     release(&sam).await.assert_status(404);
 
@@ -258,7 +264,11 @@ async fn a_deleted_planes_name_is_free_again(app: Application) -> laravel::Resul
     app.get(format!("/api/ui/orgs/other/planes/{pid}")).acting_as(&eve).await.assert_status(404);
     ask(&eve, "other").await.assert_status(409);
 
-    db::query!("UPDATE planes SET deleted_at = now() WHERE pid = {pid}::uuid").update().await?;
+    // Deleted after its cell was asked for: the name stays held until the cell is gone
+    db::query!("UPDATE planes SET deleted_at = now(), sent_at = now() WHERE pid = {pid}::uuid").update().await?;
+    app.get("/api/ui/plane-names/shared").acting_as(&eve).await.assert_json_path("available", false);
+    ask(&eve, "other").await.assert_status(409);
+    db::query!("UPDATE planes SET sent_at = NULL WHERE pid = {pid}::uuid").update().await?;
     app.get(format!("/api/ui/orgs/acme/planes/{pid}")).acting_as(&ada).await.assert_status(404);
     let page = app.get("/api/ui/orgs/acme/planes").acting_as(&ada).await;
     assert_eq!(page.json()["planes"], json!([]));
@@ -326,6 +336,30 @@ async fn the_customer_api_lists_asks_for_and_shows_planes(app: Application) -> l
     let deleted: Option<bool> =
         db::query!("SELECT deleted_at IS NOT NULL FROM planes WHERE pid = {pid}::uuid").scalar().await?;
     assert_eq!(deleted, Some(false));
+
+    // Another organization's admin sees none of it, by ID either
+    let other = fixtures::organization("other").await?;
+    fixtures::member(&other, &eve, "admin").await?;
+    app.get(format!("/api/v1/orgs/other/planes/{pid}"))
+        .header("authorization", bearer("flc_eve-plane-token"))
+        .await
+        .assert_status(404);
+    app.delete(format!("/api/v1/orgs/other/planes/{pid}"))
+        .header("authorization", bearer("flc_eve-plane-token"))
+        .await
+        .assert_status(404);
+
+    // Lapsed: 402 through the API too
+    let other_id = other.id;
+    db::query!("UPDATE organizations SET trial_ends_at = now() - interval '1 day' WHERE id = {other_id}")
+        .update()
+        .await?;
+    app.post("/api/v1/orgs/other/planes")
+        .header("authorization", bearer("flc_eve-plane-token"))
+        .json(json!({ "name": "other" }))
+        .await
+        .assert_status(402)
+        .assert_json_path("error", "payment_required");
     Ok(())
 }
 

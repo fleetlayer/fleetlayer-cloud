@@ -19,7 +19,8 @@
 //! gate's device chains exist: deleting a plane needs a device's signature, never the login alone (design §2).
 //!
 //! Asking for a plane needs the organization in good standing (in its trial or paid up, `billing::standing`). A deleted
-//! plane's row stays (`deleted_at`), left out of everything here but the staff list, and its name is free again.
+//! plane's row stays (`deleted_at`), left out of everything here but the staff list; its name is free again only if
+//! its cell was never asked for (`sent_at`).
 
 use laravel::auth::Authenticated;
 use laravel::config::Section;
@@ -231,7 +232,7 @@ pub async fn request_plane(
             tx,
             "INSERT INTO planes (pid, organization_id, name, region, created_by) \
              VALUES (gen_random_uuid(), {org_id}, {name}, {region}, {user_id}) \
-             ON CONFLICT (name) WHERE deleted_at IS NULL DO NOTHING RETURNING pid::text"
+             ON CONFLICT (name) WHERE deleted_at IS NULL OR sent_at IS NOT NULL DO NOTHING RETURNING pid::text"
         )
         .scalar()
         .await?;
@@ -281,7 +282,9 @@ pub async fn name_check(
         return Ok(Json(json!({ "available": false, "problem": problem })));
     }
     let taken: Option<i64> =
-        db::query!("SELECT id FROM planes WHERE name = {name} AND deleted_at IS NULL").scalar().await?;
+        db::query!("SELECT id FROM planes WHERE name = {name} AND (deleted_at IS NULL OR sent_at IS NOT NULL)")
+            .scalar()
+            .await?;
     Ok(Json(json!({
         "available": taken.is_none(),
         "problem": taken.map(|_| "that name is taken"),
@@ -379,7 +382,8 @@ pub async fn staff_list(
     let list = db::query!(
         "SELECT p.pid::text AS id, p.name, p.state, o.slug AS org_slug, o.name AS org_name, u.name AS created_by, \
            to_char(p.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS created_at, \
-           to_char(p.deleted_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS deleted_at \
+           to_char(p.deleted_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS deleted_at, \
+           p.sent_at IS NOT NULL AS sent \
          FROM planes p JOIN organizations o ON o.id = p.organization_id LEFT JOIN users u ON u.id = p.created_by \
          ORDER BY p.id DESC LIMIT 500"
     )
@@ -394,7 +398,7 @@ pub async fn staff_list(
             "id": r.try_get::<String>("id")?,
             "address": format!("{name}.{DOMAIN}"),
             "name": name,
-            "releasable": deleted_at.is_none() && releasable(&state),
+            "releasable": deleted_at.is_none() && releasable(&state, r.try_get::<bool>("sent")?),
             "deleted_at": deleted_at,
             "state": state,
             "organization": { "slug": r.try_get::<String>("org_slug")?, "name": r.try_get::<String>("org_name")? },
@@ -406,9 +410,10 @@ pub async fn staff_list(
     Ok(Json(json!({ "planes": list })))
 }
 
-/// A name can be released while nothing runs behind it: asked for, or failed to start.
-fn releasable(state: &str) -> bool {
-    matches!(state, "requested" | "failed")
+/// A name can be released while the provisioner was never asked for its cell: once asked, it holds the name for that
+/// plane, and the cell has to be deleted there first (which comes with deleting planes).
+fn releasable(state: &str, sent: bool) -> bool {
+    state == "requested" && !sent
 }
 
 /// `DELETE /api/ui/staff/planes/{id}` (staff): release a held name: the plane's row goes, so its organization can ask
@@ -425,7 +430,8 @@ pub async fn staff_release(
     let released = db::transaction(async |tx| {
         let row = db::query!(
             tx,
-            "SELECT p.id, p.name, p.state, o.slug FROM planes p JOIN organizations o ON o.id = p.organization_id \
+            "SELECT p.id, p.name, p.state, p.sent_at IS NOT NULL AS sent, o.slug \
+             FROM planes p JOIN organizations o ON o.id = p.organization_id \
              WHERE p.pid = {pid}::uuid AND p.deleted_at IS NULL FOR UPDATE OF p"
         )
         .select_one()
@@ -433,7 +439,7 @@ pub async fn staff_release(
         let Some(row) = row else { return Ok(Err(404)) };
         let (plane_id, name, state, org): (i64, String, String, String) =
             (row.try_get("id")?, row.try_get("name")?, row.try_get("state")?, row.try_get("slug")?);
-        if !releasable(&state) {
+        if !releasable(&state, row.try_get("sent")?) {
             return Ok(Err(409));
         }
         db::query!(tx, "DELETE FROM planes WHERE id = {plane_id}").delete().await?;
@@ -450,9 +456,10 @@ pub async fn staff_release(
     .await?;
     match released {
         Ok(()) => Ok(Json(json!({ "ok": true }))),
-        Err(409) => {
-            Err(laravel::abort_with(409, "it's starting or running: only a name with no plane behind it is released"))
-        }
+        Err(409) => Err(laravel::abort_with(
+            409,
+            "its cell was asked for: only a name the provisioner was never asked about can be released",
+        )),
         Err(code) => Err(laravel::abort(code)),
     }
 }

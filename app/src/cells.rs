@@ -8,8 +8,14 @@
 //!   answer; a different plane for a name in use is a 409.
 //! - `GET /v1/cells/{name}`: `{name, state, address, release, updated_at}`, `state` being `creating`, `ready`,
 //!   `failed`, `suspended` or `deleted`; 404 for a cell it doesn't know.
-//! - Every request is signed with the app's Ed25519 key ([`Provisioner::signature`]); the provisioner holds only the
-//!   public keys, refuses a time more than 300 seconds off and a signature it has seen inside that window.
+//! - Every request is signed with the app's Ed25519 key ([`Provisioner::signature`]), over the time, a nonce, the
+//!   method, the host, the path and the body's SHA-256; the provisioner holds only the public keys, refuses a time more
+//!   than 300 seconds off and a nonce it has seen inside that window.
+//!
+//! A name's cell, once asked for (`planes.sent_at`), stays the provisioner's for that plane: the name stays held even
+//! if the plane is deleted, until the provisioner confirms the cell is gone. A cell the provisioner has lost while it
+//! was starting is asked for again; one it lost after it ran is an alert, never made again, because a new cell would
+//! be a new, empty plane at the old address.
 //!
 //! [`sync`] runs every minute while `FLEETLAYER_CELLS_URL` is set, and its heartbeat (`FLEETLAYER_CELLS_HEARTBEAT_URL`)
 //! fails when the provisioner can't be reached, refuses, reports a cell failed or deleted under a live plane, or a
@@ -39,9 +45,18 @@ pub const CREATING_LIMIT_MINUTES: i64 = 30;
 /// The states a plane's row can take from the provisioner's answer.
 const STATES: &[&str] = &["creating", "ready", "failed", "suspended"];
 
+/// The longest cell address the app records.
+const MAX_ADDRESS: usize = 255;
+
+/// The most of one problem, and of all of them, that goes to the heartbeat (in its URL).
+const MAX_PROBLEM: usize = 200;
+const MAX_PROBLEMS: usize = 2_000;
+
 /// The provisioner, as the settings name it.
 pub struct Provisioner {
     url: String,
+    /// The Host header the requests go with (`host[:port]`), which is signed.
+    host: String,
     key_id: String,
     key: SigningKey,
 }
@@ -54,11 +69,26 @@ pub struct Cell {
 }
 
 impl Cell {
-    fn of(body: &Value) -> laravel::Result<Self> {
-        let state = body["state"]
-            .as_str()
-            .ok_or_else(|| laravel::Error::msg(format!("the provisioner's answer has no state: {body}")))?;
-        Ok(Self { state: state.to_string(), address: body["address"].as_str().map(str::to_string) })
+    /// The cell in the provisioner's answer about cell `name`, checked: the right name, a known state, and an address
+    /// that's a bounded host and port.
+    fn of(name: &str, body: &Value) -> laravel::Result<Self> {
+        if body["name"].as_str() != Some(name) {
+            return Err(laravel::Error::msg(format!("the provisioner answered about another cell than {name}")));
+        }
+        let state = body["state"].as_str().unwrap_or_default();
+        if state != "deleted" && !STATES.contains(&state) {
+            return Err(laravel::Error::msg(format!("the provisioner gave cell {name} an unknown state")));
+        }
+        let address = body["address"].as_str();
+        let valid = |a: &str| {
+            !a.is_empty()
+                && a.len() <= MAX_ADDRESS
+                && a.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"-.:".contains(&b))
+        };
+        if address.is_some_and(|a| !valid(a)) {
+            return Err(laravel::Error::msg(format!("the provisioner gave cell {name} an address that isn't one")));
+        }
+        Ok(Self { state: state.to_string(), address: address.map(str::to_string) })
     }
 }
 
@@ -81,22 +111,33 @@ impl Provisioner {
             .ok_or_else(|| {
                 laravel::Error::msg("FLEETLAYER_CELLS_SIGNING_KEY isn't a 32-byte Ed25519 seed in base64")
             })?;
-        Ok(Some(Self { url: url.trim_end_matches('/').to_string(), key_id, key: SigningKey::from_bytes(&seed) }))
+        let parsed = url::Url::parse(&url)
+            .ok()
+            .filter(|u| u.host_str().is_some())
+            .ok_or_else(|| laravel::Error::msg("FLEETLAYER_CELLS_URL isn't an address"))?;
+        let host = match parsed.port() {
+            Some(port) => format!("{}:{port}", parsed.host_str().unwrap_or_default()),
+            None => parsed.host_str().unwrap_or_default().to_string(),
+        }
+        .to_lowercase();
+        Ok(Some(Self { url: url.trim_end_matches('/').to_string(), host, key_id, key: SigningKey::from_bytes(&seed) }))
     }
 
-    /// The `Fleetlayer-Signature` header for a request: `keyid=…,t=…,sig=…`, the signature (base64url, unpadded) over
-    /// `t`, the method, the path and the body's SHA-256 in hex, one per line.
+    /// The `Fleetlayer-Signature` header for a request: `keyid=…,t=…,n=…,sig=…`, the signature (base64url, unpadded)
+    /// over `t`, the nonce `n`, the method, the host, the path and the body's SHA-256 in hex, one per line.
     #[must_use]
-    pub fn signature(&self, t: i64, method: &str, path: &str, body: &[u8]) -> String {
-        let message = format!("{t}\n{method}\n{path}\n{}", hex::encode(Sha256::digest(body)));
+    pub fn signature(&self, t: i64, nonce: &str, method: &str, path: &str, body: &[u8]) -> String {
+        let message = format!("{t}\n{nonce}\n{method}\n{}\n{path}\n{}", self.host, hex::encode(Sha256::digest(body)));
         let sig = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(self.key.sign(message.as_bytes()).to_bytes());
-        format!("keyid={},t={t},sig={sig}", self.key_id)
+        format!("keyid={},t={t},n={nonce},sig={sig}", self.key_id)
     }
 
     async fn send(&self, method: &str, path: &str, body: Option<&Value>) -> laravel::Result<(u16, Value)> {
         let bytes = body.map(|b| serde_json::to_vec(b).unwrap_or_default()).unwrap_or_default();
         let t = laravel::now().timestamp().as_second();
-        let signature = self.signature(t, method, path, &bytes);
+        // 22 letters and digits: about 130 bits, so each request's signature is its own even in the same second
+        let nonce = laravel::str::random(22);
+        let signature = self.signature(t, &nonce, method, path, &bytes);
         let url = format!("{}{path}", self.url);
         let pending = match method {
             "POST" => client::post(url).body(bytes, "application/json"),
@@ -116,7 +157,7 @@ impl Provisioner {
         if !(200..300).contains(&status) {
             return Err(laravel::Error::msg(format!("the provisioner refused cell {name}: HTTP {status}: {body}")));
         }
-        Cell::of(&body)
+        Cell::of(name, &body)
     }
 
     /// Cell `name`, or `None` when the provisioner doesn't know it.
@@ -127,7 +168,7 @@ impl Provisioner {
         let (status, body) = self.send("GET", &format!("/v1/cells/{name}"), None).await?;
         match status {
             404 => Ok(None),
-            200..300 => Cell::of(&body).map(Some),
+            200..300 => Cell::of(name, &body).map(Some),
             _ => Err(laravel::Error::msg(format!("the provisioner's answer for cell {name}: HTTP {status}: {body}"))),
         }
     }
@@ -135,16 +176,31 @@ impl Provisioner {
 
 #[schedule::tasks]
 fn schedule(schedule: &mut Schedule) {
-    schedule.call(sync_with_heartbeat).name("cells-sync").every_minute().without_overlapping().on_one_runner();
+    // A run killed midway (a deploy) frees the lock after ten minutes, not the default day
+    schedule
+        .call(sync_with_heartbeat)
+        .name("cells-sync")
+        .every_minute()
+        .without_overlapping_for(laravel::time::SignedDuration::from_secs(600))
+        .on_one_runner();
 }
 
 async fn sync_with_heartbeat() -> laravel::Result<()> {
     let config = laravel::config();
-    let Some(provisioner) = Provisioner::from_settings(config.section::<Cells>())? else { return Ok(()) };
+    let provisioner = match Provisioner::from_settings(config.section::<Cells>()) {
+        Ok(Some(provisioner)) => provisioner,
+        Ok(None) => return Ok(()),
+        Err(e) => {
+            // Settings that can't work: say so on the heartbeat, not only by its silence
+            tracing::error!(error = %e, "cells sync");
+            heartbeat::push(heartbeat::Heartbeat::Cells, Err(e.to_string())).await;
+            return Err(e);
+        }
+    };
     let outcome = sync(&provisioner).await;
     let result = match &outcome {
         Ok(problems) if problems.is_empty() => Ok(()),
-        Ok(problems) => Err(problems.join("; ")),
+        Ok(problems) => Err(summary(problems)),
         Err(e) => Err(e.to_string()),
     };
     if let Err(e) = &result {
@@ -152,6 +208,17 @@ async fn sync_with_heartbeat() -> laravel::Result<()> {
     }
     heartbeat::push(heartbeat::Heartbeat::Cells, result).await;
     outcome.map(|_| ())
+}
+
+/// The problems in a line short enough for the heartbeat's URL.
+#[must_use]
+pub fn summary(problems: &[String]) -> String {
+    let cut = |s: &str, max: usize| match s.char_indices().nth(max) {
+        Some((i, _)) => format!("{}…", &s[..i]),
+        None => s.to_string(),
+    };
+    let all = problems.iter().map(|p| cut(p, MAX_PROBLEM)).collect::<Vec<_>>().join("; ");
+    cut(&all, MAX_PROBLEMS)
 }
 
 /// One pass: each plane that isn't deleted is asked for (`requested`) or followed (anything else), and its state and
@@ -174,11 +241,23 @@ pub async fn sync(provisioner: &Provisioner) -> laravel::Result<Vec<String>> {
         let (state, address): (String, Option<String>) = (row.try_get("state")?, row.try_get("address")?);
         let minutes: i64 = row.try_get::<Option<i64>>("minutes")?.unwrap_or(0);
         let cell = if state == "requested" {
+            // Recorded before the request goes, so the name stays held whatever happens to the answer; a plane
+            // deleted or released meanwhile isn't asked for
+            let marked: Option<i64> = db::query!(
+                "UPDATE planes SET sent_at = COALESCE(sent_at, now()) WHERE id = {id} AND deleted_at IS NULL RETURNING id"
+            )
+            .scalar()
+            .await?;
+            if marked.is_none() {
+                continue;
+            }
             provisioner.create(&name, &region, &pid).await.map(Some)
         } else {
             match provisioner.status(&name).await {
-                // It lost the cell (or never made it): ask again, which is safe for the same plane
-                Ok(None) => provisioner.create(&name, &region, &pid).await.map(Some),
+                // Lost while it started: ask again, which is safe for the same plane
+                Ok(None) if state == "creating" => provisioner.create(&name, &region, &pid).await.map(Some),
+                // Lost after it ran: a new cell would be a new, empty plane, so a person decides
+                Ok(None) => Err(laravel::Error::msg(format!("the provisioner has lost the cell (it was {state})"))),
                 other => other,
             }
         };
@@ -193,7 +272,7 @@ pub async fn sync(provisioner: &Provisioner) -> laravel::Result<Vec<String>> {
                 continue;
             }
         };
-        if cell.state == "deleted" || !STATES.contains(&cell.state.as_str()) {
+        if cell.state == "deleted" {
             problems.push(format!("plane {name}: the provisioner says its cell is {}", cell.state));
             continue;
         }

@@ -1,7 +1,7 @@
 //! The cell provisioner's client (sc-9504): signed requests, and the sync that asks for each plane's cell and follows
 //! it until it runs.
 
-use app::cells::{Provisioner, sync};
+use app::cells::{Provisioner, summary, sync};
 use app::config::Cells;
 use app::testing::fixtures;
 use base64::Engine as _;
@@ -25,18 +25,40 @@ fn provisioner() -> Provisioner {
     Provisioner::from_settings(&settings()).expect("valid settings").expect("configured")
 }
 
+/// Whether `header` is a valid signature of a request with this method, path and body, to the provisioner's host.
+fn verifies(header: &str, method: &str, path: &str, body: &[u8]) -> bool {
+    let parts: std::collections::HashMap<&str, &str> = header.split(',').filter_map(|p| p.split_once('=')).collect();
+    let (Some(t), Some(n), Some(sig)) = (parts.get("t"), parts.get("n"), parts.get("sig")) else { return false };
+    let Ok(sig) = base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(sig) else { return false };
+    let Ok(signature) = Signature::from_slice(&sig) else { return false };
+    let message = format!("{t}\n{n}\n{method}\nprovisioner.test:7701\n{path}\n{}", hex::encode(Sha256::digest(body)));
+    parts.get("keyid") == Some(&"cloud-1")
+        && SigningKey::from_bytes(&SEED).verifying_key().verify(message.as_bytes(), &signature).is_ok()
+}
+
 #[test]
 fn requests_are_signed_with_the_key_the_provisioner_knows() {
-    let header = provisioner().signature(1_700_000_000, "POST", "/v1/cells", br#"{"name":"acme"}"#);
-    let parts: std::collections::HashMap<&str, &str> = header.split(',').filter_map(|p| p.split_once('=')).collect();
-    assert_eq!(parts["keyid"], "cloud-1");
-    assert_eq!(parts["t"], "1700000000");
-    let sig = base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(parts["sig"]).expect("base64url");
-    let message = format!("1700000000\nPOST\n/v1/cells\n{}", hex::encode(Sha256::digest(br#"{"name":"acme"}"#)));
-    let public = SigningKey::from_bytes(&SEED).verifying_key();
-    let signature = Signature::from_slice(&sig).expect("64 bytes");
-    public.verify(message.as_bytes(), &signature).expect("it verifies");
-    assert!(public.verify(b"another message", &signature).is_err());
+    let p = provisioner();
+    let header = p.signature(1_700_000_000, "nonce1", "POST", "/v1/cells", br#"{"name":"acme"}"#);
+    assert!(header.starts_with("keyid=cloud-1,t=1700000000,n=nonce1,sig="), "{header}");
+    assert!(verifies(&header, "POST", "/v1/cells", br#"{"name":"acme"}"#));
+    // Anything else changed doesn't verify: the body, the path, the method
+    assert!(!verifies(&header, "POST", "/v1/cells", br#"{"name":"evil"}"#));
+    assert!(!verifies(&header, "POST", "/v1/cells/acme", br#"{"name":"acme"}"#));
+    assert!(!verifies(&header, "GET", "/v1/cells", br#"{"name":"acme"}"#));
+    // Nor another nonce or time
+    assert!(!verifies(&header.replace("n=nonce1", "n=nonce2"), "POST", "/v1/cells", br#"{"name":"acme"}"#));
+    assert!(!verifies(&header.replace("t=1700000000", "t=1700000001"), "POST", "/v1/cells", br#"{"name":"acme"}"#));
+    // The same request again carries another signature, with another nonce
+    assert_ne!(header, p.signature(1_700_000_000, "nonce2", "POST", "/v1/cells", br#"{"name":"acme"}"#));
+}
+
+#[test]
+fn the_heartbeat_gets_problems_short_enough_for_a_url() {
+    let long = vec!["x".repeat(1_000); 50];
+    let line = summary(&long);
+    assert!(line.chars().count() <= 2_001, "{}", line.len());
+    assert!(summary(&["one".into(), "two".into()]) == "one; two");
 }
 
 #[test]
@@ -45,6 +67,7 @@ fn settings_need_the_key_with_the_url() {
     let no_key = Cells { signing_key: None, ..settings() };
     assert!(Provisioner::from_settings(&no_key).is_err());
     let short = Cells { signing_key: Some(base64::engine::general_purpose::STANDARD.encode([1u8; 16])), ..settings() };
+    assert!(Provisioner::from_settings(&Cells { url: Some("not an address".into()), ..settings() }).is_err());
     assert!(Provisioner::from_settings(&short).is_err());
     let no_id = Cells { key_id: Some(" ".into()), ..settings() };
     assert!(Provisioner::from_settings(&no_id).is_err());
@@ -88,13 +111,19 @@ async fn a_plane_is_asked_for_then_followed_until_it_runs(app: Application) -> l
             && r.url().ends_with("/v1/cells")
             && body.contains(&format!(r#""plane":"{pid}""#))
             && body.contains(r#""region":"eu""#)
-            && r.header("fleetlayer-signature").is_some_and(|h| h.starts_with("keyid=cloud-1,t="))
+            && r.header("fleetlayer-signature").is_some_and(|h| verifies(h, "POST", "/v1/cells", r.body()))
     });
+    let sent: Option<bool> = db::query!("SELECT sent_at IS NOT NULL FROM planes WHERE name = 'acme'").scalar().await?;
+    assert_eq!(sent, Some(true), "the name is the provisioner's from the first request");
 
     assert!(sync(&p).await?.is_empty());
     assert_eq!(state("acme").await?, ("creating".into(), None));
     assert!(sync(&p).await?.is_empty());
     assert_eq!(state("acme").await?, ("ready".into(), Some("control.cell-acme.svc:7600".into())));
+    fake.assert_sent(|r| {
+        r.method().as_str() == "GET"
+            && r.header("fleetlayer-signature").is_some_and(|h| verifies(h, "GET", "/v1/cells/acme", b""))
+    });
     let _ = app;
     Ok(())
 }
@@ -105,7 +134,11 @@ async fn problems_fail_the_heartbeat_and_a_lost_cell_is_asked_for_again(app: App
     plane("broken").await?;
     plane("slow").await?;
     plane("refused").await?;
+    plane("gone").await?;
+    plane("odd").await?;
+    plane("bad-address").await?;
     db::query!("UPDATE planes SET state = 'creating' WHERE name IN ('lost', 'broken', 'slow')").update().await?;
+    db::query!("UPDATE planes SET state = 'ready' WHERE name IN ('gone', 'odd', 'bad-address')").update().await?;
     db::query!("UPDATE planes SET updated_at = now() - interval '45 minutes' WHERE name IN ('slow', 'refused')")
         .update()
         .await?;
@@ -113,6 +146,12 @@ async fn problems_fail_the_heartbeat_and_a_lost_cell_is_asked_for_again(app: App
         .with("provisioner.test:7701/v1/cells/lost", client::response().status(404).json(json!({})))
         .with("provisioner.test:7701/v1/cells/broken", json!({ "name": "broken", "state": "failed" }))
         .with("provisioner.test:7701/v1/cells/slow", json!({ "name": "slow", "state": "creating" }))
+        .with("provisioner.test:7701/v1/cells/gone", client::response().status(404).json(json!({})))
+        .with("provisioner.test:7701/v1/cells/odd", json!({ "name": "other", "state": "ready" }))
+        .with(
+            "provisioner.test:7701/v1/cells/bad-address",
+            json!({ "name": "bad-address", "state": "ready", "address": "evil.example/path?x" }),
+        )
         .with(
             "provisioner.test:7701/v1/cells",
             client::sequence()
@@ -126,7 +165,19 @@ async fn problems_fail_the_heartbeat_and_a_lost_cell_is_asked_for_again(app: App
     assert!(all.contains("plane slow's cell has been starting for 45 minutes"), "{all}");
     assert!(all.contains("plane refused: the provisioner refused cell refused: HTTP 409"), "{all}");
     assert!(all.contains("plane refused has waited 45 minutes"), "{all}");
-    assert!(!all.contains("lost"), "{all}");
+    assert!(!all.contains("lost:"), "{all}");
+    // Lost after it ran: an alert, and never made again
+    assert!(all.contains("plane gone: the provisioner has lost the cell (it was ready)"), "{all}");
+    assert!(all.contains("answered about another cell than odd"), "{all}");
+    assert!(all.contains("gave cell bad-address an address that isn't one"), "{all}");
+    assert_eq!(state("bad-address").await?, ("ready".into(), None));
+    assert!(
+        !fake
+            .sent()
+            .iter()
+            .any(|r| r.method().as_str() == "POST" && String::from_utf8_lossy(r.body()).contains("gone")),
+        "a lost running cell isn't asked for again"
+    );
     assert_eq!(state("broken").await?.0, "failed");
     assert_eq!(state("refused").await?.0, "requested");
     fake.assert_sent(|r| {
