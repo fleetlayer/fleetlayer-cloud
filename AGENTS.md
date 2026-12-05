@@ -45,6 +45,9 @@ and the fleetlayer.ai site; this one is private.
   `scripts/ci/file-length-exceptions` and may only shrink; never add a line there or raise a number.
 - No copy-paste: jscpd (`.jscpd.json`) fails on a block of 10 lines and 70 tokens repeated anywhere in the code or
   tests. Move the shared part into a function (test setup into `app::testing::fixtures`) rather than raising the limit.
+- Frontend coverage has a floor (`thresholds` in `frontend/vitest.config.ts`; CI runs `pnpm test --coverage`) just
+  under main's. It counts every source file, tested or not. Raise it when coverage goes up; never lower it to get a
+  change through.
 - A silenced lint says why beside it: `#[expect(<lint>, reason = "…")]` in Rust (Clippy denies `#[allow]`),
   `// oxlint-disable-next-line <rule> -- <reason>` in the frontend (oxlint fails an unused one and `@ts-ignore`),
   `# shellcheck disable=SCnnnn # <reason>` in scripts (`scripts/ci/check-suppressions`). Fix the code first; silence
