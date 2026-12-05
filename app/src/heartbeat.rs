@@ -4,7 +4,45 @@
 
 use laravel::http::client;
 
-use crate::config::Heartbeats;
+use envschema::Settings;
+
+/// Each scheduled job pushes its result to a [Gatus](https://gatus.io) external endpoint, so a run that failed, or no
+/// run at all, alerts. Each pair is the endpoint's URL and its token; a job without a URL pushes nothing.
+#[derive(Clone, Settings)]
+#[settings(title = "Heartbeats")]
+pub struct Heartbeats {
+    /// Email delivery (the worker, every five minutes).
+    #[env("FLEETLAYER_EMAILS_HEARTBEAT_URL")]
+    pub emails_url: Option<String>,
+    /// Email delivery's token.
+    #[env("FLEETLAYER_EMAILS_HEARTBEAT_TOKEN", secret)]
+    pub emails_token: Option<String>,
+    /// Sign-up notices to the team.
+    #[env("FLEETLAYER_SIGNUPS_HEARTBEAT_URL")]
+    pub signups_url: Option<String>,
+    /// Sign-up notices' token.
+    #[env("FLEETLAYER_SIGNUPS_HEARTBEAT_TOKEN", secret)]
+    pub signups_token: Option<String>,
+    /// Pruning expired device sign-ins.
+    #[env("FLEETLAYER_DEVICE_PRUNE_HEARTBEAT_URL")]
+    pub device_prune_url: Option<String>,
+    /// Device sign-in pruning's token.
+    #[env("FLEETLAYER_DEVICE_PRUNE_HEARTBEAT_TOKEN", secret)]
+    pub device_prune_token: Option<String>,
+    /// The waitlist's hourly prune: unconfirmed sign-ups after a week, and old rate-limit records.
+    #[env("FLEETLAYER_WAITLIST_PRUNE_HEARTBEAT_URL")]
+    pub waitlist_prune_url: Option<String>,
+    /// The waitlist prune's token.
+    #[env("FLEETLAYER_WAITLIST_PRUNE_HEARTBEAT_TOKEN", secret)]
+    pub waitlist_prune_token: Option<String>,
+    /// Hosted planes' cells: asking the provisioner for each plane asked for, and following it until it runs (every
+    /// minute). It fails while a plane waits too long.
+    #[env("FLEETLAYER_CELLS_HEARTBEAT_URL")]
+    pub cells_url: Option<String>,
+    /// The cells job's token.
+    #[env("FLEETLAYER_CELLS_HEARTBEAT_TOKEN", secret)]
+    pub cells_token: Option<String>,
+}
 
 /// The jobs that push a heartbeat.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

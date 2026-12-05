@@ -262,6 +262,22 @@ impl StripeSetup {
     }
 }
 
+/// `sentry:test`: send a test event to Sentry, to check a deploy's error reports arrive. Refused when
+/// `FLEETLAYER_SENTRY_DSN` isn't set.
+#[derive(clap::Parser)]
+#[command(name = "sentry:test")]
+pub struct SentryTest;
+
+#[command]
+impl SentryTest {
+    async fn handle(self, console: &mut Console) -> laravel::Result<()> {
+        let id =
+            crate::reporting::capture_test().ok_or_else(|| refuse("Sentry is off: FLEETLAYER_SENTRY_DSN isn't set"))?;
+        console.line(format!("Sent test event {id}: it shows in Sentry within a minute"));
+        Ok(())
+    }
+}
+
 /// `beta:invite --email <address>`: invite an address to the beta while sign-ups are closed, whether or not it's on
 /// the waitlist (the staff waitlist page invites from the list). Running it again sends a fresh link and the old one
 /// stops working. Refused for an address that has an account.

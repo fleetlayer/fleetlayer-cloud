@@ -184,6 +184,15 @@ for on /staff (`GET /api/ui/staff/planes`) and release a name with nothing runni
 (`DELETE /api/ui/staff/planes/{id}`): the row goes, the release is written to `admin_audit`, and the organization can
 ask again. That's enough while sign-up is invite-only.
 
+## Error reports
+
+With `FLEETLAYER_SENTRY_DSN` set, `app/src/reporting.rs` sends Sentry every `ERROR` log event and every panic.
+Laravel Rust logs each failure (a `5xx`, and a handler's panic, which it catches) at `ERROR`, so a tracing layer is
+enough; `WARN` events go along only as breadcrumbs. Sentry starts first in `main`, before the framework wraps its panic
+hook. Nothing personal leaves: request and user data are dropped, every string is scrubbed (email addresses, query
+strings, credentials in URLs, token-shaped runs), fields named after headers, cookies, addresses or secrets are
+removed, and each kind of event is sent at most once a minute per process. No performance tracing.
+
 ## Heartbeats
 
 Every scheduled task pushes its result to its own Gatus external endpoint (`FLEETLAYER_<NAME>_HEARTBEAT_URL` and

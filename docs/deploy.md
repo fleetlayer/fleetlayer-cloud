@@ -50,6 +50,7 @@ Every variable is in [environment-variables.md](environment-variables.md). For p
 | `FLEETLAYER_MAIL_FROM`, `FLEETLAYER_MAIL_REPLY_TO`, `FLEETLAYER_TEAM_EMAIL` | `Fleetlayer <hello@fleetlayer.ai>`, the support address, the team's address for sign-up notices |
 | `FLEETLAYER_STRIPE_SECRET_KEY`, `FLEETLAYER_STRIPE_WEBHOOK_SECRET` | leave unset while only the waitlist runs |
 | `FLEETLAYER_<NAME>_HEARTBEAT_URL`, `_TOKEN` | the Gatus external endpoints (Monitoring, below) |
+| `FLEETLAYER_SENTRY_DSN` | the `docspring/fleetlayer-cloud-server` Sentry project's DSN, for the web, worker and scheduler (Monitoring, below) |
 
 ## Network
 
@@ -59,6 +60,7 @@ Every variable is in [environment-variables.md](environment-variables.md). For p
 - web egress: Postgres, api.github.com and github.com, oauth2.googleapis.com (Google sign-in), api.postmarkapp.com,
   api.stripe.com.
 - worker and scheduler egress: Postgres, api.postmarkapp.com, the Gatus heartbeats.
+- web, worker and scheduler egress: Sentry's ingest host (the DSN's), for error reports.
 
 ## Monitoring
 
@@ -69,6 +71,12 @@ Every variable is in [environment-variables.md](environment-variables.md). For p
 - The scheduled tasks' heartbeats, each a Gatus external endpoint that alerts on a failed run and on a run that
   doesn't come: `EMAILS` (every minute), `SIGNUPS` (every minute), `WAITLIST_PRUNE` (hourly), `DEVICE_PRUNE` (daily).
 - What's deployed: `curl -s https://api.fleetlayer.ai/status` gives the app's `commit`.
+- Errors: Sentry project `docspring/fleetlayer-cloud-server` (`FLEETLAYER_SENTRY_DSN`, `app/src/reporting.rs`) gets
+  every failed request, failed job or task and panic, scrubbed of personal data and secrets, one a minute of each
+  kind per process, tagged with the environment and the release (the commit). Its events reach Fleetlayer's
+  `errors` channel; the session that owns fleetlayer-cloud subscribes with `fleetlayer subscribe errors --subject
+  fleetlayer-cloud-server`. After a deploy that changes reporting, `fleetlayer-cloud sentry:test` in a web pod sends
+  a test event and prints its ID.
 
 ## Commands
 

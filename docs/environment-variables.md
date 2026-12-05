@@ -106,6 +106,14 @@ The cell provisioner (sc-9504, sc-9505), which starts each hosted plane's cell. 
 | `FLEETLAYER_CELLS_KEY_ID` | string |  | The signing key's ID, which the provisioner looks its public key up by (`keyid` in `Fleetlayer-Signature`). Example: `fleetlayer-cloud-1`. |
 | `FLEETLAYER_CELLS_SIGNING_KEY` | string |  | Secret. The Ed25519 signing key: its 32-byte seed, base64. |
 
+## Error reports
+
+Error reports to [Sentry](https://sentry.io): failed requests, failed jobs and tasks, and panics, scrubbed of personal data and secrets, at most one a minute of each kind (`app/src/reporting.rs`). Read at startup, before everything else; `sentry:test` sends a test event.
+
+| Variable | Type | Default | Description |
+| --- | --- | --- | --- |
+| `FLEETLAYER_SENTRY_DSN` | string |  | Secret. The Sentry project's DSN. Unset, nothing is sent. |
+
 ## Laravel Rust
 
 The framework reads these itself, under its own names.
