@@ -37,7 +37,7 @@ jobs:
           fetch-depth: 0
       - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
-          install_args: actionlint zizmor typos betterleaks hadolint cargo-deny shellcheck aqua:oxc-project/oxc/oxlint github:Boshen/cargo-shear node npm:jscpd
+          install_args: actionlint zizmor typos betterleaks hadolint cargo-deny shellcheck aqua:oxc-project/oxc/oxlint github:Boshen/cargo-shear node npm:jscpd github:sbdchd/squawk
       # The list is scripts/ci/checks, which `mise run checks` runs locally too.
       - run: scripts/ci/checks "$BASE"
         env:

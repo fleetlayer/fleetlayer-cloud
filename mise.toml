@@ -16,6 +16,7 @@ shellcheck = "0.11.0"
 trivy = "0.77.0"
 "github:Boshen/cargo-shear" = "1.14.1"
 "npm:jscpd" = "5.4.3"
+"github:sbdchd/squawk" = "2.74.0"
 
 # `mise run ci` runs what CI runs, in parallel: `checks` (no build, seconds), `lint` and `test` (they compile the Rust,
 # so not on a small agent VM: use `scripts/on-dev` there), and `frontend`. Each CI job runs the same commands.
