@@ -3,8 +3,8 @@
 
 use app::billing::usage::{Charged, Refused, charge, spent_this_month};
 use app::models::User;
+use app::testing::fixtures::user_in;
 use laravel::db;
-use laravel::model::create;
 use laravel::testing::prelude::*;
 
 async fn org() -> laravel::Result<i64> {
@@ -15,18 +15,6 @@ async fn org() -> laravel::Result<i64> {
     .scalar()
     .await?
     .expect("an id"))
-}
-
-async fn member(org: i64, email: &str, role: &str) -> laravel::Result<User> {
-    let user = create!(User { pid: laravel::str::uuid7(), name: "Someone", email: email, staff: false }).await?;
-    let id = user.id;
-    db::query!(
-        "INSERT INTO memberships (organization_id, user_id, role, source, created_at, updated_at) \
-         VALUES ({org}, {id}, {role}, 'created', now(), now())"
-    )
-    .insert()
-    .await?;
-    Ok(user)
 }
 
 #[laravel::test]
@@ -64,9 +52,9 @@ async fn charges_stop_at_the_cap_and_count_once(app: Application) -> laravel::Re
 #[laravel::test]
 async fn admins_and_the_billing_owner_set_the_cap(app: Application) -> laravel::Result<()> {
     let org = org().await?;
-    let admin = member(org, "admin@example.com", "admin").await?;
-    let owner = member(org, "owner@example.com", "read").await?;
-    let other = member(org, "other@example.com", "member").await?;
+    let admin = user_in(org, "admin@example.com", "admin").await?;
+    let owner = user_in(org, "owner@example.com", "read").await?;
+    let other = user_in(org, "other@example.com", "member").await?;
     let owner_id = owner.id;
     db::query!("UPDATE organizations SET billing_owner_id = {owner_id} WHERE id = {org}").update().await?;
     let set = |user: &User, cap: serde_json::Value| {

@@ -4,6 +4,7 @@
 
 use app::billing::webhook::verify_signature;
 use app::models::User;
+use app::testing::fixtures::user_in;
 use hmac::{Hmac, KeyInit, Mac};
 use laravel::db;
 use laravel::http::client;
@@ -100,7 +101,7 @@ fn subscription(kind: &str, org: i64, sub: &str, status: &str, plan: &str, creat
 #[laravel::test(app = stripe)]
 async fn subscriptions_set_the_plan_and_older_events_change_nothing(app: Application) -> laravel::Result<()> {
     let org = org().await?;
-    member(org, "admin@example.com", "admin").await?;
+    user_in(org, "admin@example.com", "admin").await?;
     let meta = json!({ "organization_id": org.to_string() });
     // Checkout records the subscription and the plan, but not a status: that's the subscription's own events'
     post(&app, checkout_completed(org, "sub_1", "team", 100)).await.assert_ok();
@@ -231,23 +232,11 @@ fn with_stripe_key() -> Application {
         .create()
 }
 
-async fn member(org: i64, email: &str, role: &str) -> laravel::Result<User> {
-    let user = create!(User { pid: laravel::str::uuid7(), name: "Someone", email: email, staff: false }).await?;
-    let id = user.id;
-    db::query!(
-        "INSERT INTO memberships (organization_id, user_id, role, source, created_at, updated_at) \
-         VALUES ({org}, {id}, {role}, 'created', now(), now())"
-    )
-    .insert()
-    .await?;
-    Ok(user)
-}
-
 #[laravel::test(app = with_stripe_key)]
 async fn admins_and_the_billing_owner_check_out_keeping_the_trial(app: Application) -> laravel::Result<()> {
     let org = org().await?;
-    let admin = member(org, "admin@example.com", "admin").await?;
-    let reader = member(org, "reader@example.com", "member").await?;
+    let admin = user_in(org, "admin@example.com", "admin").await?;
+    let reader = user_in(org, "reader@example.com", "member").await?;
     let outsider =
         create!(User { pid: laravel::str::uuid7(), name: "Out", email: "out@example.com", staff: false }).await?;
     // Every Stripe call answers with an object that has an ID, a URL and an empty list
@@ -310,7 +299,7 @@ async fn placeholder_prices_are_never_sold_with_a_live_key(app: Application) -> 
         return Ok(()); // Real prices are sold with a live key.
     }
     let org = org().await?;
-    let admin = member(org, "admin@example.com", "admin").await?;
+    let admin = user_in(org, "admin@example.com", "admin").await?;
     let stripe = client::fake().with("api.stripe.com/*", json!({ "id": "x", "url": "https://x.test", "data": [] }));
     let plans = app.get("/api/ui/billing/plans").await;
     plans.assert_ok().assert_json_path("stripe_enabled", false).assert_json_path("prices_decided", false);
@@ -328,9 +317,9 @@ async fn placeholder_prices_are_never_sold_with_a_live_key(app: Application) -> 
 #[laravel::test(app = with_stripe_key)]
 async fn the_billing_owner_cancels_renewal_with_the_login_alone(app: Application) -> laravel::Result<()> {
     let org = org().await?;
-    let _admin = member(org, "admin@example.com", "admin").await?;
-    let owner = member(org, "owner@example.com", "read").await?;
-    let other = member(org, "other@example.com", "member").await?;
+    let _admin = user_in(org, "admin@example.com", "admin").await?;
+    let owner = user_in(org, "owner@example.com", "read").await?;
+    let other = user_in(org, "other@example.com", "member").await?;
     let owner_id = owner.id;
     db::query!(
         "UPDATE organizations SET billing_owner_id = {owner_id}, stripe_subscription_id = 'sub_1', \
@@ -472,7 +461,7 @@ fn sub(packs: Option<i64>) -> serde_json::Value {
 #[laravel::test(app = with_stripe_key)]
 async fn storage_packs_and_plan_switches_change_the_subscription(app: Application) -> laravel::Result<()> {
     let org = org().await?;
-    let admin = member(org, "admin@example.com", "admin").await?;
+    let admin = user_in(org, "admin@example.com", "admin").await?;
     db::query!(
         "UPDATE organizations SET stripe_subscription_id = 'sub_1', stripe_customer_id = 'cus_1', \
            subscription_status = 'active', plan = 'team' WHERE id = {org}"
@@ -568,7 +557,7 @@ async fn storage_packs_and_plan_switches_change_the_subscription(app: Applicatio
 #[laravel::test(app = with_stripe_key)]
 async fn a_declined_card_changes_nothing(app: Application) -> laravel::Result<()> {
     let org = org().await?;
-    let admin = member(org, "admin@example.com", "admin").await?;
+    let admin = user_in(org, "admin@example.com", "admin").await?;
     db::query!(
         "UPDATE organizations SET stripe_subscription_id = 'sub_1', subscription_status = 'active', plan = 'team' \
          WHERE id = {org}"
