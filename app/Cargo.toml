@@ -22,6 +22,8 @@ laravel-rust = { version = "=0.1.4", features = ["database-postgres", "minijinja
 # The same axum Laravel Rust runs on, for extractors (auth::Principal)
 axum = "0.8"
 base64 = "0.23"
+# Signing requests to the cell provisioner (cells.rs); the same crate the public repo verifies them with
+ed25519-dalek = "3"
 hex = "0.4"
 hmac = "0.13"
 serde = { version = "1", features = ["derive"] }

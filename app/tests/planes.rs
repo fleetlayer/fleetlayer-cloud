@@ -180,7 +180,13 @@ async fn staff_release_a_held_name(app: Application) -> laravel::Result<()> {
     release(&ada).await.assert_status(404);
     db::query!("UPDATE planes SET state = 'ready'").update().await?;
     release(&sam).await.assert_status(409);
-    db::query!("UPDATE planes SET state = 'requested'").update().await?;
+    // Failed, or asked for at the provisioner: the provisioner holds the name for this plane
+    db::query!("UPDATE planes SET state = 'failed'").update().await?;
+    release(&sam).await.assert_status(409);
+    db::query!("UPDATE planes SET state = 'requested', sent_at = now()").update().await?;
+    release(&sam).await.assert_status(409);
+    app.get("/api/ui/staff/planes").acting_as(&sam).await.assert_json_path("planes.0.releasable", false);
+    db::query!("UPDATE planes SET sent_at = NULL").update().await?;
     release(&sam).await.assert_ok();
     release(&sam).await.assert_status(404);
 
@@ -192,5 +198,177 @@ async fn staff_release_a_held_name(app: Application) -> laravel::Result<()> {
     .await?;
     assert_eq!(audit.as_deref(), Some("google"));
     app.get("/api/ui/orgs/acme/planes").acting_as(&ada).await.assert_ok().assert_json_path("can_create", true);
+    Ok(())
+}
+
+async fn token(user: &User, token: &str) -> laravel::Result<()> {
+    let (id, hash, shown) = (user.id, app::models::token_hash(token), token[..10].to_string());
+    db::query!(
+        "INSERT INTO user_tokens (user_id, name, token_hash, token_prefix, created_at, updated_at) \
+         VALUES ({id}, 'script', {hash}, {shown}, now(), now())"
+    )
+    .insert()
+    .await?;
+    Ok(())
+}
+
+#[laravel::test(app = onboarding)]
+async fn a_lapsed_organization_cant_ask_for_a_plane(app: Application) -> laravel::Result<()> {
+    let ada = user("Ada").await?;
+    let acme = fixtures::organization("acme").await?;
+    fixtures::member(&acme, &ada, "admin").await?;
+    let id = acme.id;
+    db::query!("UPDATE organizations SET trial_ends_at = now() - interval '1 day' WHERE id = {id}").update().await?;
+    let ask = || {
+        app.post("/api/ui/orgs/acme/planes")
+            .acting_as(&ada)
+            .header("sec-fetch-site", "same-origin")
+            .json(json!({ "name": "acme", "region": "eu" }))
+    };
+    let refused = ask().await;
+    refused.assert_status(402);
+    assert!(refused.text().contains("trial is over"), "{}", refused.text());
+    // Paid up again: it goes through
+    db::query!(
+        "UPDATE organizations SET stripe_subscription_id = 'sub_1', subscription_status = 'active', plan = 'solo' \
+         WHERE id = {id}"
+    )
+    .update()
+    .await?;
+    ask().await.assert_ok().assert_json_path("plane.state", "requested");
+    Ok(())
+}
+
+#[laravel::test(app = onboarding)]
+async fn a_deleted_planes_name_is_free_again(app: Application) -> laravel::Result<()> {
+    let ada = user("Ada").await?;
+    let eve = user("Eve").await?;
+    let acme = fixtures::organization("acme").await?;
+    fixtures::member(&acme, &ada, "admin").await?;
+    let other = fixtures::organization("other").await?;
+    fixtures::member(&other, &eve, "admin").await?;
+    let ask = |who: &User, org: &str| {
+        app.post(format!("/api/ui/orgs/{org}/planes"))
+            .acting_as(who)
+            .header("sec-fetch-site", "same-origin")
+            .json(json!({ "name": "shared", "region": "eu" }))
+    };
+    let made = ask(&ada, "acme").await;
+    made.assert_ok();
+    let pid = made.json()["plane"]["id"].as_str().expect("an id").to_string();
+    app.get(format!("/api/ui/orgs/acme/planes/{pid}"))
+        .acting_as(&ada)
+        .await
+        .assert_ok()
+        .assert_json_path("plane.name", "shared");
+    app.get(format!("/api/ui/orgs/other/planes/{pid}")).acting_as(&eve).await.assert_status(404);
+    ask(&eve, "other").await.assert_status(409);
+
+    // Deleted after its cell was asked for: the name stays held until the cell is gone
+    db::query!("UPDATE planes SET deleted_at = now(), sent_at = now() WHERE pid = {pid}::uuid").update().await?;
+    app.get("/api/ui/plane-names/shared").acting_as(&eve).await.assert_json_path("available", false);
+    ask(&eve, "other").await.assert_status(409);
+    db::query!("UPDATE planes SET sent_at = NULL WHERE pid = {pid}::uuid").update().await?;
+    app.get(format!("/api/ui/orgs/acme/planes/{pid}")).acting_as(&ada).await.assert_status(404);
+    let page = app.get("/api/ui/orgs/acme/planes").acting_as(&ada).await;
+    assert_eq!(page.json()["planes"], json!([]));
+    page.assert_json_path("can_create", true);
+    app.get("/api/ui/plane-names/shared").acting_as(&eve).await.assert_json_path("available", true);
+    ask(&eve, "other").await.assert_ok().assert_json_path("plane.name", "shared");
+    Ok(())
+}
+
+#[laravel::test(app = onboarding)]
+async fn the_customer_api_lists_asks_for_and_shows_planes(app: Application) -> laravel::Result<()> {
+    let ada = user("Ada").await?;
+    let bob = user("Bob").await?;
+    let eve = user("Eve").await?;
+    let acme = fixtures::organization("acme").await?;
+    fixtures::member(&acme, &ada, "admin").await?;
+    fixtures::member(&acme, &bob, "member").await?;
+    token(&ada, "flc_ada-plane-token").await?;
+    token(&bob, "flc_bob-plane-token").await?;
+    token(&eve, "flc_eve-plane-token").await?;
+    let bearer = |t: &str| format!("Bearer {t}");
+
+    app.get("/api/v1/orgs/acme/planes").await.assert_status(401);
+    app.get("/api/v1/orgs/acme/planes").header("authorization", bearer("flc_eve-plane-token")).await.assert_status(404);
+    let list = app.get("/api/v1/orgs/acme/planes").header("authorization", bearer("flc_bob-plane-token")).await;
+    list.assert_ok();
+    assert_eq!(list.json()["planes"], json!([]));
+
+    let post = |t: &str, body: serde_json::Value| {
+        app.post("/api/v1/orgs/acme/planes").header("authorization", bearer(t)).json(body)
+    };
+    post("flc_bob-plane-token", json!({ "name": "acme" }))
+        .await
+        .assert_status(403)
+        .assert_json_path("error", "forbidden");
+    post("flc_ada-plane-token", json!({ "name": "acme", "extra": 1 })).await.assert_status(422);
+    post("flc_ada-plane-token", json!({ "name": "-bad" }))
+        .await
+        .assert_status(422)
+        .assert_json_path("error", "invalid");
+    let made = post("flc_ada-plane-token", json!({ "name": "acme" })).await;
+    made.assert_ok()
+        .assert_json_path("plane.state", "requested")
+        .assert_json_path("plane.region", "eu")
+        .assert_json_path("plane.address", "acme.fleetlayer.cloud");
+    post("flc_ada-plane-token", json!({ "name": "acme-2" })).await.assert_status(409);
+
+    let pid = made.json()["plane"]["id"].as_str().expect("an id").to_string();
+    app.get(format!("/api/v1/orgs/acme/planes/{pid}"))
+        .header("authorization", bearer("flc_bob-plane-token"))
+        .await
+        .assert_ok()
+        .assert_json_path("plane.name", "acme");
+    app.get("/api/v1/orgs/acme/planes/not-a-uuid")
+        .header("authorization", bearer("flc_bob-plane-token"))
+        .await
+        .assert_status(404);
+
+    // Deleting needs a device's signature: refused for now, and the plane stays
+    app.delete(format!("/api/v1/orgs/acme/planes/{pid}"))
+        .header("authorization", bearer("flc_ada-plane-token"))
+        .await
+        .assert_status(403)
+        .assert_json_path("error", "device_signature_required");
+    let deleted: Option<bool> =
+        db::query!("SELECT deleted_at IS NOT NULL FROM planes WHERE pid = {pid}::uuid").scalar().await?;
+    assert_eq!(deleted, Some(false));
+
+    // Another organization's admin sees none of it, by ID either
+    let other = fixtures::organization("other").await?;
+    fixtures::member(&other, &eve, "admin").await?;
+    app.get(format!("/api/v1/orgs/other/planes/{pid}"))
+        .header("authorization", bearer("flc_eve-plane-token"))
+        .await
+        .assert_status(404);
+    app.delete(format!("/api/v1/orgs/other/planes/{pid}"))
+        .header("authorization", bearer("flc_eve-plane-token"))
+        .await
+        .assert_status(404);
+
+    // Lapsed: 402 through the API too
+    let other_id = other.id;
+    db::query!("UPDATE organizations SET trial_ends_at = now() - interval '1 day' WHERE id = {other_id}")
+        .update()
+        .await?;
+    app.post("/api/v1/orgs/other/planes")
+        .header("authorization", bearer("flc_eve-plane-token"))
+        .json(json!({ "name": "other" }))
+        .await
+        .assert_status(402)
+        .assert_json_path("error", "payment_required");
+    Ok(())
+}
+
+#[laravel::test]
+async fn the_customer_api_is_off_without_onboarding(app: Application) -> laravel::Result<()> {
+    let ada = user("Ada").await?;
+    let acme = fixtures::organization("acme").await?;
+    fixtures::member(&acme, &ada, "admin").await?;
+    token(&ada, "flc_ada-plane-token").await?;
+    app.get("/api/v1/orgs/acme/planes").header("authorization", "Bearer flc_ada-plane-token").await.assert_status(404);
     Ok(())
 }

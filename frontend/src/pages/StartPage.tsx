@@ -203,6 +203,14 @@ function HostedForm({ org, planes }: { org: string; planes: Planes }) {
       {create.error != null && (
         <div className="field-error" role="alert">
           {errorMessage(create.error)}
+          {create.error instanceof ApiError && create.error.status === 402 && (
+            <>
+              {' '}
+              <Link to="/$org/billing" params={{ org }}>
+                Choose a plan
+              </Link>
+            </>
+          )}
         </div>
       )}
       <div className="form-actions">
