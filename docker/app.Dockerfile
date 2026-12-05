@@ -4,7 +4,7 @@
 # React frontend's build is the image's public/, next to the binary's base path, so the web server serves it and its
 # Content-Security-Policy hashes the very page it serves (app/src/http/security.rs refuses to boot without it).
 
-FROM node:24-trixie-slim@sha256:83079001d4ca6bf276035aa1c7b819b9542fc87a858a4fdc52ccc014bbf92143 AS frontend
+FROM node:25-trixie-slim@sha256:aabbe39553d15ede8a97cc60c9e1a97034ff772afcf696ea42b94e7f5f2ec71b AS frontend
 WORKDIR /src/frontend
 COPY frontend/package.json frontend/package-lock.json* frontend/pnpm-lock.yaml* ./
 RUN corepack enable && (if [ -f pnpm-lock.yaml ]; then pnpm install --frozen-lockfile; else npm ci; fi)
