@@ -5,6 +5,7 @@ import { ApiError, del, get, patch, post, request } from './client'
 import type {
   EmailPreview,
   FailedEmail,
+  Invitation,
   Notifications,
   Token,
   Member,
@@ -15,6 +16,7 @@ import type {
   Providers,
   Signup,
   StaffFeedback,
+  StaffInvitation,
   Waitlist,
 } from './types'
 
@@ -142,6 +144,15 @@ export function useWithdrawInvitation(org: string) {
   })
 }
 
+/** Admins: email a pending invitation again, expired or not; it lasts 7 days from now. */
+export function useResendInvitation(org: string) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (id: string) => post<Invitation>(`${orgPath(org)}/invitations/${enc(id)}/resend`),
+    onSuccess: () => qc.invalidateQueries({ queryKey: keys.org(org) }),
+  })
+}
+
 export function useUpdateMember(org: string) {
   const qc = useQueryClient()
   return useMutation({
@@ -262,6 +273,23 @@ export function useStaffSignups() {
   return useQuery({
     queryKey: ['staff', 'signups'],
     queryFn: () => get<{ signups: Signup[] }>('/api/ui/staff/signups'),
+  })
+}
+
+/** Staff: every open invitation to an organization. */
+export function useStaffInvitations() {
+  return useQuery({
+    queryKey: ['staff', 'invitations'],
+    queryFn: () => get<{ invitations: StaffInvitation[] }>('/api/ui/staff/invitations'),
+  })
+}
+
+/** Staff: revoke an open invitation. */
+export function useRevokeInvitation() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (id: string) => del(`/api/ui/staff/invitations/${enc(id)}`),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['staff', 'invitations'] }),
   })
 }
 

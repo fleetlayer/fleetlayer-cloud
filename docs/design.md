@@ -78,7 +78,9 @@ While sign-ups are closed, someone new gets an account only when they're admitte
   nothing) and shows the sign-in page. The token is kept hashed, works once and for 14 days, and a resend replaces
   it. Tokens ride in the query, never the path, because request logs and traces record paths. A pending invitation also admits its own address without the link.
 - **An organization's invitation** to one of their verified addresses or their GitHub login, so a team in the beta
-  brings its teammates; they still accept it in the app.
+  brings its teammates; they still accept it in the app. It's single-use and lasts 7 days; the organization's admins
+  send it again for a fresh 7 (`POST /api/ui/orgs/{org}/invitations/{id}/resend`, under the daily invitation limits),
+  and `/staff` lists every open one for staff to revoke.
 
 Signing up claims the beta invitation before the account is made, so one invitation makes one account even with its
 link open in two browsers. Joining clears its token (the row stays as the record of who invited whom) and takes
@@ -91,7 +93,7 @@ browser held. Limits: 3 tries for an address in ten minutes and 10 a day, counte
 (so a 429 says nothing about who has an account), and 20 tries an hour per network address (an IPv6 address by its
 /64). Both are counted by HMACs; a try that sends nothing keeps the HMAC of the address, not the address.
 
-The hourly prune (beside the waitlist's, under its heartbeat) deletes invitations a week after they expire, sign-in
+The hourly prune (beside the waitlist's, under its heartbeat) deletes beta and organization invitations a week after they expire, sign-in
 links and tries after a day with their emails, and clears a sent invitation's or link's email body after an hour.
 
 ## Accounts, organizations and billing

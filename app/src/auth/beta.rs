@@ -89,7 +89,7 @@ pub async fn admission(
     }
     let login = github_login.map(str::to_lowercase);
     let invited: Option<i64> = db::query!(
-        "SELECT id FROM invitations WHERE accepted_at IS NULL AND ( \
+        "SELECT id FROM invitations WHERE accepted_at IS NULL AND expires_at > now() AND ( \
            (email IS NOT NULL AND lower(email) IN (SELECT jsonb_array_elements_text({emails}::jsonb))) \
            OR (forge = 'github' AND {login}::text IS NOT NULL AND lower(login) = {login})) LIMIT 1"
     )

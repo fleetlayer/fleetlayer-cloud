@@ -28,7 +28,28 @@ export type Member = {
   billing_owner?: boolean
 }
 
-export type Invitation = { id: string; invitee: string; role: Role; created_at: string }
+/** A pending invitation, for its organization's admins. It lasts 7 days from when it was last sent. */
+export type Invitation = {
+  id: string
+  invitee: string
+  role: Role
+  created_at: string
+  expires_at?: string
+  /** Past `expires_at`: it no longer works until an admin sends it again. */
+  expired?: boolean
+}
+
+/** An open invitation to an organization, for staff (`GET /api/ui/staff/invitations`). */
+export type StaffInvitation = {
+  id: string
+  invitee: string
+  role: Role
+  organization: { slug: string; name: string }
+  invited_by: string | null
+  sends: number
+  created_at: string
+  expires_at: string
+}
 
 export type Plan = {
   id: 'free' | 'team'

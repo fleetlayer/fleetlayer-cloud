@@ -1,7 +1,9 @@
 //! Invitations and members. An admin invites someone by email or GitHub login; the invitation waits for its invitee
 //! to accept or decline it in the app, whether or not they already have an account, so nobody joins an organization,
 //! or shows among its members, without saying so. Admins change members' roles or remove them, and an organization
-//! always keeps an admin. From VisualCI (Apache-2.0, changed: no memberships follow repository permissions).
+//! always keeps an admin. An invitation is single-use and lasts `DAYS` days; its admins can send it again for a fresh
+//! `DAYS`, and staff see every open one and can revoke it (sc-9501: members bring teammates into the beta this way).
+//! From VisualCI (Apache-2.0, changed: no memberships follow repository permissions; invitations expire).
 
 use laravel::auth::Authenticated;
 use laravel::db;
@@ -21,6 +23,9 @@ pub fn routes(route: &mut Router) {
     route.get("/api/ui/orgs/{org}/members", members);
     route.post("/api/ui/orgs/{org}/invitations", invite);
     route.delete("/api/ui/orgs/{org}/invitations/{id}", withdraw);
+    route.post("/api/ui/orgs/{org}/invitations/{id}/resend", resend);
+    route.get("/api/ui/staff/invitations", staff_list);
+    route.delete("/api/ui/staff/invitations/{id}", staff_revoke);
     route.patch("/api/ui/orgs/{org}/members/{id}", update_member);
     route.delete("/api/ui/orgs/{org}/members/{id}", remove_member);
 }
@@ -29,6 +34,9 @@ pub fn routes(route: &mut Router) {
 /// withdrawing and inviting again would otherwise send mail without end, from our own domain.
 pub const DAILY_PER_ORGANIZATION: i64 = 50;
 pub const DAILY_PER_RECIPIENT: i64 = 3;
+
+/// How long an invitation lasts, from when it was last sent.
+pub const DAYS: i32 = 7;
 
 /// Who an invitation is for: an email address, or a login on a forge.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -168,7 +176,7 @@ fn uuid(s: &str) -> laravel::Result<String> {
     laravel::str::Uuid::parse_str(s).map(|u| u.to_string()).map_err(|_| laravel::abort(404))
 }
 
-/// An organization's pending invitations, newest first.
+/// An organization's pending invitations, newest first, expired ones included (its admins can send them again).
 ///
 /// # Errors
 /// On a database error.
@@ -178,7 +186,9 @@ pub async fn pending(org_id: i64) -> laravel::Result<Vec<Value>> {
            'invitee', COALESCE(i.email, '@' || i.login || CASE i.forge WHEN 'github' THEN ' (GitHub)' \
              WHEN 'gitlab' THEN ' (GitLab)' ELSE '' END), \
            'email', i.email, 'forge', i.forge, 'login', i.login, 'role', i.role, \
-           'created_at', to_char(i.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'))::text AS j \
+           'created_at', to_char(i.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), \
+           'expires_at', to_char(i.expires_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), \
+           'expired', i.expires_at <= now())::text AS j \
          FROM invitations i WHERE i.organization_id = {org_id} AND i.accepted_at IS NULL ORDER BY i.id DESC"
     )
     .select()
@@ -220,7 +230,7 @@ pub async fn members(
     Ok(Json(json!({ "members": members_json(org_id, admin).await?, "invitations": invitations })))
 }
 
-/// The pending invitations for a person: recorded for them, or to their verified email, or to one of their logins on
+/// The pending, unexpired invitations for a person: recorded for them, or to their verified email, or to one of their logins on
 /// github.com or gitlab.com. Newest first, each with its organization and who invited them.
 ///
 /// # Errors
@@ -234,7 +244,7 @@ pub async fn pending_for(user: &User) -> laravel::Result<Vec<Value>> {
            'created_at', to_char(i.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'))::text AS j \
          FROM invitations i JOIN organizations o ON o.id = i.organization_id \
          LEFT JOIN users inviter ON inviter.id = i.invited_by \
-         WHERE i.accepted_at IS NULL AND (i.for_user_id = {user_id} \
+         WHERE i.accepted_at IS NULL AND i.expires_at > now() AND (i.for_user_id = {user_id} \
            OR (i.email IS NOT NULL AND lower(i.email) = {email}) \
            OR EXISTS (SELECT 1 FROM identities d WHERE d.user_id = {user_id} AND d.site = '' \
                       AND d.forge = i.forge AND lower(d.login) = lower(i.login))) \
@@ -245,14 +255,14 @@ pub async fn pending_for(user: &User) -> laravel::Result<Vec<Value>> {
     rows.iter().map(|r| json_of(&r.try_get::<String>("j")?)).collect()
 }
 
-/// The pending invitation `pid` when it's for this person: its ID, organization and role. A 404 otherwise.
+/// The pending, unexpired invitation `pid` when it's for this person: its ID, organization and role. A 404 otherwise.
 async fn theirs(user: &User, pid: &str) -> laravel::Result<(i64, i64, Role)> {
     let pid = uuid(pid)?;
     let user_id = user.id;
     let email = user.email_verified_at.is_some().then(|| user.email.to_lowercase());
     let row = db::query!(
         "SELECT i.id, i.organization_id, i.role FROM invitations i \
-         WHERE i.pid = {pid}::uuid AND i.accepted_at IS NULL AND (i.for_user_id = {user_id} \
+         WHERE i.pid = {pid}::uuid AND i.accepted_at IS NULL AND i.expires_at > now() AND (i.for_user_id = {user_id} \
            OR (i.email IS NOT NULL AND lower(i.email) = {email}) \
            OR EXISTS (SELECT 1 FROM identities d WHERE d.user_id = {user_id} AND d.site = '' \
                       AND d.forge = i.forge AND lower(d.login) = lower(i.login)))"
@@ -292,67 +302,115 @@ pub async fn invite(
 }
 
 /// Invite `invitee` (an email address or GitHub login) to organization `org_id` as `role`, sent by `by`, or change
-/// the role of their pending invitation; returns the invitation as the members page and the MCP server show it. The
-/// caller checks that `by` is an admin there. Errors: 422 for an invitee or role it can't read, 429 over a daily
-/// limit (staff aren't limited).
+/// the role of their pending invitation; returns the invitation as the members page and the MCP server show it. An
+/// expired invitation to the same person is sent again, for a fresh `DAYS`. The caller checks that `by` is an admin
+/// there. Errors: 422 for an invitee or role it can't read, 429 over a daily limit (staff aren't limited).
 ///
 /// # Errors
 /// Those, and database errors.
 pub async fn invite_to(org_id: i64, by: &User, invitee: &str, role: &str) -> laravel::Result<Value> {
+    send(org_id, by, invitee, Some(role), false).await
+}
+
+/// Invite, change a pending invitation's role (`role`), or with `again` send a pending one again for a fresh `DAYS`.
+async fn send(org_id: i64, by: &User, invitee: &str, role: Option<&str>, again: bool) -> laravel::Result<Value> {
     let user = by;
-    let role = Role::parse(role).ok_or_else(|| laravel::abort_with(422, "role is admin, member or read"))?;
     let invitee = Invitee::parse(invitee).map_err(|e| laravel::abort_with(422, e))?;
-    let account = invitee.account().await?;
-    let to = address(&invitee, account).await?;
-    if !user.staff
-        && let Err(e) = may_send(org_id, to.as_deref()).await?
-    {
-        return Err(laravel::abort_with(429, e));
-    }
     let (email, forge, login) = match &invitee {
         Invitee::Email(e) => (Some(e.clone()), None, None),
         Invitee::Login(f, l) => (None, Some(f.as_str().to_string()), Some(l.clone())),
     };
-    let (role_name, inviter, pid) = (role.as_str(), user.id, laravel::str::uuid7().to_string());
     let lower_login = login.as_deref().map(str::to_lowercase);
-    let existing: Option<i64> = db::query!(
-        "SELECT id FROM invitations WHERE organization_id = {org_id} AND accepted_at IS NULL \
+    let existing = db::query!(
+        "SELECT id, role, sends, expires_at <= now() AS expired FROM invitations \
+         WHERE organization_id = {org_id} AND accepted_at IS NULL \
          AND ((email IS NOT NULL AND lower(email) = {email}) \
            OR (login IS NOT NULL AND forge = {forge} AND lower(login) = {lower_login}))"
     )
-    .scalar()
+    .select_one()
     .await?;
-    let id: i64 = match existing {
-        Some(id) => {
-            db::query!(
-                "UPDATE invitations SET role = {role_name}, for_user_id = COALESCE({account}, for_user_id), \
-                 updated_at = now() WHERE id = {id}"
-            )
-            .update()
-            .await?;
-            id
-        }
-        None => db::query!(
-            "INSERT INTO invitations (pid, organization_id, email, forge, login, role, invited_by, for_user_id) \
-             VALUES ({pid}::uuid, {org_id}, {email}, {forge}, {login}, {role_name}, {inviter}, {account}) RETURNING id"
-        )
-        .scalar()
-        .await?
-        .ok_or_else(|| laravel::Error::msg("no invitation id"))?,
+    let role = match role.or(existing.as_ref().map(|r| r.try_get::<String>("role")).transpose()?.as_deref()) {
+        Some(r) => Role::parse(r).ok_or_else(|| laravel::abort_with(422, "role is admin, member or read"))?,
+        None => return Err(laravel::abort(404)),
     };
-    if let Some(to) = to {
-        let kind = Kind::Invited { inviter: user.name.clone(), role: role_name.to_string() };
-        notify::queue(&kind, To::Address(to), Some(org_id), &format!("invited:{id}")).await?;
+    let account = invitee.account().await?;
+    let to = address(&invitee, account).await?;
+    // A new email goes out for a new invitation, an expired one, or one sent again; a role change alone sends none.
+    let fresh = match &existing {
+        None => true,
+        Some(r) => again || r.try_get::<bool>("expired")?,
+    };
+    if fresh
+        && !user.staff
+        && let Err(e) = may_send(org_id, to.as_deref()).await?
+    {
+        return Err(laravel::abort_with(429, e));
     }
-    let row = db::query!("SELECT json_build_object('id', i.pid, \
+    let (role_name, inviter, pid, days) = (role.as_str(), user.id, laravel::str::uuid7().to_string(), DAYS);
+    let (id, sends): (i64, i32) = match existing {
+        Some(r) => {
+            let id: i64 = r.try_get("id")?;
+            let row = db::query!(
+                "UPDATE invitations SET role = {role_name}, for_user_id = COALESCE({account}, for_user_id), \
+                 sends = sends + CASE WHEN {fresh} THEN 1 ELSE 0 END, \
+                 invited_by = CASE WHEN {fresh} THEN {inviter} ELSE invited_by END, \
+                 expires_at = CASE WHEN {fresh} THEN now() + make_interval(days => {days}) ELSE expires_at END, \
+                 updated_at = now() WHERE id = {id} RETURNING sends"
+            )
+            .select_one()
+            .await?
+            .ok_or_else(|| laravel::abort(404))?;
+            (id, row.try_get("sends")?)
+        }
+        None => {
+            let row = db::query!(
+                "INSERT INTO invitations (pid, organization_id, email, forge, login, role, invited_by, for_user_id, \
+                   expires_at) \
+                 VALUES ({pid}::uuid, {org_id}, {email}, {forge}, {login}, {role_name}, {inviter}, {account}, \
+                   now() + make_interval(days => {days})) RETURNING id, sends"
+            )
+            .select_one()
+            .await?
+            .ok_or_else(|| laravel::Error::msg("no invitation id"))?;
+            (row.try_get("id")?, row.try_get("sends")?)
+        }
+    };
+    if fresh && let Some(to) = to {
+        let kind = Kind::Invited { inviter: user.name.clone(), role: role_name.to_string() };
+        notify::queue(&kind, To::Address(to), Some(org_id), &format!("invited:{id}:{sends}")).await?;
+    }
+    let row = db::query!(
+        "SELECT json_build_object('id', i.pid, \
            'invitee', COALESCE(i.email, '@' || i.login || CASE i.forge WHEN 'github' THEN ' (GitHub)' \
              WHEN 'gitlab' THEN ' (GitLab)' ELSE '' END), \
            'email', i.email, 'forge', i.forge, 'login', i.login, 'role', i.role, \
-           'created_at', to_char(i.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'))::text AS j FROM invitations i WHERE i.id = {id}")
-        .select_one()
-        .await?
-        .ok_or_else(|| laravel::abort(404))?;
+           'created_at', to_char(i.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), \
+           'expires_at', to_char(i.expires_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), \
+           'expired', i.expires_at <= now())::text AS j FROM invitations i WHERE i.id = {id}"
+    )
+    .select_one()
+    .await?
+    .ok_or_else(|| laravel::abort(404))?;
     json_of(&row.try_get::<String>("j")?)
+}
+
+/// `POST /api/ui/orgs/{org}/invitations/{id}/resend` (admins): email a pending invitation again, expired or not; it
+/// lasts `DAYS` from now. The daily limits apply.
+pub async fn resend(
+    Authenticated(user): Authenticated<User>,
+    Params((org, id)): Params<(String, String)>,
+) -> laravel::Result<Json<Value>> {
+    let (org_id, _) = admin_org(&user, &org, "send invitations").await?;
+    let pid = uuid(&id)?;
+    let row = db::query!(
+        "SELECT COALESCE(email, login) AS invitee FROM invitations \
+         WHERE pid = {pid}::uuid AND organization_id = {org_id} AND accepted_at IS NULL"
+    )
+    .select_one()
+    .await?
+    .ok_or_else(|| laravel::abort(404))?;
+    let invitee: String = row.try_get("invitee")?;
+    Ok(Json(send(org_id, &user, &invitee, None, true).await?))
 }
 
 /// `POST /api/ui/invitations/{id}/accept`: join with its role, or keep a higher one already held (an invitation
@@ -364,11 +422,14 @@ pub async fn accept(
     let (invitation, org_id, role) = theirs(&user, &id).await?;
     let (user_id, role_name) = (user.id, role.as_str());
     let joined = db::transaction(async |tx| {
-        // Still pending? Withdrawn meanwhile, or accepted by a double click: nothing to do.
-        let pending: Option<i64> =
-            db::query!(tx, "SELECT id FROM invitations WHERE id = {invitation} AND accepted_at IS NULL FOR UPDATE")
-                .scalar()
-                .await?;
+        // Still pending? Withdrawn, expired or revoked meanwhile, or accepted by a double click: nothing to do.
+        let pending: Option<i64> = db::query!(
+            tx,
+            "SELECT id FROM invitations WHERE id = {invitation} AND accepted_at IS NULL AND expires_at > now() \
+             FOR UPDATE"
+        )
+        .scalar()
+        .await?;
         if pending.is_none() {
             return Ok(None);
         }
@@ -443,6 +504,65 @@ pub async fn withdraw(
     .delete()
     .await?;
     Ok(Json(json!({ "ok": true })))
+}
+
+/// `GET /api/ui/staff/invitations` (staff): every invitation to an organization that's still open (pending and
+/// unexpired), newest first, with its organization and who sent it.
+pub async fn staff_list(Authenticated(user): Authenticated<User>) -> laravel::Result<Json<Value>> {
+    if !user.staff {
+        return Err(laravel::abort(404));
+    }
+    let rows = db::query!(
+        "SELECT json_build_object('id', i.pid, \
+           'invitee', COALESCE(i.email, '@' || i.login || CASE i.forge WHEN 'github' THEN ' (GitHub)' \
+             WHEN 'gitlab' THEN ' (GitLab)' ELSE '' END), \
+           'role', i.role, 'organization', json_build_object('slug', o.slug, 'name', o.name), \
+           'invited_by', inviter.name, 'sends', i.sends, \
+           'created_at', to_char(i.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), \
+           'expires_at', to_char(i.expires_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'))::text AS j \
+         FROM invitations i JOIN organizations o ON o.id = i.organization_id \
+         LEFT JOIN users inviter ON inviter.id = i.invited_by \
+         WHERE i.accepted_at IS NULL AND i.expires_at > now() ORDER BY i.id DESC LIMIT 500"
+    )
+    .select()
+    .await?;
+    let list: Vec<Value> = rows.iter().map(|r| json_of(&r.try_get::<String>("j")?)).collect::<laravel::Result<_>>()?;
+    Ok(Json(json!({ "invitations": list })))
+}
+
+/// `DELETE /api/ui/staff/invitations/{id}` (staff): revoke an open invitation, as if its admin had withdrawn it.
+pub async fn staff_revoke(
+    Authenticated(user): Authenticated<User>,
+    Params(id): Params<String>,
+) -> laravel::Result<Json<Value>> {
+    if !user.staff {
+        return Err(laravel::abort(404));
+    }
+    let pid = uuid(&id)?;
+    let gone = db::query!("DELETE FROM invitations WHERE pid = {pid}::uuid AND accepted_at IS NULL").delete().await?;
+    if gone == 0 {
+        return Err(laravel::abort(404));
+    }
+    Ok(Json(json!({ "ok": true })))
+}
+
+/// Hourly, with the waitlist's prune: invitations nobody accepted go a week after they expire, with their emails.
+///
+/// # Errors
+/// On a database error.
+pub async fn prune() -> laravel::Result<u64> {
+    let gone: Vec<i64> = db::query!(
+        "DELETE FROM invitations WHERE accepted_at IS NULL AND expires_at < now() - interval '7 days' RETURNING id"
+    )
+    .select_as::<i64>()
+    .await?;
+    for id in &gone {
+        let (key, prefix) = (format!("invited:{id}"), format!("invited:{id}:%"));
+        db::query!("DELETE FROM emails WHERE kind = 'invited' AND (dedupe_key = {key} OR dedupe_key LIKE {prefix})")
+            .delete()
+            .await?;
+    }
+    Ok(gone.len() as u64)
 }
 
 /// The membership of user `pid` in an organization the person administers: its organization and user IDs.

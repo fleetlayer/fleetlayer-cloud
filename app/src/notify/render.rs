@@ -323,8 +323,9 @@ pub fn render(kind: &Kind, about: &About<'_>) -> Rendered {
             format!("{inviter} invited you to {org} on Fleetlayer"),
             vec![format!(
                 "{inviter} invited you to join {org} on Fleetlayer as {}. Sign in with this email address, or with GitHub, \
-                 and accept it there.",
-                article(role)
+                 and accept it there within {} days.",
+                article(role),
+                crate::auth::invitations::DAYS
             )],
             ("See the invitation".into(), about.app_url.to_string()),
         ),

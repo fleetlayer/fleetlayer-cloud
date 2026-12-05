@@ -462,12 +462,15 @@ pub struct Pruned {
     pub emails_cleared: u64,
     pub invites: crate::auth::beta::Pruned,
     pub sign_in_links: crate::auth::email_login::Pruned,
+    /// Organization invitations nobody accepted, a week after they expired.
+    pub org_invitations: u64,
 }
 
 /// The hourly prune (with its heartbeat, `console`): addresses nobody confirmed within [`UNCONFIRMED_DAYS`] go, and
 /// their emails; rate-limit records go after a day; a sent confirmation's links are cleared from the outbox an hour
 /// after it went. Beta invitations and sign-in links are pruned in the same run ([`crate::auth::beta::prune`],
-/// [`crate::auth::email_login::prune`]), under the same heartbeat.
+/// [`crate::auth::email_login::prune`]), and so are expired organization invitations
+/// ([`crate::auth::invitations::prune`]), under the same heartbeat.
 ///
 /// # Errors
 /// On a database error.
@@ -493,7 +496,8 @@ pub async fn prune() -> laravel::Result<Pruned> {
     .await?;
     let invites = crate::auth::beta::prune().await?;
     let sign_in_links = crate::auth::email_login::prune().await?;
-    Ok(Pruned { unconfirmed: stale.len() as u64, attempts, emails_cleared, invites, sign_in_links })
+    let org_invitations = crate::auth::invitations::prune().await?;
+    Ok(Pruned { unconfirmed: stale.len() as u64, attempts, emails_cleared, invites, sign_in_links, org_invitations })
 }
 
 /// The waitlist, newest first, as staff see it.
