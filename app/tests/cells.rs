@@ -192,3 +192,87 @@ async fn problems_fail_the_heartbeat_and_a_lost_cell_is_asked_for_again(app: App
     let _ = app;
     Ok(())
 }
+
+#[laravel::test]
+async fn how_far_the_owner_has_set_the_plane_up_is_recorded(app: Application) -> laravel::Result<()> {
+    plane("acme").await?;
+    db::query!("UPDATE planes SET state = 'ready', address = 'control.cell-acme.svc:7600'").update().await?;
+    let id = format!("fp_{}", "a".repeat(26));
+    let other = format!("fp_{}", "b".repeat(26));
+    let ready = |extra: serde_json::Value| {
+        let mut body = json!({ "name": "acme", "state": "ready", "address": "control.cell-acme.svc:7600" });
+        body.as_object_mut().expect("an object").extend(extra.as_object().expect("an object").clone());
+        body
+    };
+    let _fake = client::fake().with(
+        "provisioner.test:7701/v1/cells/acme",
+        client::sequence()
+            .push(ready(json!({ "plane_id": null, "waiting_for": "owner", "plane_root": false })))
+            .push(ready(json!({ "plane_id": id, "waiting_for": null, "plane_root": true })))
+            .push(ready(json!({ "plane_id": other, "waiting_for": null, "plane_root": true })))
+            .push(ready(json!({ "plane_id": "not-an-id", "plane_root": true }))),
+    );
+    let setup = || async {
+        let row = db::query!("SELECT plane_id, waiting_for_owner, has_root FROM planes WHERE name = 'acme'")
+            .select_one()
+            .await?
+            .expect("the plane");
+        Ok::<_, laravel::Error>((
+            row.try_get::<Option<String>>("plane_id")?,
+            row.try_get::<bool>("waiting_for_owner")?,
+            row.try_get::<bool>("has_root")?,
+        ))
+    };
+    let p = provisioner();
+
+    assert!(sync(&p).await?.is_empty());
+    assert_eq!(setup().await?, (None, true, false));
+    assert!(sync(&p).await?.is_empty());
+    assert_eq!(setup().await?, (Some(id.clone()), false, true));
+    // Another ID at the same address would be another plane: an alert, and the recorded one stays
+    let problems = sync(&p).await?.join("\n");
+    assert!(problems.contains("another plane ID than the one recorded"), "{problems}");
+    assert_eq!(setup().await?.0, Some(id.clone()));
+    let problems = sync(&p).await?.join("\n");
+    assert!(problems.contains("a plane ID that isn't one"), "{problems}");
+    assert_eq!(setup().await?.0, Some(id));
+    let _ = app;
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_setup_code_is_asked_for_and_checked(app: Application) -> laravel::Result<()> {
+    use app::cells::SetupCode;
+    let code = format!("frs_{}", "a".repeat(32));
+    let fake = client::fake()
+        .with(
+            "provisioner.test:7701/v1/cells/acme/setup-code",
+            client::sequence()
+                .push(json!({ "setup_code": code }))
+                .push(client::response().status(409).json(json!({ "error": "set up" })))
+                .push(json!({ "setup_code": "something else" })),
+        )
+        .with("provisioner.test:7701/v1/cells/gone/setup-code", client::response().status(404).json(json!({})));
+    let p = provisioner();
+    assert_eq!(p.setup_code("acme").await?, SetupCode::New(code));
+    fake.assert_sent(|r| {
+        r.method().as_str() == "POST"
+            && r.header("fleetlayer-signature")
+                .is_some_and(|h| verifies(h, "POST", "/v1/cells/acme/setup-code", r.body()))
+    });
+    assert_eq!(p.setup_code("acme").await?, SetupCode::SetUp);
+    assert!(p.setup_code("acme").await.is_err(), "an answer that isn't a setup code");
+    assert_eq!(p.setup_code("gone").await?, SetupCode::Unknown);
+    let _ = app;
+    Ok(())
+}
+
+#[laravel::test]
+async fn the_cells_settings_are_read_from_the_whole_config(app: Application) -> laravel::Result<()> {
+    // The sync job and the setup-code route read them there: `Cells` is no section of its own, and reading it as one
+    // panicked
+    let config = laravel::config();
+    assert!(config.section::<app::config::Config>().cells.url.is_none());
+    let _ = app;
+    Ok(())
+}

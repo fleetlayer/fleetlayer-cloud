@@ -22,6 +22,7 @@ const plane: Plane = {
   region: 'eu',
   state: 'requested',
   created_at: '2026-12-06T09:00:00Z',
+  setup: { plane_id: null, waiting_for_owner: false, has_root: false },
 }
 const base: Planes = {
   planes: [],

@@ -10,6 +10,9 @@
 //! - `PUT /api/ui/orgs/{org}/plane-choice`: an admin says the organization runs its own plane (or no longer does), so
 //!   the app stops (or starts again) offering to set up a hosted one.
 //! - `GET /api/ui/orgs/{org}/planes/{id}`: one plane, for a member.
+//! - `POST /api/ui/orgs/{org}/planes/{id}/setup-code`: an admin gets a new setup code for a running plane its owner
+//!   hasn't set up yet, to give the Fleetlayer app with the plane's address. Each replaces the one before, and the app
+//!   never stores it (`crate::plane_setup`).
 //! - `GET /api/ui/staff/planes` and `DELETE /api/ui/staff/planes/{id}`: staff see every plane asked for and release a
 //!   name someone holds without a running plane behind it, recorded in `admin_audit`. While sign-up is invite-only
 //!   that, with the reserved names, is how a squatted name is handled.
@@ -36,6 +39,7 @@ pub fn routes(route: &mut Router) {
     route.get("/api/ui/orgs/{org}/planes", list);
     route.post("/api/ui/orgs/{org}/planes", create);
     route.get("/api/ui/orgs/{org}/planes/{id}", show);
+    route.post("/api/ui/orgs/{org}/planes/{id}/setup-code", crate::plane_setup::setup_code);
     route.get("/api/ui/plane-names/{name}", name_check);
     route.put("/api/ui/orgs/{org}/plane-choice", choose);
     route.get("/api/ui/staff/planes", staff_list);
@@ -134,7 +138,7 @@ fn enabled(onboarding: &Onboarding) -> laravel::Result<()> {
 /// The organization's planes that aren't deleted, oldest first; with `pid`, only that one.
 pub(crate) async fn planes_json(org_id: i64, pid: Option<&str>) -> laravel::Result<Vec<Value>> {
     db::query!(
-        "SELECT pid::text AS id, name, region, state, \
+        "SELECT pid::text AS id, name, region, state, plane_id, waiting_for_owner, has_root, \
            to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS created_at \
          FROM planes WHERE organization_id = {org_id} AND deleted_at IS NULL \
            AND ({pid}::text IS NULL OR pid::text = {pid}) ORDER BY id"
@@ -151,6 +155,11 @@ pub(crate) async fn planes_json(org_id: i64, pid: Option<&str>) -> laravel::Resu
             "region": r.try_get::<String>("region")?,
             "state": r.try_get::<String>("state")?,
             "created_at": r.try_get::<String>("created_at")?,
+            "setup": {
+                "plane_id": r.try_get::<Option<String>>("plane_id")?,
+                "waiting_for_owner": r.try_get::<bool>("waiting_for_owner")?,
+                "has_root": r.try_get::<bool>("has_root")?,
+            },
         }))
     })
     .collect()
