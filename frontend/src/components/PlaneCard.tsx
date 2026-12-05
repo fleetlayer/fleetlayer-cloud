@@ -63,8 +63,9 @@ function SetUp({ plane, org, isAdmin }: { plane: Plane; org?: string; isAdmin: b
   return (
     <div className="plane-setup">
       <p>
-        It’s running. Set it up from the Fleetlayer app on your phone or Mac: add the plane by its address, and enter a
-        setup code from here when the app asks. Whoever enters the code first sets the plane up, so keep it to yourself.
+        It’s running. Set it up from the Fleetlayer phone app: open this plane’s address there, then Settings, then
+        Plane root, and enter a setup code from here. Whoever enters the code first sets the plane up, so keep it to
+        yourself.
       </p>
       {code ? (
         <>

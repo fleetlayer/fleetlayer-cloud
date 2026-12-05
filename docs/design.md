@@ -170,7 +170,7 @@ keyid=…,t=…,n=…,sig=…` over the time, a nonce, the method, the host, the
 holds only the public key, refuses a time more than 300 seconds off and a nonce it has already seen. Unset, planes stay `requested`.
 
 **The owner sets the plane up** (sc-9504, with the cells side's sc-9507). A running cell's plane has no keys until its
-owner's Fleetlayer app sets it up around the owner's recovery key, with a setup code. The `cells` job records how far
+owner's Fleetlayer phone app (Settings, then Plane root) sets it up around the owner's recovery key, with a setup code. The `cells` job records how far
 that has gone from each `GET` (`planes.plane_id`, `waiting_for_owner`, `has_root`; a plane ID is checked for shape,
 and another one than recorded is an alert, never written, since it would be another plane at the same address). The
 plane's card shows the ID, for the owner to compare with the one the app shows. The setup code is never stored: the one
