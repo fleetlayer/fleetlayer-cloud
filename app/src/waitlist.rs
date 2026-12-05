@@ -20,7 +20,7 @@
 
 use std::fmt::Write as _;
 
-use hmac::{Hmac, Mac};
+use hmac::{Hmac, KeyInit, Mac};
 use laravel::auth::{Auth, Authenticated};
 use laravel::db;
 use laravel::http::{Next, Request, Response, middleware};
