@@ -78,6 +78,7 @@ pub fn configure() -> ApplicationBuilder {
         })
         .with_commands(|commands, _| {
             commands.add::<console::staff::UserCreate>();
+            commands.add::<console::staff::BetaInvite>();
             commands.add::<console::staff::UserSetStaff>();
             commands.add::<console::staff::OrgAddMember>();
             commands.add::<console::staff::OrgSetPlan>();

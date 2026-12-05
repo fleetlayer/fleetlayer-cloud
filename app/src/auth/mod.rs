@@ -7,7 +7,9 @@
 //!
 //! Nobody found: `401`.
 
+pub mod beta;
 pub mod device;
+pub mod email_login;
 pub mod invitations;
 pub mod me;
 pub mod memberships;
@@ -182,6 +184,8 @@ pub fn routes(route: &mut laravel::prelude::Router) {
     me::routes(route);
     device::routes(route);
     staff::routes(route);
+    beta::routes(route);
+    email_login::routes(route);
     route.get("/auth/{forge}", sign_in::start);
     route.get("/auth/{forge}/callback", sign_in::callback);
     route.get("/auth/session", sign_in::session);

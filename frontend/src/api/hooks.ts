@@ -41,6 +41,15 @@ export function useStaffWaitlist() {
   return useQuery({ queryKey: ['staff', 'waitlist'], queryFn: () => get<Waitlist>('/api/ui/staff/waitlist') })
 }
 
+/** Staff: invite a confirmed waitlist address to the beta, or send it a fresh link. */
+export function useInviteFromWaitlist() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (id: string) => post<{ email: string; expires_at: string }>(`/api/ui/staff/waitlist/${enc(id)}/invite`),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['staff', 'waitlist'] }),
+  })
+}
+
 /** The signed-in user, or null when signed out (401). */
 export function useMe() {
   return useQuery({

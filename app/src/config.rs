@@ -201,6 +201,12 @@ const FRAMEWORK: &[Variable] = &[
     Variable::new("GITHUB_CLIENT_ID", "The GitHub OAuth app's client ID, for signing in with GitHub.")
         .required_in_production(),
     Variable::new("GITHUB_CLIENT_SECRET", "The GitHub OAuth app's client secret.").secret().required_in_production(),
+    Variable::new(
+        "GOOGLE_CLIENT_ID",
+        "The Google OAuth client's ID, for signing in with Google (callback `/auth/google/callback`). Without it and \
+         its secret, the sign-in page offers GitHub and the emailed link only.",
+    ),
+    Variable::new("GOOGLE_CLIENT_SECRET", "The Google OAuth client's secret.").secret(),
 ];
 
 /// Variables only development machines and the test suite read. Never set them in production.

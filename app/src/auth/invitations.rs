@@ -186,7 +186,8 @@ pub async fn pending(org_id: i64) -> laravel::Result<Vec<Value>> {
     rows.iter().map(|r| json_of(&r.try_get::<String>("j")?)).collect()
 }
 
-/// An organization's members, admins first then by name, with their forge logins; emails only for its admins.
+/// An organization's members, admins first then by name, with their GitHub logins (a Google identity's login is its
+/// address, so it's left out); emails only for its admins.
 ///
 /// # Errors
 /// On a database error.
@@ -194,9 +195,9 @@ pub async fn members_json(org_id: i64, with_emails: bool) -> laravel::Result<Vec
     let rows = db::query!(
         "SELECT json_build_object('id', u.pid, 'name', u.name, \
            'email', CASE WHEN {with_emails} THEN u.email END, 'avatar_url', u.avatar_url, \
-           'login', (SELECT login FROM identities WHERE user_id = u.id ORDER BY id LIMIT 1), \
+           'login', (SELECT login FROM identities WHERE user_id = u.id AND forge = 'github' ORDER BY id LIMIT 1), \
            'identities', COALESCE((SELECT json_agg(json_build_object('forge', forge, 'login', login) ORDER BY id) \
-              FROM identities WHERE user_id = u.id), '[]'::json), \
+              FROM identities WHERE user_id = u.id AND forge = 'github'), '[]'::json), \
            'role', m.role, 'source', m.source, \
            'since', to_char(m.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'))::text AS j \
          FROM memberships m JOIN users u ON u.id = m.user_id WHERE m.organization_id = {org_id} \

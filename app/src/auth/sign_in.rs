@@ -1,11 +1,12 @@
-//! Signing in with GitHub: `GET /auth/github?return_to=…` starts it, `GET /auth/github/callback` finishes it,
-//! `POST /auth/logout` ends the session. Starting from VisualCI's (Apache-2.0, changed: GitHub only, no repository
-//! sync, and closed sign-ups send people to the email waitlist).
+//! Signing in with Google or GitHub: `GET /auth/{google,github}?return_to=…` starts it, `GET /auth/…/callback`
+//! finishes it, `POST /auth/logout` ends the session. A link by email is the third way ([`super::email_login`]).
+//! Starting from VisualCI's (Apache-2.0, changed: GitHub and Google only, no repository sync, and closed sign-ups send
+//! people who aren't invited to the email waitlist).
 //!
-//! The callback finds the person by their GitHub identity, else an account with one of their verified email
-//! addresses, else makes an account: or, with sign-ups closed (`FLEETLAYER_WAITLIST=true`), adds their verified address
-//! to the waitlist ([`crate::waitlist`]) and shows its page instead. A new account fires [`SignedUp`] (which gives it
-//! its own organization).
+//! The callback finds the person by their provider identity, else an account with one of their verified email
+//! addresses, else makes an account. With sign-ups closed (`FLEETLAYER_WAITLIST=true`), a new account needs an
+//! invitation ([`super::beta`]); without one, their verified address joins the waitlist ([`crate::waitlist`]) and they
+//! see its page instead. A new account fires [`SignedUp`] (which gives it its own organization).
 
 use laravel::auth::Auth;
 use laravel::auth::social::{self, Provider};
@@ -38,12 +39,13 @@ pub struct StartQuery {
 fn provider(forge: &str) -> laravel::Result<Provider> {
     match ForgeKind::parse(forge) {
         Some(ForgeKind::Github) => Ok(Provider::GITHUB),
+        Some(ForgeKind::Google) => Ok(Provider::GOOGLE),
         None => Err(laravel::abort(404)),
     }
 }
 
 /// A path on this site to return to, never another site's URL.
-fn safe_return(to: &str) -> Option<String> {
+pub(crate) fn safe_return(to: &str) -> Option<String> {
     // Control characters are refused: browsers strip a tab or newline from a Location, so `/\t/evil.com` would
     // become `//evil.com`, another site.
     (to.starts_with('/')
@@ -91,22 +93,59 @@ fn intended_page(url: &str, hosts: &crate::config::HostUrls) -> Option<String> {
     safe_return(&path)
 }
 
+#[laravel::query]
+pub struct LoginQuery {
+    return_to: Option<String>,
+}
+
 /// `GET /login`: where a page that needs a signed-in person sends someone who isn't (sign-in returns to the page they
 /// were sent from).
 #[laravel::auth::page(login)]
-pub async fn login_page(social: laravel::config::Section<Social>) -> laravel::http::Response {
-    let github = if forges(&social).contains(&"github") {
-        "<p><a href=\"/auth/github\">Sign in with GitHub</a></p>"
-    } else {
-        "<p>Sign-in isn't set up here.</p>"
-    };
-    let head = "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" \
-                content=\"width=device-width, initial-scale=1\"><title>Sign in · Fleetlayer</title><style>body{font:16px/1.5 \
-                system-ui,sans-serif;margin:0;min-height:100vh;display:grid;place-items:center;padding:16px;color:#1a1a1a;\
-                background:#fff}@media (prefers-color-scheme:dark){body{color:#eee;background:#111}a{color:#9cf}}\
-                p{margin:0 0 8px}</style></head><body><main>";
-    let page = format!("{head}{github}</main></body></html>");
-    laravel::http::Response::new(laravel::view::Html::raw(page))
+pub async fn login_page(
+    session: Session,
+    social: laravel::config::Section<Social>,
+    Query(q): Query<LoginQuery>,
+) -> laravel::http::Response {
+    if let Some(to) = q.return_to.as_deref().and_then(safe_return) {
+        session.put(RETURN_TO, to);
+    }
+    sign_in_page(&session, &social, "Sign in", "Sign in to Fleetlayer, or have a link emailed to you.", None)
+}
+
+/// The sign-in page: a button for each provider that's set up, and the form that emails a link. `intro` is HTML;
+/// `email` fills in the form.
+pub(crate) fn sign_in_page(
+    session: &Session,
+    social: &Social,
+    title: &str,
+    intro: &str,
+    email: Option<&str>,
+) -> laravel::http::Response {
+    use crate::waitlist::escape;
+    let buttons: String = forges(social)
+        .into_iter()
+        .filter_map(ForgeKind::parse)
+        .map(|f| format!("<a class=\"btn btn-wide\" href=\"/auth/{}\">Continue with {}</a>", f.as_str(), f.label()))
+        .collect();
+    let return_to: Option<String> = session.get(RETURN_TO);
+    let body = format!(
+        "<h1>{title}</h1><p class=\"lead\">{intro}</p>\
+         <div class=\"providers\">{buttons}</div>\
+         <form method=\"post\" action=\"/auth/email\" class=\"form\">\
+           <input type=\"hidden\" name=\"_token\" value=\"{csrf}\">\
+           <input type=\"hidden\" name=\"return_to\" value=\"{return_to}\">\
+           <label for=\"email\">Email</label>\
+           <input id=\"email\" name=\"email\" type=\"email\" autocomplete=\"email\" required maxlength=\"254\" \
+             value=\"{email}\">\
+           <button type=\"submit\" class=\"btn btn-quiet\">Email me a sign-in link</button>\
+         </form>\
+         <p class=\"muted\">Hosted Fleetlayer is invite-only for now. No invitation? <a href=\"/\">Join the waitlist</a>.</p>",
+        title = escape(title),
+        csrf = escape(&session.token()),
+        return_to = escape(return_to.as_deref().unwrap_or_default()),
+        email = escape(email.unwrap_or_default()),
+    );
+    crate::waitlist::html_page(title, &body)
 }
 
 /// `GET /auth/{forge}`: off to the forge.
@@ -142,13 +181,30 @@ pub async fn callback(
         }
         Err(e) => return Err(e.into()),
     };
-    let sign_in = forge::github::sign_in(&profile).await?;
+    let sign_in = match ForgeKind::parse(&forge) {
+        Some(ForgeKind::Google) => forge::google::sign_in(&profile),
+        _ => forge::github::sign_in(&profile).await?,
+    };
 
+    let mut admission = None;
     if sign_ups.closed() && is_new_person(&sign_in.identity).await? {
-        return crate::waitlist::from_sign_in(&sign_in.identity, &session).await;
+        // Claimed before the account is made, so one invitation makes one account
+        admission = super::beta::claim(super::beta::admits(&sign_in.identity, &session).await?).await?;
+        if admission.is_none() {
+            return crate::waitlist::from_sign_in(&sign_in.identity, &session).await;
+        }
     }
-    let (user, created) = user_for_sign_in(&sign_in.identity).await?;
+    let (user, created) = match user_for_sign_in(&sign_in.identity).await {
+        Ok(found) => found,
+        Err(e) => {
+            super::beta::release(admission).await?;
+            return Err(e);
+        }
+    };
     if created {
+        if let Some(admission) = admission {
+            super::beta::admitted(user.id, admission, Some(&session)).await?;
+        }
         SignedUp { user_id: user.id, via: "web".to_string() }.dispatch().await?;
     }
     auth.login(&user).await?;
@@ -223,10 +279,10 @@ pub async fn session(
 }
 
 /// The providers a person can sign in with here: those whose OAuth application has both its ID and its secret
-/// (`GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET`, which the framework's social login reads).
+/// (`GOOGLE_CLIENT_ID` and `_SECRET`, `GITHUB_CLIENT_ID` and `_SECRET`, which the framework's social login reads).
 #[must_use]
 pub fn forges(social: &Social) -> Vec<&'static str> {
-    ["github"].into_iter().filter(|forge| social.client(forge).is_some()).collect()
+    ["google", "github"].into_iter().filter(|forge| social.client(forge).is_some()).collect()
 }
 
 /// `GET /auth/providers`: the sign-in buttons the web app shows.
@@ -234,7 +290,8 @@ pub async fn providers(
     social: laravel::config::Section<Social>,
     dev: laravel::config::Section<DevLogin>,
 ) -> Json<serde_json::Value> {
-    Json(serde_json::json!({ "forges": forges(&social), "dev_login": dev.allowed() }))
+    // `email`: the sign-in link by email, always offered
+    Json(serde_json::json!({ "forges": forges(&social), "email": true, "dev_login": dev.allowed() }))
 }
 
 /// Whether `env` is a development one (`local` or `testing`), where the development sign-in may run.
@@ -296,18 +353,7 @@ pub async fn dev_login(
         Some(user) => user,
         None => {
             let name = email.split('@').next().unwrap_or("dev").to_string();
-            let user = create!(User {
-                pid: laravel::str::uuid7(),
-                name: name,
-                email: email.clone(),
-                email_verified_at: Some(laravel::now()),
-                staff: false,
-            })
-            .await?;
-            let user_id = user.id;
-            db::query!("UPDATE users SET heard_about_pending = true WHERE id = {user_id}").update().await?;
-            SignedUp { user_id, via: "dev".to_string() }.dispatch().await?;
-            user
+            create_user(&name, &email, true, None, "dev").await?
         }
     };
     auth.login(&user).await?;
@@ -422,18 +468,51 @@ async fn new_user(id: &Identity) -> laravel::Result<User> {
         .first()
         .cloned()
         .unwrap_or_else(|| format!("{}+{}@users.noreply.{}.fleetlayer.ai", id.id, id.login, id.forge.as_str()));
-    let verified = (!id.trusted_emails().is_empty()).then(laravel::now);
+    let name = id.name.clone().unwrap_or_else(|| id.login.clone());
+    let user =
+        new_account(&name, &email, !id.trusted_emails().is_empty(), id.avatar_url.clone(), id.forge.as_str()).await?;
+    Ok(user)
+}
+
+/// A new account, and for anything but a provider's sign-in (whose callback fires it after recording the identity)
+/// its [`SignedUp`]: the email link's (`via` `email`) and the development sign-in's (`dev`).
+///
+/// # Errors
+/// On a database error.
+pub(crate) async fn create_user(
+    name: &str,
+    email: &str,
+    verified: bool,
+    avatar_url: Option<String>,
+    via: &str,
+) -> laravel::Result<User> {
+    let user = new_account(name, email, verified, avatar_url, via).await?;
+    SignedUp { user_id: user.id, via: if via == "dev" { "dev" } else { "web" }.to_string() }.dispatch().await?;
+    Ok(user)
+}
+
+/// The row of a new account, asked once how they heard about Fleetlayer. `signup_via` records how they signed up
+/// (`github`, `google`, `email`, `dev`) for the team's sign-up notice.
+async fn new_account(
+    name: &str,
+    email: &str,
+    verified: bool,
+    avatar_url: Option<String>,
+    signup_via: &str,
+) -> laravel::Result<User> {
     let user = create!(User {
         pid: laravel::str::uuid7(),
-        name: id.name.clone().unwrap_or_else(|| id.login.clone()),
-        email: email,
-        email_verified_at: verified,
-        avatar_url: id.avatar_url.clone(),
+        name: name.to_string(),
+        email: email.to_string(),
+        email_verified_at: verified.then(laravel::now),
+        avatar_url: avatar_url,
         staff: false,
     })
     .await?;
     // "How did you hear about Fleetlayer?" is asked once, after sign-up; the team's email waits for it
     let user_id = user.id;
-    db::query!("UPDATE users SET heard_about_pending = true WHERE id = {user_id}").update().await?;
+    db::query!("UPDATE users SET heard_about_pending = true, signup_via = {signup_via} WHERE id = {user_id}")
+        .update()
+        .await?;
     Ok(user)
 }

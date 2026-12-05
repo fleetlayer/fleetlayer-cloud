@@ -1,22 +1,27 @@
-//! GitHub sign-in: who someone is, as GitHub says. Starting from Fleetlayer's forge module (Apache-2.0, changed: only
-//! the sign-in identity is kept; GitLab, repositories, the GitHub App and its webhooks are gone).
+//! Sign-in providers: who someone is, as GitHub or Google says. Starting from Fleetlayer's forge module (Apache-2.0,
+//! changed: only the sign-in identity is kept; GitLab, repositories, the GitHub App and its webhooks are gone; Google
+//! is new).
 
 pub mod github;
+pub mod google;
 
-/// A sign-in provider's name as stored (`identities.forge`). GitHub is the only one today; another provider is a new
-/// variant.
+/// A sign-in provider's name as stored (`identities.forge`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ForgeKind {
     Github,
+    /// Google accounts, by their permanent `sub`; `identities.login` holds the account's address, which only its
+    /// owner and staff see.
+    Google,
 }
 
 impl ForgeKind {
-    pub const ALL: [Self; 1] = [Self::Github];
+    pub const ALL: [Self; 2] = [Self::Github, Self::Google];
 
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Github => "github",
+            Self::Google => "google",
         }
     }
 
@@ -30,6 +35,7 @@ impl ForgeKind {
     pub const fn label(self) -> &'static str {
         match self {
             Self::Github => "GitHub",
+            Self::Google => "Google",
         }
     }
 }
@@ -69,18 +75,19 @@ pub fn check_github(config: &laravel::config::Config) -> laravel::Result<()> {
     )))
 }
 
-/// Someone who signed in with GitHub.
+/// Someone who signed in with a provider.
 #[derive(Debug, Clone)]
 pub struct Identity {
     pub forge: ForgeKind,
-    /// GitHub's permanent user ID.
+    /// The provider's permanent user ID.
     pub id: String,
+    /// The GitHub login, or the Google account's address.
     pub login: String,
     pub name: Option<String>,
     pub avatar_url: Option<String>,
     /// Verified addresses, primary first, lowercased.
     pub verified_emails: Vec<String>,
-    /// Where the account lives: '' for github.com.
+    /// Where the account lives: '' for github.com and Google.
     pub site: String,
 }
 
