@@ -57,7 +57,7 @@ pub fn routes(route: &mut Router) {
 }
 
 /// `GET /`: the waitlist for someone signed out, the app for someone signed in.
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "an axum handler takes one argument per extractor")]
 pub async fn home(
     auth: Auth<User>,
     session: Session,

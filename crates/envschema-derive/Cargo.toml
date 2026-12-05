@@ -15,6 +15,9 @@ categories = ["config"]
 # envschema-derive and envschema to crates.io, together with the envschema jobs in .github/workflows/release.yml.
 publish = false
 
+[lints]
+workspace = true
+
 [lib]
 proc-macro = true
 

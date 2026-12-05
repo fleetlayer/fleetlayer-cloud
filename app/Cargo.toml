@@ -8,6 +8,9 @@ rust-version = "1.99"
 license = "Apache-2.0"
 publish = false
 
+[lints]
+workspace = true
+
 # Laravel Rust's convention: the library is `app`.
 [lib]
 name = "app"

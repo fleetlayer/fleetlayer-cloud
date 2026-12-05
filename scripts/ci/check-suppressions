@@ -1,0 +1,27 @@
+#!/bin/sh
+# Every silenced lint says why, next to the silence, so a reviewer can judge it and nobody silences one to get past CI:
+# - oxlint (and eslint) disable comments end in `-- <reason>`;
+# - ShellCheck directives are followed by `# <reason>` on the same line.
+# Rust needs no script: the workspace lints deny #[allow] and require `#[expect(<lint>, reason = "…")]`. oxlint itself
+# fails on unused disable comments (--report-unused-disable-directives-severity=error) and on @ts-ignore and
+# @ts-nocheck (typescript/ban-ts-comment, which also wants a reason after @ts-expect-error).
+#
+#   scripts/ci/check-suppressions
+set -eu
+cd "$(dirname "$0")/../.."
+status=0
+
+bad=$(git grep -n -E '(oxlint|eslint)-disable' -- '*.ts' '*.tsx' '*.js' '*.mjs' | grep -v -E '(oxlint|eslint)-disable[-a-z]* .*-- *[^ ]' || true)
+if [ -n "$bad" ]; then
+  echo "check-suppressions: these disable comments give no reason; end each with \`-- <why the rule is wrong here>\`:" >&2
+  echo "$bad" >&2
+  status=1
+fi
+
+bad=$(git grep -n -E '#[[:space:]]*shellcheck[[:space:]]+disable=' -- '*.sh' 'scripts/' | grep -v -E 'shellcheck[[:space:]]+disable=[^[:space:]]+[[:space:]]+#[[:space:]]*[^[:space:]]' || true)
+if [ -n "$bad" ]; then
+  echo "check-suppressions: these ShellCheck directives give no reason; follow each with \`# <why>\` on the same line:" >&2
+  echo "$bad" >&2
+  status=1
+fi
+exit $status

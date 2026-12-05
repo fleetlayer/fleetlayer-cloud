@@ -9,6 +9,12 @@ edition = "2024"
 license = "Apache-2.0"
 repository = "https://github.com/fleetlayer/fleetlayer-cloud"
 
+# A lint is silenced only with `#[expect(<lint>, reason = "<why>")]`: the reason is written down, and an expectation
+# that stops matching fails the build, so stale suppressions can't pile up.
+[workspace.lints.clippy]
+allow_attributes = "deny"
+allow_attributes_without_reason = "deny"
+
 [workspace.dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

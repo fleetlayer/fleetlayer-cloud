@@ -35,6 +35,16 @@ and the fleetlayer.ai site; this one is private.
 - On main, the image job scans the pushed image with Trivy (fixable HIGH or CRITICAL fails it, so nothing deploys).
   The runtime stage runs `apt-get upgrade`, so a Debian fix lands without waiting for a new base image. No build
   provenance: GitHub stores attestations for private repositories only on Enterprise Cloud.
+- Files stay short enough to read whole: code up to 500 lines, tests up to 1,000 (`scripts/ci/check-file-length`).
+  Split a file that reaches its cap. The files that were already longer are listed in
+  `scripts/ci/file-length-exceptions` and may only shrink; never add a line there or raise a number.
+- A silenced lint says why beside it: `#[expect(<lint>, reason = "…")]` in Rust (Clippy denies `#[allow]`),
+  `// oxlint-disable-next-line <rule> -- <reason>` in the frontend (oxlint fails an unused one and `@ts-ignore`),
+  `# shellcheck disable=SCnnnn # <reason>` in scripts (`scripts/ci/check-suppressions`). Fix the code first; silence
+  a lint only when the rule is wrong for that line.
+- Migrations (`app/database/migrations/`) are named `YYYY_MM_DD_NNNNNN_name.rs`. `scripts/ci/check-migrations`
+  fails a duplicate timestamp, a renamed or removed migration that main already has, and a new one that sorts before
+  main's newest: after a rebase, give yours a later timestamp.
 - An ignore needs its reason beside it: `deny.toml`'s advisory ignores (and a date to revisit), `.betterleaks.toml`
   for placeholder values, `.betterleaksignore` only for findings already in history, `_typos.toml` for words misspelt
   on purpose, `.hadolint.yaml` for rules that don't fit, `.trivyignore.yaml` with an expiry of six months at most.
