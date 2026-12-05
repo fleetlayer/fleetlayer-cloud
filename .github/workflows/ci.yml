@@ -38,38 +38,10 @@ jobs:
       - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
           install_args: actionlint zizmor typos betterleaks hadolint cargo-deny shellcheck aqua:oxc-project/oxc/oxlint github:Boshen/cargo-shear node npm:jscpd
-      - run: actionlint
-      - run: zizmor --offline --min-severity medium .github/workflows
-      - run: typos
-      - name: betterleaks
+      # The list is scripts/ci/checks, which `mise run checks` runs locally too.
+      - run: scripts/ci/checks "$BASE"
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
-        run: |
-          # The new commits only; the whole history is clean (.betterleaksignore lists its placeholders).
-          if [ -n "$BASE" ] && [ "$BASE" != 0000000000000000000000000000000000000000 ] && git cat-file -e "$BASE^{commit}" 2>/dev/null; then
-            range="$BASE..HEAD"
-          else
-            range="HEAD"
-          fi
-          betterleaks git --no-banner --redact --config .betterleaks.toml --log-opts="$range" .
-      - run: hadolint docker/app.Dockerfile
-      - run: shellcheck -S warning scripts/on-dev scripts/ci/check-*
-      - run: oxlint -c .oxlintrc.json --report-unused-disable-directives-severity=error src
-        working-directory: frontend
-      - run: scripts/ci/check-suppressions
-      - run: scripts/ci/check-file-length
-      - run: jscpd
-      - name: check-migrations
-        env:
-          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
-        run: |
-          if [ -n "$BASE" ] && [ "$BASE" != 0000000000000000000000000000000000000000 ]; then
-            scripts/ci/check-migrations "$BASE"
-          else
-            scripts/ci/check-migrations ""
-          fi
-      - run: cargo deny --locked check
-      - run: cargo shear
 
   lint:
     runs-on: ${{ fromJSON(vars.CI_RUNNER || '"ubuntu-latest"') }}

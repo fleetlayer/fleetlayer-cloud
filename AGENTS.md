@@ -22,6 +22,9 @@ and the fleetlayer.ai site; this one is private.
   starts its own Postgres in Docker.
 - `docs/environment-variables.md` and `app/.env.example` are generated from `app/src/config.rs`: after changing a
   setting, run app/'s tests with `FLEETLAYER_GOLDEN_UPDATE=1` and commit both. CI fails when they differ.
+- **One command for CI:** `mise run ci` runs every CI job's commands before the image (`mise tasks` lists them).
+  `mise run checks` is the fast part, with no build. The checks job's list is `scripts/ci/checks` alone; a new check
+  goes there, and in lefthook.yml when it's quick enough for every commit.
 - **Hooks and checks.** After cloning or making a worktree, run `mise install && lefthook install`. The pre-commit
   hook formats Rust (rustfmt) and the frontend (oxfmt, `frontend/.oxfmtrc.json`) and fixes spelling (typos), restaging
   what it changes; CI never checks formatting. It also runs what CI's `checks` job runs: Betterleaks on the staged
