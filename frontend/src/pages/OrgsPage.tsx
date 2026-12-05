@@ -5,6 +5,7 @@ import { useCreateOrg, useMe } from '../api/hooks'
 import { CreateForm } from '../components/CreateForm'
 import { HeardAboutCard } from '../components/HeardAboutCard'
 import { Button } from '../components/ui'
+import { billingLabel } from '../lib/billing'
 import { appHost } from '../lib/hosts'
 
 export function OrgsPage() {
@@ -44,7 +45,7 @@ export function OrgsPage() {
                   <span className="mono muted">{o.slug}</span>
                 </span>
                 <span className="muted">{o.role}</span>
-                <span className="muted">{o.usage.plan.name}</span>
+                <span className="muted">{billingLabel(o.billing)}</span>
                 <CaretRightIcon size={16} className="row-caret" aria-hidden />
               </Link>
             </li>

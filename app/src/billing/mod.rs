@@ -1,62 +1,145 @@
-//! Billing: the plans and the credit pack (the catalogue), Stripe's settings, and its routes and webhook. The credit
-//! ledger (balances, spending, usage) is `domain::credits`.
+//! Billing for hosted Fleetlayer (sc-9503, design/hosted.md §7): the plans, each organization's trial, and where it
+//! stands. Stripe's settings, routes and webhook are below. From VisualCI (Apache-2.0, changed: plans for hosted
+//! Fleetlayer with a trial and no free plan, in place of credits and credit packs).
+//!
+//! - **Plans:** Solo, Team and Company, each a monthly Stripe subscription; Staff is DocSpring's own, never offered.
+//!   Their prices aren't decided yet (Nathan's, decision 14): until [`PRICES_DECIDED`], the amounts here are
+//!   placeholders, shown and sold only in Stripe's test mode, and Checkout refuses with a live key.
+//! - **Trial:** an organization starts with a trial ending [`TRIAL_DAYS`] after its creator signed up, with no card.
+//!   It's the person's trial, not each organization's: one made later shares the same end, so making organizations
+//!   doesn't make trials. Subscribing during it starts the subscription with the trial's remaining days, so nothing
+//!   is charged before it ends. Renting a hosted machine always needs a card (design §10).
+//! - **Stopping charges:** the billing owner (or an admin) cancels renewal with the account's login alone, even with
+//!   every device key lost (design §2); anything destructive needs a device signature (sc-9504).
 
-/// A prepaid credit pack, used after the month's allowance. Pack credits don't expire.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
-pub struct CreditPack {
-    pub credits: i64,
-    pub price_cents: i64,
-    /// An automatic reload buys a pack when the credits left (allowance and packs) fall below this.
-    pub reload_below: i64,
-}
+use laravel::time::Timestamp;
+use serde_json::{Value, json};
 
-/// Most automatic reloads an organization can allow in a month.
-pub const MAX_AUTO_RELOAD_PACKS: i32 = 50;
-
-/// One pack: 500,000 credits for $15, as today.
-pub const CREDIT_PACK: CreditPack = CreditPack { credits: 500_000, price_cents: 1_500, reload_below: 100_000 };
+use crate::models::Organization;
 
 pub mod routes;
 pub mod stripe;
 pub mod webhook;
 
-/// A plan. Builds use credits: 1 per snapshot checked, 5 per text diff, 10 per image diff and 20 per PDF page drawn.
+/// How long a person's trial lasts, from their sign-up.
+pub const TRIAL_DAYS: i32 = 14;
+
+/// Whether the plans' prices are Nathan's real ones (sc-9579). Until then they're placeholders: the app shows no
+/// price with a live Stripe key, and Checkout refuses one.
+pub const PRICES_DECIDED: bool = false;
+
+/// A plan.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct Plan {
     pub id: &'static str,
     pub name: &'static str,
-    /// US cents per month.
+    /// US cents a month (a placeholder until [`PRICES_DECIDED`]).
     pub price_cents: i64,
-    /// Credits included each calendar month (UTC).
-    pub included_credits: i64,
-    /// Whether the organization can buy credit packs for builds past the allowance. Without them, builds stop until
-    /// the month renews.
-    pub credit_packs: bool,
-    /// No allowance or limit at all: builds never stop for credits. Usage is still recorded.
-    pub unlimited: bool,
+    /// What it's for, in a line.
+    pub summary: &'static str,
 }
 
-pub const FREE: Plan =
-    Plan { id: "free", name: "Free", price_cents: 0, included_credits: 25_000, credit_packs: false, unlimited: false };
+pub const SOLO: Plan = Plan { id: "solo", name: "Solo", price_cents: 2_000, summary: "One person and their machines." };
 pub const TEAM: Plan = Plan {
     id: "team",
     name: "Team",
-    price_cents: 2_900,
-    included_credits: 1_000_000,
-    credit_packs: true,
-    unlimited: false,
+    price_cents: 5_000,
+    summary: "People and teams, shared sessions, and a longer audit history.",
 };
-/// DocSpring's own organizations: unlimited, free, and never offered.
-pub const STAFF: Plan =
-    Plan { id: "staff", name: "Staff", price_cents: 0, included_credits: 0, credit_packs: false, unlimited: true };
+pub const COMPANY: Plan = Plan {
+    id: "company",
+    name: "Company",
+    price_cents: 25_000,
+    summary: "Your own identity provider on sign-in, a dedicated machine for your plane, the longest audit history.",
+};
+/// DocSpring's own organizations: free, and never offered.
+pub const STAFF: Plan = Plan { id: "staff", name: "Staff", price_cents: 0, summary: "DocSpring's own." };
 
-/// The plans anyone can choose (Staff isn't one of them).
-pub const PLANS: &[Plan] = &[FREE, TEAM];
+/// The plans anyone can choose.
+pub const PLANS: &[Plan] = &[SOLO, TEAM, COMPANY];
 
-/// The plan with this id (an organization's `plan` column). Anything unknown is Free.
+/// The plan with this id, if it's one anyone can choose or Staff.
 #[must_use]
-pub fn plan_by_id(id: &str) -> Plan {
-    [TEAM, STAFF].into_iter().find(|p| p.id == id).unwrap_or(FREE)
+pub fn plan_by_id(id: &str) -> Option<Plan> {
+    PLANS.iter().chain([&STAFF]).find(|p| p.id == id).copied()
+}
+
+/// Whether a subscription with this Stripe status still exists for billing: it charges, or will once its card is fixed.
+/// Incomplete (never paid), expired and cancelled ones don't count: a new Checkout may replace them.
+#[must_use]
+pub fn live_status(status: Option<&str>) -> bool {
+    matches!(status, Some("active" | "trialing" | "past_due" | "unpaid"))
+}
+
+/// Where an organization stands with billing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Standing {
+    /// DocSpring's own: never billed.
+    Staff,
+    /// A subscription that's paid up (or in the trial days it started with).
+    Active,
+    /// A subscription whose last payment failed: Stripe keeps retrying; it still works meanwhile. Once Stripe gives
+    /// up (`unpaid`), it's lapsed unless the trial is still on.
+    PastDue,
+    /// No subscription, within the trial.
+    Trial,
+    /// No subscription, and the trial is over: it needs a plan before anything new starts.
+    Lapsed,
+}
+
+impl Standing {
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Staff => "staff",
+            Self::Active => "active",
+            Self::PastDue => "past_due",
+            Self::Trial => "trial",
+            Self::Lapsed => "lapsed",
+        }
+    }
+
+    /// Whether it may start new paid things (a plane, a machine): anything but lapsed.
+    #[must_use]
+    pub fn in_good_standing(self) -> bool {
+        self != Self::Lapsed
+    }
+}
+
+/// Organization `org`'s standing at `now`.
+#[must_use]
+pub fn standing(org: &Organization, now: Timestamp) -> Standing {
+    if org.plan == STAFF.id {
+        return Standing::Staff;
+    }
+    match org.subscription_status.as_deref() {
+        Some("active" | "trialing") if org.stripe_subscription_id.is_some() => Standing::Active,
+        Some("past_due") if org.stripe_subscription_id.is_some() => Standing::PastDue,
+        _ if org.trial_ends_at > now => Standing::Trial,
+        _ => Standing::Lapsed,
+    }
+}
+
+fn iso(t: Timestamp) -> String {
+    t.strftime("%Y-%m-%dT%H:%M:%SZ").to_string()
+}
+
+/// The organization's plan and standing, as its pages show them.
+#[must_use]
+pub fn summary(org: &Organization) -> Value {
+    let standing = standing(org, laravel::now().timestamp());
+    let plan =
+        plan_by_id(&org.plan).filter(|_| matches!(standing, Standing::Staff | Standing::Active | Standing::PastDue));
+    json!({
+        "plan": plan.map(|p| json!({ "id": p.id, "name": p.name })),
+        "standing": standing.as_str(),
+        "trial_ends_at": iso(org.trial_ends_at),
+        "renews_at": org.current_period_end.map(iso),
+        // A subscription in Stripe's own trial days (one started during our trial): first charged at `renews_at`
+        "trialing": org.subscription_status.as_deref() == Some("trialing"),
+        "cancel_at_period_end": org.cancel_at_period_end,
+        "billing_problem": org.billing_problem,
+    })
 }
 
 use crate::config::Stripe;
@@ -68,11 +151,19 @@ impl Stripe {
         let key = self.secret_key.as_deref().map(str::trim).filter(|k| !k.is_empty())?;
         Some(key.starts_with("sk_live_") || key.starts_with("rk_live_"))
     }
+
+    /// Whether the plans can be sold: a key, and real prices or a test key.
+    #[must_use]
+    pub fn can_sell(&self) -> bool {
+        match self.live() {
+            None => false,
+            Some(live) => PRICES_DECIDED || !live,
+        }
+    }
 }
 
 /// At boot: production never runs on a test key (`sk_test_`, `rk_test_`), which would take no real payments while
-/// granting real plans and credits. (Production can't start without the key and the webhook secret at all:
-/// `config::Stripe`.)
+/// granting real plans. (Production can't start without the key and the webhook secret at all: `config::Stripe`.)
 ///
 /// # Errors
 /// In production, when the key isn't a live one.

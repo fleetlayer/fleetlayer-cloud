@@ -18,15 +18,17 @@ fn every_email_renders() {
     write_the_emails_for_fleetlayers_own_review();
 }
 
-/// The credit override's reminder asks for a reply in its body, so it doesn't repeat it as a footer; the others do.
+/// Every customer email ends by asking for a reply to questions (the team's sign-up notice is plain text, not one).
 #[test]
-fn the_credit_override_reminder_asks_for_a_reply_once() {
+fn every_email_asks_for_a_reply() {
     let about = notify::About { org_name: "Acme", org_slug: "acme", app_url: "https://app.fleetlayer.test" };
     for (label, kind) in notify::render::samples() {
+        if matches!(kind, Kind::NewSignup { .. }) {
+            continue;
+        }
         let r = notify::render(&kind, &about);
-        let footer = !matches!(kind, Kind::CreditOverrideEnding { .. });
         for (part, body) in [("text", &r.text), ("html", &r.html)] {
-            assert_eq!(body.contains("Questions? Reply to this email."), footer, "{label}, {part}");
+            assert!(body.contains("Questions? Reply to this email."), "{label}, {part}");
         }
     }
 }
@@ -81,18 +83,12 @@ fn postmark() -> Application {
 async fn the_outbox_queues_once_respects_choices_and_sends(_app: Application) -> laravel::Result<()> {
     let (org, _ada, bea) = org_with_admins().await?;
     let bea_id = bea.id;
-    db::query!("UPDATE users SET email_low_credits = false WHERE id = {bea_id}").update().await?;
-    let low = Kind::CreditsLow {
-        percent: 80,
-        left: 200_000,
-        total: 1_000_000,
-        renews: "1 January 2027".into(),
-        next: "1 January 2027".into(),
-    };
+    db::query!("UPDATE users SET email_receipts = false WHERE id = {bea_id}").update().await?;
+    let changed = Kind::PlanChanged { from: "Solo".into(), to: "Team".into() };
     let postmark = client::fake().with("api.postmarkapp.com/*", json!({ "MessageID": "x" }));
-    // Only Ada: Bea turned low-credit warnings off. The delivery job runs at once in tests (sync queue).
-    assert_eq!(notify::queue(&low, To::Billing(org), None, "credits_low:80:2026-12").await?, 1);
-    assert_eq!(notify::queue(&low, To::Billing(org), None, "credits_low:80:2026-12").await?, 0, "once per period");
+    // Only Ada: Bea turned receipt emails off. The delivery job runs at once in tests (sync queue).
+    assert_eq!(notify::queue(&changed, To::Admins(org), None, "plan_changed:1").await?, 1);
+    assert_eq!(notify::queue(&changed, To::Admins(org), None, "plan_changed:1").await?, 0, "once per key");
     postmark.assert_sent_count(1);
     let sent: Option<String> =
         db::query!("SELECT state FROM emails WHERE recipient = 'ada@example.com'").scalar().await?;

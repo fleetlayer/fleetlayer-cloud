@@ -64,7 +64,7 @@ The people running this Fleetlayer.
 
 ## Payments
 
-Payments through Stripe. Production refuses to start on a test key, which would take no real payments while granting real plans and credits.
+Payments through Stripe. Production refuses to start on a test key, which would take no real payments while granting real plans.
 
 | Variable | Type | Default | Description |
 | --- | --- | --- | --- |
@@ -83,8 +83,6 @@ Each scheduled job pushes its result to a [Gatus](https://gatus.io) external end
 | `FLEETLAYER_SIGNUPS_HEARTBEAT_TOKEN` | string |  | Secret. Sign-up notices' token. |
 | `FLEETLAYER_DEVICE_PRUNE_HEARTBEAT_URL` | string |  | Pruning expired device sign-ins. |
 | `FLEETLAYER_DEVICE_PRUNE_HEARTBEAT_TOKEN` | string |  | Secret. Device sign-in pruning's token. |
-| `FLEETLAYER_CREDIT_OVERRIDES_HEARTBEAT_URL` | string |  | The daily reminder to organizations whose credit override ends within a week. |
-| `FLEETLAYER_CREDIT_OVERRIDES_HEARTBEAT_TOKEN` | string |  | Secret. The credit override reminder's token. |
 | `FLEETLAYER_WAITLIST_PRUNE_HEARTBEAT_URL` | string |  | The waitlist's hourly prune: unconfirmed sign-ups after a week, and old rate-limit records. |
 | `FLEETLAYER_WAITLIST_PRUNE_HEARTBEAT_TOKEN` | string |  | Secret. The waitlist prune's token. |
 
@@ -126,7 +124,6 @@ Never set these in production.
 
 | Variable | Type | Default | Description |
 | --- | --- | --- | --- |
-| `FLEETLAYER_NOW` | string |  | Stands in for the clock in credit allowances (RFC 3339), for screenshots of seeded data. |
 | `FLEETLAYER_APP_TEST_DATABASE_URL` | string |  | The tests' Postgres (each test borrows a copy of it). Default: CI's, `postgres://fleetlayer:fleetlayer@127.0.0.1:55433/fleetlayer_app_test`. |
 | `FLEETLAYER_EMAIL_SNAPSHOTS` | string |  | A folder the email tests write each email's HTML to, for review. |
 | `FLEETLAYER_GOLDEN_UPDATE` | string |  | `1` makes the tests write their golden files (this page among them) instead of comparing. |

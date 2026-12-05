@@ -51,7 +51,6 @@ const orgRoute = createRoute({ getParentRoute: () => appRoute, path: '$org', com
 const startRoute = createRoute({ getParentRoute: () => appRoute, path: '$org/start', component: StartPage })
 
 const billingRoute = createRoute({ getParentRoute: () => appRoute, path: '$org/billing', component: () => <BillingPage tab="plan" /> })
-const billingUsageRoute = createRoute({ getParentRoute: () => appRoute, path: '$org/billing/usage', component: () => <BillingPage tab="usage" /> })
 const billingMethodsRoute = createRoute({
   getParentRoute: () => appRoute,
   path: '$org/billing/payment-methods',
@@ -75,7 +74,6 @@ const routeTree = rootRoute.addChildren([
     staffWaitlistRoute,
     orgRoute,
     billingRoute,
-    billingUsageRoute,
     billingMethodsRoute,
     billingInvoicesRoute,
     startRoute,

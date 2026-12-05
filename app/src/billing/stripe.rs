@@ -1,21 +1,18 @@
 //! Stripe's API, and the catalog billing uses, ported from today's server. Everything is a Stripe Product and Price,
-//! created on first use: the products have fixed IDs, prices are found by lookup key (a changed amount gets a new
-//! price, which takes the key), and the customer portal configuration is the one marked `metadata[fleetlayer]`. Stripe
-//! Tax is on everywhere, with billing addresses and tax IDs collected.
+//! created on first use: each plan's product has a fixed ID (`fleetlayer_<plan>`), its monthly price is found by lookup
+//! key (`fleetlayer_<plan>_monthly`; a changed amount gets a new price, which takes the key), and the customer portal
+//! configuration is the one marked `metadata[fleetlayer]`. Stripe Tax is on everywhere, with billing addresses and tax
+//! IDs collected. From VisualCI (Apache-2.0, changed: a product per hosted plan, no credit pack).
 
 use laravel::db;
 use laravel::http::client;
 use serde_json::Value;
 use tokio::sync::OnceCell;
 
-use super::{CREDIT_PACK, TEAM};
+use super::{PLANS, Plan};
 
 /// Product tax code: Software as a service (SaaS), business use.
 const TAX_CODE: &str = "txcd_10103001";
-const TEAM_PRODUCT: &str = "fleetlayer_team";
-const PACK_PRODUCT: &str = "fleetlayer_credit_pack";
-const TEAM_PRICE: &str = "fleetlayer_team_monthly";
-const PACK_PRICE: &str = "fleetlayer_credit_pack";
 /// Marks the customer portal configuration this code manages.
 const PORTAL_MARKER: &str = "fleetlayer";
 
@@ -68,12 +65,38 @@ pub async fn get(key: &str, path: &str, query: &[(&str, String)]) -> laravel::Re
     request(key, Method::Get, path, query, None).await
 }
 
+/// A plan's Stripe product ID.
+#[must_use]
+pub fn product_id(plan: &Plan) -> String {
+    format!("fleetlayer_{}", plan.id)
+}
+
+/// A plan's monthly price's lookup key; the webhook reads the plan back from it.
+#[must_use]
+pub fn price_lookup_key(plan: &Plan) -> String {
+    format!("fleetlayer_{}_monthly", plan.id)
+}
+
+/// The plan a price's lookup key names.
+#[must_use]
+pub fn plan_for_lookup_key(key: &str) -> Option<Plan> {
+    PLANS.iter().find(|p| price_lookup_key(p) == key).copied()
+}
+
 /// The Stripe objects billing uses, by ID.
 #[derive(Clone, Debug)]
 pub struct Catalog {
-    pub team_price: String,
-    pub pack_price: String,
+    /// Each plan's monthly price, by plan ID.
+    pub prices: Vec<(&'static str, String)>,
     pub portal_configuration: String,
+}
+
+impl Catalog {
+    /// The monthly price of the plan `id`.
+    #[must_use]
+    pub fn price(&self, id: &str) -> Option<&str> {
+        self.prices.iter().find(|(p, _)| *p == id).map(|(_, price)| price.as_str())
+    }
 }
 
 static CATALOG: OnceCell<Catalog> = OnceCell::const_new();
@@ -91,13 +114,15 @@ pub async fn catalog(key: &str) -> laravel::Result<&'static Catalog> {
 /// # Errors
 /// When Stripe can't be reached or refuses a request.
 pub async fn ensure_catalog(key: &str) -> laravel::Result<Catalog> {
-    ensure_product(key, TEAM_PRODUCT, "Fleetlayer Team").await?;
-    ensure_product(key, PACK_PRODUCT, &format!("Fleetlayer credit pack: {} credits", CREDIT_PACK.credits)).await?;
-    let team_price = ensure_price(key, TEAM_PRICE, TEAM_PRODUCT, TEAM.price_cents, true).await?;
-    let pack_price = ensure_price(key, PACK_PRICE, PACK_PRODUCT, CREDIT_PACK.price_cents, false).await?;
-    let portal_configuration = ensure_portal(key, &team_price).await?;
-    tracing::info!(team_price, pack_price, portal_configuration, "Stripe catalog ready");
-    Ok(Catalog { team_price, pack_price, portal_configuration })
+    let mut prices = Vec::new();
+    for plan in PLANS {
+        let product = product_id(plan);
+        ensure_product(key, &product, &format!("Fleetlayer {}", plan.name)).await?;
+        prices.push((plan.id, ensure_price(key, &price_lookup_key(plan), &product, plan.price_cents).await?));
+    }
+    let portal_configuration = ensure_portal(key, &prices).await?;
+    tracing::info!(?prices, portal_configuration, "Stripe catalog ready");
+    Ok(Catalog { prices, portal_configuration })
 }
 
 async fn ensure_product(key: &str, id: &str, name: &str) -> laravel::Result<()> {
@@ -112,40 +137,33 @@ async fn ensure_product(key: &str, id: &str, name: &str) -> laravel::Result<()> 
     Ok(())
 }
 
-async fn ensure_price(
-    key: &str,
-    lookup_key: &str,
-    product: &str,
-    cents: i64,
-    monthly: bool,
-) -> laravel::Result<String> {
+async fn ensure_price(key: &str, lookup_key: &str, product: &str, cents: i64) -> laravel::Result<String> {
     let found = get(key, "prices", &[("lookup_keys[]", lookup_key.to_string()), ("active", "true".into())]).await?;
     if let Some(price) = found["data"].as_array().and_then(|d| d.first()) {
         let same = price["unit_amount"].as_i64() == Some(cents)
             && price["product"].as_str() == Some(product)
-            && price["recurring"].is_object() == monthly;
+            && price["recurring"]["interval"] == "month";
         if same && let Some(id) = price["id"].as_str() {
             return Ok(id.to_string());
         }
     }
-    let mut form = vec![
+    let form = vec![
         ("product", product.to_string()),
         ("currency", "usd".to_string()),
         ("unit_amount", cents.to_string()),
         ("tax_behavior", "exclusive".to_string()),
         ("lookup_key", lookup_key.to_string()),
         ("transfer_lookup_key", "true".to_string()),
+        ("recurring[interval]", "month".to_string()),
     ];
-    if monthly {
-        form.push(("recurring[interval]", "month".to_string()));
-    }
     let price = post(key, "prices", &form).await?;
     price["id"].as_str().map(str::to_string).ok_or_else(|| laravel::Error::msg("Stripe: a price without an id"))
 }
 
-/// The customer portal: update the card, name, address and tax ID, see invoices, and cancel at the end of the period.
-async fn ensure_portal(key: &str, team_price: &str) -> laravel::Result<String> {
-    let form = vec![
+/// The customer portal: update the card, name, address and tax ID, see invoices, switch plans, and cancel at the end of
+/// the period.
+async fn ensure_portal(key: &str, prices: &[(&'static str, String)]) -> laravel::Result<String> {
+    let mut form = vec![
         ("business_profile[headline]", "Fleetlayer billing".to_string()),
         ("features[customer_update][enabled]", "true".to_string()),
         ("features[customer_update][allowed_updates][]", "email".to_string()),
@@ -158,11 +176,25 @@ async fn ensure_portal(key: &str, team_price: &str) -> laravel::Result<String> {
         ("features[subscription_cancel][mode]", "at_period_end".to_string()),
         ("features[subscription_update][enabled]", "true".to_string()),
         ("features[subscription_update][default_allowed_updates][]", "price".to_string()),
-        ("features[subscription_update][products][0][product]", TEAM_PRODUCT.to_string()),
-        ("features[subscription_update][products][0][prices][]", team_price.to_string()),
-        ("features[subscription_update][proration_behavior]", "create_prorations".to_string()),
+        // Switching up is invoiced at once, so a switch then a cancellation can't skip paying for it
+        ("features[subscription_update][proration_behavior]", "always_invoice".to_string()),
         ("metadata[fleetlayer]", "billing".to_string()),
     ];
+    let names: Vec<(String, String)> = prices
+        .iter()
+        .enumerate()
+        .map(|(i, _)| {
+            (
+                format!("features[subscription_update][products][{i}][product]"),
+                format!("features[subscription_update][products][{i}][prices][]"),
+            )
+        })
+        .collect();
+    for ((product, price), (plan, id)) in names.iter().zip(prices) {
+        let plan = PLANS.iter().find(|p| p.id == *plan).ok_or_else(|| laravel::Error::msg("no such plan"))?;
+        form.push((product.as_str(), product_id(plan)));
+        form.push((price.as_str(), id.clone()));
+    }
     let existing =
         get(key, "billing_portal/configurations", &[("active", "true".into()), ("limit", "100".into())]).await?;
     let ours = existing["data"]

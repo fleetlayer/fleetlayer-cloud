@@ -188,24 +188,17 @@ export function useCheckout(org: string) {
   })
 }
 
-/** Stripe Checkout for credit packs (Team only). */
-export function useBuyPacks(org: string) {
-  return useMutation({
-    mutationFn: (packs: number) => post<{ url: string }>(`${orgPath(org)}/billing/packs`, { packs }),
-    onSuccess: ({ url }) => window.location.assign(url),
-  })
-}
-
-/** How many packs automatic reloads may buy in a month (0 turns them off). */
-export function useSetAutoReload(org: string) {
+/** Stop the subscription at the end of the period (`true`), or keep it renewing (`false`). The login is enough. */
+export function useSetRenewal(org: string) {
   const qc = useQueryClient()
   return useMutation({
-    mutationFn: (packs: number) => request('PUT', `${orgPath(org)}/billing/auto-reload`, { packs }),
+    mutationFn: (cancel: boolean) =>
+      post<{ cancel_at_period_end: boolean }>(`${orgPath(org)}/billing/${cancel ? 'cancel' : 'resume'}`, {}),
     onSuccess: () => qc.invalidateQueries({ queryKey: keys.org(org) }),
   })
 }
 
-/** Stripe's customer portal: the card, invoices, cancelling. */
+/** Stripe's customer portal: the card, the plan, invoices, cancelling. */
 export function useBillingPortal(org: string) {
   return useMutation({
     mutationFn: () => post<{ url: string }>(`${orgPath(org)}/billing/portal`, {}),
@@ -251,7 +244,7 @@ export function useResolveEmail() {
   })
 }
 
-/** Turn low-credit warnings or receipt emails on or off for yourself. */
+/** Turn receipt emails (plan changes) on or off for yourself. */
 export function useUpdateNotifications() {
   const qc = useQueryClient()
   return useMutation({

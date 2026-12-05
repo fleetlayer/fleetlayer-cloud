@@ -67,8 +67,7 @@ Every variable is in [environment-variables.md](environment-variables.md). For p
   `https://app.fleetlayer.ai/up` and `https://app.fleetlayer.ai/waitlist`: `[STATUS] == 200`.
 - The CNPG backup heartbeat, as Talira's.
 - The scheduled tasks' heartbeats, each a Gatus external endpoint that alerts on a failed run and on a run that
-  doesn't come: `EMAILS` (every minute), `SIGNUPS` (every minute), `WAITLIST_PRUNE` (hourly), `DEVICE_PRUNE` (daily),
-  `CREDIT_OVERRIDES` (daily at 06:00 UTC).
+  doesn't come: `EMAILS` (every minute), `SIGNUPS` (every minute), `WAITLIST_PRUNE` (hourly), `DEVICE_PRUNE` (daily).
 - What's deployed: `curl -s https://api.fleetlayer.ai/status` gives the app's `commit`.
 
 ## Commands
@@ -79,7 +78,7 @@ Run in a web pod (`fleetlayer-cloud <command>`), each safe to run again (`app/sr
   for the waitlist pages). They then sign in with GitHub, matched by their verified address.
 - `user:set-staff --email <address> --staff <true|false>`.
 - `org:add-member --org <slug> --user <email or GitHub login> [--role admin|member|read]`.
-- `org:set-plan --org <slug> --plan <free|team|staff>`.
-- `org:set-credits --org <slug> --credits <n> --until <YYYY-MM-DD> [--label "…"] --reason "…"`, or `--clear --reason`.
+- `org:set-plan --org <slug> --plan <staff|none>`: DocSpring's own organizations; the other plans come only from a
+  Stripe subscription.
 - `org:delete --org <slug>`: an organization with no subscription or invoices.
-- `stripe:setup`: the Stripe products, prices and portal, once Stripe is configured.
+- `stripe:setup`: the Stripe products, each plan's monthly price and the portal, once Stripe is configured.

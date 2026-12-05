@@ -24,14 +24,6 @@ pub enum To {
 /// The organization's admins who haven't turned this email off, with their user IDs.
 async fn admins(org_id: i64, preference: Option<Preference>) -> laravel::Result<Vec<(String, Option<i64>)>> {
     let rows = match preference {
-        Some(Preference::LowCredits) => {
-            db::query!(
-                "SELECT u.id, u.email FROM memberships m JOIN users u ON u.id = m.user_id \
-                 WHERE m.organization_id = {org_id} AND m.role = 'admin' AND u.email_low_credits ORDER BY u.id"
-            )
-            .select()
-            .await?
-        }
         Some(Preference::Receipts) => {
             db::query!(
                 "SELECT u.id, u.email FROM memberships m JOIN users u ON u.id = m.user_id \
@@ -54,13 +46,11 @@ async fn admins(org_id: i64, preference: Option<Preference>) -> laravel::Result<
 
 /// One person's address, unless they turned this email off.
 async fn person(user_id: i64, preference: Option<Preference>) -> laravel::Result<Vec<(String, Option<i64>)>> {
-    let (low, receipts) = (preference == Some(Preference::LowCredits), preference == Some(Preference::Receipts));
-    let email: Option<String> = db::query!(
-        "SELECT email FROM users WHERE id = {user_id} \
-         AND (NOT {low} OR email_low_credits) AND (NOT {receipts} OR email_receipts)"
-    )
-    .scalar()
-    .await?;
+    let receipts = preference == Some(Preference::Receipts);
+    let email: Option<String> =
+        db::query!("SELECT email FROM users WHERE id = {user_id} AND (NOT {receipts} OR email_receipts)")
+            .scalar()
+            .await?;
     Ok(email.map(|e| vec![(e, Some(user_id))]).unwrap_or_default())
 }
 

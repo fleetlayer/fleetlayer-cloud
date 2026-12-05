@@ -12,7 +12,6 @@ pub enum Heartbeat {
     Emails,
     SignUps,
     DevicePrune,
-    CreditOverrides,
     WaitlistPrune,
 }
 
@@ -24,7 +23,6 @@ impl Heartbeats {
             Heartbeat::Emails => (&self.emails_url, &self.emails_token),
             Heartbeat::SignUps => (&self.signups_url, &self.signups_token),
             Heartbeat::DevicePrune => (&self.device_prune_url, &self.device_prune_token),
-            Heartbeat::CreditOverrides => (&self.credit_overrides_url, &self.credit_overrides_token),
             Heartbeat::WaitlistPrune => (&self.waitlist_prune_url, &self.waitlist_prune_token),
         };
         (url.as_deref(), token.as_deref())

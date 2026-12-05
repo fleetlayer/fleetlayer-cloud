@@ -9,23 +9,27 @@ pub struct Organization {
     pub pid: Uuid,
     pub slug: String,
     pub name: String,
-    #[default]
-    pub credits_balance: i64,
     pub stripe_customer_id: Option<String>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
     #[default]
     pub plan: String,
     pub stripe_subscription_id: Option<String>,
-    #[default]
-    pub auto_reload_packs: i32,
-    pub reload_started_at: Option<Timestamp>,
     pub billing_problem: Option<String>,
-    pub reloads_paused_at: Option<Timestamp>,
     pub billing_email: Option<String>,
     pub stripe_event_at: Option<Timestamp>,
     /// The member who looks after the bill (`crate::auth::billing_owner`).
     pub billing_owner_id: Option<i64>,
+    /// The end of the organization's trial (`crate::billing::TRIAL_DAYS` from its creator's sign-up).
+    #[default]
+    pub trial_ends_at: Timestamp,
+    /// The Stripe subscription's status (`active`, `trialing`, `past_due`, `canceled`...), as its last event said.
+    pub subscription_status: Option<String>,
+    /// The subscription stops at the end of the period instead of renewing.
+    #[default]
+    pub cancel_at_period_end: bool,
+    /// When the subscription renews, or stops when `cancel_at_period_end`.
+    pub current_period_end: Option<Timestamp>,
 }
 
 /// Paths an organization's slug can't take.
@@ -117,9 +121,14 @@ impl Organization {
                 laravel::db::query!("UPDATE users SET personal_organization_id = {org_id} WHERE id = {user_id}")
                     .update()
                     .await?;
-                laravel::db::query!("UPDATE organizations SET billing_owner_id = {user_id} WHERE id = {org_id}")
-                    .update()
-                    .await?;
+                let days = crate::billing::TRIAL_DAYS;
+                laravel::db::query!(
+                    "UPDATE organizations SET billing_owner_id = {user_id}, trial_ends_at = \
+                       (SELECT created_at FROM users WHERE id = {user_id}) + make_interval(days => {days}) \
+                     WHERE id = {org_id}"
+                )
+                .update()
+                .await?;
                 Ok(org)
             })
             .await;

@@ -1,6 +1,5 @@
 // From VisualCI (Apache-2.0), changed: no projects, builds, snapshots or setup; the staff waitlist.
 // Shapes of the `/api/ui` and `/auth` JSON responses, kept by hand next to the server's (app/src/auth, billing, waitlist.rs).
-import type { CreditOverride } from '../lib/credits'
 
 /** `email`: the sign-in link by email is offered. */
 export type Providers = { forges: string[]; email?: boolean; dev_login: boolean }
@@ -51,41 +50,34 @@ export type StaffInvitation = {
   expires_at: string
 }
 
+/** A plan (`GET /api/ui/billing/plans`). Its price is null until it's decided, except with Stripe's test key. */
 export type Plan = {
-  id: 'free' | 'team'
+  id: 'solo' | 'team' | 'company'
   name: string
-  price_cents: number
-  included_credits: number
-  credit_packs: boolean
-  /** The Staff plan: no allowance or limit. */
-  unlimited?: boolean
+  summary: string
+  price_cents: number | null
 }
 
-/** A prepaid pack of credits, used after the month's allowance. */
-export type CreditPack = { credits: number; price_cents: number; reload_below: number }
+/** Where an organization stands: staff (never billed), a paid-up subscription, one whose payment failed, in its trial,
+ * or past the trial with no plan. */
+export type Standing = 'staff' | 'active' | 'past_due' | 'trial' | 'lapsed'
 
-/** An organization's plan and this month's credits. */
-export type Usage = {
-  plan: Plan
-  credits_this_month: number
-  included_credits: number
-  pack_credits: number
-  credit_pack: CreditPack
-  auto_reload_packs: number
-  reloads_this_month: number
+/** An organization's plan and standing. */
+export type BillingSummary = {
+  /** The plan it pays for (or Staff); null in the trial or lapsed. */
+  plan: { id: string; name: string } | null
+  standing: Standing
+  trial_ends_at: string
+  /** When the subscription renews, or stops if `cancel_at_period_end`. */
   renews_at: string | null
-  out_of_credits: boolean
-  /** The Staff plan: no allowance or limit. */
-  unlimited?: boolean
+  cancel_at_period_end: boolean
+  /** In the subscription's own trial days (it started during the organization's trial): first charged at `renews_at`. */
+  trialing: boolean
   /** A failed payment, to fix in Stripe's portal. */
-  billing_problem?: string | null
-  /** Automatic reloads stopped after a failed payment, until an admin saves the limit again. */
-  reloads_paused?: boolean
-  /** Staff raised the monthly credits until a date: `included_credits` is this while it applies. */
-  credit_override?: CreditOverride
+  billing_problem: string | null
 }
 
-export type OrgSummary = { slug: string; name: string; role: Role; usage: Usage }
+export type OrgSummary = { slug: string; name: string; role: Role; billing: BillingSummary }
 
 export type Me = {
   user: { name: string; email: string; login: string | null; identities: Identity[]; avatar_url: string | null }
@@ -112,8 +104,8 @@ export type PendingInvitation = {
   created_at: string
 }
 
-/** Emails people can turn off; security emails, billing problems and running out of credits always go. */
-export type Notifications = { low_credits: boolean; receipts: boolean }
+/** Emails people can turn off; security emails and billing problems always go. */
+export type Notifications = { receipts: boolean }
 
 /** One email template rendered with sample data (staff preview). */
 /** A failed email nobody has retried or dismissed: /status pages until it's resolved. */
@@ -154,20 +146,11 @@ export type StaffFeedback = {
   notified_at: string | null
 }
 
-export type UsageEntry = {
-  credits: number
-  kind: string
-  reference: string | null
-  created_at: string
-}
-
 export type Org = OrgSummary & {
-  subscribed: boolean
   /** Where billing emails go instead of the billing owner (for those who manage billing). */
   billing_email: string | null
   /** Admins and the billing owner manage billing. */
   can_manage_billing?: boolean
-  history: UsageEntry[]
   members: Member[]
   /** Pending invitations; admins only. */
   invitations: Invitation[]
@@ -177,8 +160,10 @@ export type Token = { id: number; name: string; prefix: string; last_used_at: st
 
 export type PlansData = {
   plans: Plan[]
-  credit_pack: CreditPack
-  max_auto_reload_packs: number
+  trial_days: number
+  /** The prices are the real ones; until then they're placeholders, shown only with Stripe's test key. */
+  prices_decided: boolean
+  /** Plans can be bought here: Stripe is set up, and the prices are decided or it's a test key. */
   stripe_enabled: boolean
 }
 

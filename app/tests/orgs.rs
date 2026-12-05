@@ -55,7 +55,7 @@ async fn members_see_the_organizations_page(app: Application) -> laravel::Result
         .assert_json_path("role", "admin")
         .assert_json_path("billing_email", "billing@acme.test");
     assert_eq!(page.json()["members"].as_array().map(Vec::len), Some(2));
-    assert!(page.json()["usage"]["plan"]["name"].is_string(), "{}", page.json()["usage"]);
+    assert_eq!(page.json()["billing"]["standing"], "trial", "{}", page.json()["billing"]);
 
     let as_member = app.get("/api/ui/orgs/acme").acting_as(&bob).await;
     as_member.assert_ok().assert_json_path("role", "member").assert_json_path("billing_email", json!(null));

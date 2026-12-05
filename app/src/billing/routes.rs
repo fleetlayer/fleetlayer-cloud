@@ -1,6 +1,8 @@
 //! The billing page's routes (`/api/ui/...`, the web app's session), ported from today's server: the plans, Checkout
-//! for the Team plan and for credit packs, Stripe's customer portal, automatic reloads, payment methods and invoices.
-//! Only an organization's admins choose the plan and pay; anyone else gets a 403 (a member) or a 404.
+//! for a plan, Stripe's customer portal, cancelling and resuming renewal, payment methods and invoices. Only an
+//! organization's admins and its billing owner choose the plan and pay; another member gets a 403, anyone else a 404.
+//! Cancelling renewal needs only the login (design §2: a lost device never keeps charges going). From VisualCI
+//! (Apache-2.0, changed: hosted plans with a trial; no credit packs or automatic reloads).
 
 use laravel::auth::Authenticated;
 use laravel::db;
@@ -8,7 +10,7 @@ use laravel::prelude::*;
 use serde_json::{Value, json};
 
 use super::stripe::{self, Method, catalog, checkout_tax_fields, ensure_customer};
-use super::{CREDIT_PACK, FREE, MAX_AUTO_RELOAD_PACKS, STAFF, TEAM, plan_by_id};
+use super::{PLANS, PRICES_DECIDED, STAFF, TRIAL_DAYS, live_status, plan_by_id};
 use crate::config::HostUrls;
 use crate::config::Stripe;
 use crate::models::User;
@@ -18,8 +20,8 @@ pub fn routes(route: &mut Router) {
     route.get("/api/ui/billing/plans", plans);
     route.post("/api/ui/orgs/{org}/billing/checkout", checkout);
     route.post("/api/ui/orgs/{org}/billing/portal", portal);
-    route.post("/api/ui/orgs/{org}/billing/packs", buy_packs);
-    route.put("/api/ui/orgs/{org}/billing/auto-reload", set_auto_reload);
+    route.post("/api/ui/orgs/{org}/billing/cancel", cancel);
+    route.post("/api/ui/orgs/{org}/billing/resume", resume);
     route.get("/api/ui/orgs/{org}/billing/payment-methods", payment_methods);
     route.post("/api/ui/orgs/{org}/billing/payment-methods/setup", add_payment_method);
     route.post("/api/ui/orgs/{org}/billing/payment-methods/{id}/default", default_payment_method);
@@ -34,13 +36,19 @@ struct BillingOrg {
     plan: String,
     customer: Option<String>,
     subscription: Option<String>,
+    status: Option<String>,
+    /// Seconds left in its trial (0 when it's over).
+    trial_left: i64,
+    trial_ends: i64,
 }
 
 /// The organization, when the user manages its billing: one of its admins, or its billing owner.
 async fn billing_org(user: &User, slug: &str) -> laravel::Result<BillingOrg> {
     let user_id = user.id;
     let row = db::query!(
-        "SELECT o.id, o.slug, o.plan, o.stripe_customer_id, o.stripe_subscription_id, m.role \
+        "SELECT o.id, o.slug, o.plan, o.stripe_customer_id, o.stripe_subscription_id, o.subscription_status, \
+           GREATEST(0, extract(epoch FROM o.trial_ends_at - now()))::bigint AS trial_left, \
+           extract(epoch FROM o.trial_ends_at)::bigint AS trial_ends, m.role \
          FROM organizations o LEFT JOIN memberships m ON m.organization_id = o.id AND m.user_id = {user_id} \
          WHERE o.slug = {slug}"
     )
@@ -53,7 +61,7 @@ async fn billing_org(user: &User, slug: &str) -> laravel::Result<BillingOrg> {
         return Err(laravel::abort(404));
     }
     if !crate::auth::billing_owner::may_manage(user_id, role, id).await? {
-        return Err(laravel::abort_with(403, "only admins and the billing owner can change the plan"));
+        return Err(laravel::abort_with(403, "only admins and the billing owner manage billing"));
     }
     Ok(BillingOrg {
         id,
@@ -61,6 +69,9 @@ async fn billing_org(user: &User, slug: &str) -> laravel::Result<BillingOrg> {
         plan: row.try_get("plan")?,
         customer: row.try_get("stripe_customer_id")?,
         subscription: row.try_get("stripe_subscription_id")?,
+        status: row.try_get("subscription_status")?,
+        trial_left: row.try_get("trial_left")?,
+        trial_ends: row.try_get("trial_ends")?,
     })
 }
 
@@ -77,18 +88,22 @@ fn app_url(app: &HostUrls) -> String {
     app.app_url().to_string()
 }
 
-/// `GET /api/ui/billing/plans`: the plans anyone can choose, the pack, and whether payments are on.
+/// `GET /api/ui/billing/plans`: the plans anyone can choose, the trial's length, and whether they can be bought. A
+/// price shows only once it's decided, or with a test key (where the placeholders can be tried).
 pub async fn plans(stripe: laravel::config::Section<Stripe>) -> Json<Value> {
-    let plan = |p: super::Plan| {
-        json!({ "id": p.id, "name": p.name, "price_cents": p.price_cents, "included_credits": p.included_credits,
-                "credit_packs": p.credit_packs, "unlimited": p.unlimited })
-    };
+    let show_prices = PRICES_DECIDED || stripe.live() == Some(false);
+    let plans: Vec<Value> = PLANS
+        .iter()
+        .map(|p| {
+            json!({ "id": p.id, "name": p.name, "summary": p.summary,
+                    "price_cents": show_prices.then_some(p.price_cents) })
+        })
+        .collect();
     Json(json!({
-        "plans": [plan(FREE), plan(TEAM)],
-        "credit_pack": { "credits": CREDIT_PACK.credits, "price_cents": CREDIT_PACK.price_cents,
-                         "reload_below": CREDIT_PACK.reload_below },
-        "max_auto_reload_packs": MAX_AUTO_RELOAD_PACKS,
-        "stripe_enabled": stripe.secret_key.as_deref().is_some_and(|k| !k.is_empty()),
+        "plans": plans,
+        "trial_days": TRIAL_DAYS,
+        "prices_decided": PRICES_DECIDED,
+        "stripe_enabled": stripe.can_sell(),
     }))
 }
 
@@ -99,7 +114,11 @@ pub struct CheckoutParams {
     plan: String,
 }
 
-/// Stripe Checkout for the Team subscription (flexible billing mode, Stripe Tax).
+/// Stripe asks for a Checkout trial to end at least two days ahead; a shorter remainder is charged at once.
+const MIN_CHECKOUT_TRIAL_SECONDS: i64 = 2 * 24 * 3600 + 3600;
+
+/// `POST /api/ui/orgs/{org}/billing/checkout`: Stripe Checkout for a plan (flexible billing mode, Stripe Tax). During
+/// the trial, the subscription starts with the trial's remaining days, so nothing is charged before it ends.
 pub async fn checkout(
     Authenticated(user): Authenticated<User>,
     Params(org): Params<String>,
@@ -108,17 +127,24 @@ pub async fn checkout(
     Valid(p): Valid<CheckoutParams>,
 ) -> laravel::Result<Json<Value>> {
     let key = key(&stripe)?;
-    if p.plan != TEAM.id {
-        return Err(laravel::abort_with(400, "the only plan to subscribe to is team"));
-    }
+    let plan = plan_by_id(&p.plan)
+        .filter(|plan| plan.id != STAFF.id)
+        .ok_or_else(|| laravel::abort_with(400, "the plans are solo, team and company"))?;
     let org = billing_org(&user, &org).await?;
-    if org.plan == TEAM.id || org.subscription.is_some() {
-        return Err(laravel::abort_with(400, "this organization already has a Team subscription"));
+    if !stripe.can_sell() {
+        return Err(laravel::abort_with(400, "the plans' prices aren't set yet"));
     }
     if org.plan == STAFF.id {
-        return Err(laravel::abort_with(400, "this organization is on the Staff plan, which has no limits"));
+        return Err(laravel::abort_with(400, "this organization is on the Staff plan"));
+    }
+    if org.subscription.is_some() && live_status(org.status.as_deref()) {
+        return Err(laravel::abort_with(
+            400,
+            "this organization has a subscription: change its plan in Manage billing",
+        ));
     }
     let catalog = catalog(key).await?;
+    let price = catalog.price(plan.id).ok_or_else(|| laravel::Error::msg("no price for the plan"))?.to_string();
     let customer = ensure_customer(key, org.id, &user.email).await?;
     let base = format!("{}/{}/billing", app_url(&app), org.slug);
     let mut form = vec![
@@ -127,93 +153,66 @@ pub async fn checkout(
         ("success_url", format!("{base}?checkout=success")),
         ("cancel_url", format!("{base}?checkout=cancelled")),
         ("client_reference_id", org.id.to_string()),
-        ("line_items[0][price]", catalog.team_price.clone()),
+        ("line_items[0][price]", price),
         ("line_items[0][quantity]", "1".to_string()),
         ("metadata[organization_id]", org.id.to_string()),
+        ("metadata[plan]", plan.id.to_string()),
         ("subscription_data[metadata][organization_id]", org.id.to_string()),
         ("subscription_data[billing_mode][type]", "flexible".to_string()),
     ];
+    if org.trial_left >= MIN_CHECKOUT_TRIAL_SECONDS {
+        form.push(("subscription_data[trial_end]", org.trial_ends.to_string()));
+    }
     form.extend(checkout_tax_fields());
     let body = stripe::post(key, "checkout/sessions", &form).await?;
     Ok(Json(json!({ "url": body["url"] })))
 }
 
-#[laravel::input]
-#[validate(authenticated)]
-pub struct PackParams {
-    /// One unless it says otherwise
-    packs: Option<i64>,
+/// Set whether organization `org`'s subscription stops at the end of the period, in Stripe and here (its webhook
+/// confirms it later).
+async fn set_cancel(user: &User, org: &str, stripe: &Stripe, cancel: bool) -> laravel::Result<Json<Value>> {
+    let key = key(stripe)?;
+    let org = billing_org(user, org).await?;
+    let Some(subscription) = org.subscription.clone().filter(|_| live_status(org.status.as_deref())) else {
+        return Err(laravel::abort_with(400, "this organization has no subscription"));
+    };
+    let body = stripe::request(
+        key,
+        Method::Post,
+        &format!("subscriptions/{subscription}"),
+        &[("cancel_at_period_end", cancel.to_string())],
+        None,
+    )
+    .await?;
+    let (id, cancelling) = (org.id, body["cancel_at_period_end"].as_bool().unwrap_or(cancel));
+    db::query!("UPDATE organizations SET cancel_at_period_end = {cancelling}, updated_at = now() WHERE id = {id}")
+        .update()
+        .await?;
+    tracing::info!(org_id = id, cancelling, by = user.id, "renewal changed");
+    Ok(Json(json!({ "cancel_at_period_end": cancelling })))
 }
 
-/// Stripe Checkout for credit packs (a one-off payment with an invoice and Stripe Tax), on Team.
-pub async fn buy_packs(
+/// `POST /api/ui/orgs/{org}/billing/cancel` (admins and the billing owner, the login alone): the subscription stops
+/// at the end of the period; nothing more is charged. Nothing is deleted.
+pub async fn cancel(
     Authenticated(user): Authenticated<User>,
     Params(org): Params<String>,
     stripe: laravel::config::Section<Stripe>,
-    app: laravel::config::Section<HostUrls>,
-    Valid(p): Valid<PackParams>,
 ) -> laravel::Result<Json<Value>> {
-    let key = key(&stripe)?;
-    let packs = p.packs.unwrap_or(1);
-    if !(1..=20).contains(&packs) {
-        return Err(laravel::abort_with(400, "buy between 1 and 20 packs at a time"));
-    }
-    let org = billing_org(&user, &org).await?;
-    let Some(customer) = org.customer.clone().filter(|_| plan_by_id(&org.plan).credit_packs) else {
-        return Err(laravel::abort_with(400, "credit packs come with the Team plan"));
-    };
-    let catalog = catalog(key).await?;
-    let base = format!("{}/{}/billing", app_url(&app), org.slug);
-    let mut form = vec![
-        ("mode", "payment".to_string()),
-        ("customer", customer),
-        ("success_url", format!("{base}?packs=success")),
-        ("cancel_url", format!("{base}?packs=cancelled")),
-        ("client_reference_id", org.id.to_string()),
-        ("line_items[0][price]", catalog.pack_price.clone()),
-        ("line_items[0][quantity]", packs.to_string()),
-        ("invoice_creation[enabled]", "true".to_string()),
-        ("metadata[organization_id]", org.id.to_string()),
-        ("metadata[kind]", "credit_pack".to_string()),
-        ("metadata[packs]", packs.to_string()),
-    ];
-    form.extend(checkout_tax_fields());
-    let body = stripe::post(key, "checkout/sessions", &form).await?;
-    Ok(Json(json!({ "url": body["url"] })))
+    set_cancel(&user, &org, &stripe, true).await
 }
 
-#[laravel::input]
-#[validate(authenticated)]
-pub struct AutoReloadParams {
-    #[validate(required)]
-    packs: i32,
-}
-
-/// How many packs automatic reloads may buy in a month (0 turns them off). Setting it also resumes reloads a failed
-/// payment paused: the owner says the card is fixed.
-pub async fn set_auto_reload(
+/// `POST /api/ui/orgs/{org}/billing/resume`: undo a cancellation before the period ends.
+pub async fn resume(
     Authenticated(user): Authenticated<User>,
     Params(org): Params<String>,
-    Valid(p): Valid<AutoReloadParams>,
+    stripe: laravel::config::Section<Stripe>,
 ) -> laravel::Result<Json<Value>> {
-    if !(0..=MAX_AUTO_RELOAD_PACKS).contains(&p.packs) {
-        return Err(laravel::abort_with(
-            400,
-            format!("automatic reloads can buy 0 to {MAX_AUTO_RELOAD_PACKS} packs a month"),
-        ));
-    }
-    let org = billing_org(&user, &org).await?;
-    let (id, packs) = (org.id, p.packs);
-    db::query!(
-        "UPDATE organizations SET auto_reload_packs = {packs}, reloads_paused_at = NULL, billing_problem = NULL, \
-         updated_at = now() WHERE id = {id}"
-    )
-    .update()
-    .await?;
-    Ok(Json(json!({ "auto_reload_packs": packs })))
+    set_cancel(&user, &org, &stripe, false).await
 }
 
-/// Stripe's customer portal: change the card, name, address and tax ID, see invoices, cancel at the end of the period.
+/// Stripe's customer portal: change the card, name, address, tax ID and plan, see invoices, cancel at the end of the
+/// period.
 pub async fn portal(
     Authenticated(user): Authenticated<User>,
     Params(org): Params<String>,
@@ -222,8 +221,12 @@ pub async fn portal(
 ) -> laravel::Result<Json<Value>> {
     let key = key(&stripe)?;
     let org = billing_org(&user, &org).await?;
+    // The portal's configuration lists the plans' prices: none are made with a live key until they're decided
+    if !stripe.can_sell() {
+        return Err(laravel::abort_with(400, "the plans' prices aren't set yet"));
+    }
     let Some(customer) = org.customer.clone() else {
-        return Err(laravel::abort_with(400, "this organization has no subscription"));
+        return Err(laravel::abort_with(400, "this organization hasn't paid for anything yet"));
     };
     let catalog = catalog(key).await?;
     let form = [
@@ -320,7 +323,7 @@ pub async fn add_payment_method(
     Ok(Json(json!({ "url": session["url"] })))
 }
 
-/// "Make default": invoices and automatic reloads charge it from now on, and the subscription too.
+/// "Make default": invoices charge it from now on, and the subscription too.
 pub async fn default_payment_method(
     Authenticated(user): Authenticated<User>,
     Params((org, id)): Params<(String, String)>,
@@ -338,7 +341,7 @@ pub async fn default_payment_method(
     Ok(Json(json!({ "ok": true })))
 }
 
-/// "Remove": detach a payment method. The default can't go while the Team plan needs it.
+/// "Remove": detach a payment method. The default can't go while a subscription needs it.
 pub async fn remove_payment_method(
     Authenticated(user): Authenticated<User>,
     Params((org, id)): Params<(String, String)>,
@@ -348,8 +351,11 @@ pub async fn remove_payment_method(
     let org = billing_org(&user, &org).await?;
     let customer = org.customer.ok_or_else(|| laravel::abort(404))?;
     own_method(key, &customer, &id).await?;
-    if org.subscription.is_some() && default_method(key, &customer).await?.as_deref() == Some(id.as_str()) {
-        return Err(laravel::abort_with(400, "make another card the default first: the Team plan charges this one"));
+    if org.subscription.is_some()
+        && live_status(org.status.as_deref())
+        && default_method(key, &customer).await?.as_deref() == Some(id.as_str())
+    {
+        return Err(laravel::abort_with(400, "make another card the default first: the subscription charges this one"));
     }
     stripe::request(key, Method::Post, &format!("payment_methods/{id}/detach"), &[], None).await?;
     Ok(Json(json!({ "ok": true })))
