@@ -11,7 +11,7 @@ const snippet = (id: string) => `<!-- Privacy-friendly analytics by Plausible --
 </script>`
 
 /** The app's Plausible site (`pa-…`). Empty until Fleetlayer cloud has a site of its own: nothing is added. */
-export const APP_SCRIPT = ''
+const APP_SCRIPT = ''
 
 /** `enabled`: FLEETLAYER_ANALYTICS is 1 (vite.config.ts reads it with loadEnv). */
 export function analytics(enabled: boolean): Plugin {

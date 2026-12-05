@@ -24,8 +24,9 @@ env:
 jobs:
   # The checks that need no build: workflow lint and security (actionlint, zizmor), secrets (Betterleaks, over this
   # push's or this pull request's new commits), spelling (typos), the Dockerfile (hadolint), the shell scripts
-  # (ShellCheck), the frontend (oxlint) and dependencies (cargo-deny: advisories, licences, sources). Tool versions come
-  # from mise.toml, the same ones lefthook.yml runs locally. Formatting isn't checked here: the pre-commit hook formats.
+  # (ShellCheck), the frontend (oxlint) and dependencies (cargo-deny: advisories, licences, sources; cargo-shear: unused
+  # crates and files). Tool versions come from mise.toml, the same ones lefthook.yml runs locally. Formatting isn't
+  # checked here: the pre-commit hook formats.
   checks:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -36,7 +37,7 @@ jobs:
           fetch-depth: 0
       - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
-          install_args: actionlint zizmor typos betterleaks hadolint cargo-deny shellcheck aqua:oxc-project/oxc/oxlint
+          install_args: actionlint zizmor typos betterleaks hadolint cargo-deny shellcheck aqua:oxc-project/oxc/oxlint github:Boshen/cargo-shear
       - run: actionlint
       - run: zizmor --offline --min-severity medium .github/workflows
       - run: typos
@@ -56,6 +57,7 @@ jobs:
       - run: oxlint -c .oxlintrc.json src
         working-directory: frontend
       - run: cargo deny --locked check
+      - run: cargo shear
 
   lint:
     runs-on: ${{ fromJSON(vars.CI_RUNNER || '"ubuntu-latest"') }}
@@ -113,6 +115,7 @@ jobs:
           cache-dependency-path: frontend/pnpm-lock.yaml
       - run: pnpm install --frozen-lockfile
       - run: pnpm exec tsc -b
+      - run: pnpm knip
       - run: pnpm test
       - run: pnpm build
 

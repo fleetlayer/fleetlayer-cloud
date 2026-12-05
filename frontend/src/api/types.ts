@@ -10,7 +10,7 @@ export type Role = 'admin' | 'member' | 'read'
 /** Where a membership came from: an invitation, staff, or making the organization. */
 export type MemberSource = 'invite' | 'staff' | 'created'
 
-export type Identity = { forge: string; login: string }
+type Identity = { forge: string; login: string }
 
 export type Member = {
   id: string
@@ -51,7 +51,7 @@ export type StaffInvitation = {
 }
 
 /** A plan (`GET /api/ui/billing/plans`). Its price is null until it's decided, except with Stripe's test key. */
-export type Plan = {
+type Plan = {
   id: 'solo' | 'team' | 'company'
   name: string
   summary: string
@@ -62,7 +62,7 @@ export type Plan = {
 
 /** Where an organization stands: staff (never billed), a paid-up subscription, one whose payment failed, in its trial,
  * or past the trial with no plan. */
-export type Standing = 'staff' | 'active' | 'past_due' | 'trial' | 'lapsed'
+type Standing = 'staff' | 'active' | 'past_due' | 'trial' | 'lapsed'
 
 /** An organization's plan and standing. */
 export type BillingSummary = {
@@ -83,7 +83,7 @@ export type BillingSummary = {
   monthly_cap_cents: number | null
 }
 
-export type OrgSummary = { slug: string; name: string; role: Role; billing: BillingSummary }
+type OrgSummary = { slug: string; name: string; role: Role; billing: BillingSummary }
 
 export type Me = {
   user: { name: string; email: string; login: string | null; identities: Identity[]; avatar_url: string | null }
@@ -102,7 +102,7 @@ export type Me = {
 }
 
 /** An invitation to an organization, waiting for the signed-in person's answer. */
-export type PendingInvitation = {
+type PendingInvitation = {
   id: string
   organization: { slug: string; name: string }
   role: 'admin' | 'member' | 'read'

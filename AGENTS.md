@@ -27,7 +27,8 @@ and the fleetlayer.ai site; this one is private.
   what it changes; CI never checks formatting. It also runs what CI's `checks` job runs: Betterleaks on the staged
   change, actionlint and zizmor on workflows, hadolint on the Dockerfile, ShellCheck on scripts, oxlint on the frontend
   (`frontend/.oxlintrc.json`: each rule turned off there says why in the PR that turned it off). CI adds `cargo deny check` (advisories,
-  licences, sources: `deny.toml`). Tool versions are in `mise.toml`.
+  licences, sources: `deny.toml`), `cargo shear` (unused crates and files; exceptions in `app/Cargo.toml`) and `pnpm
+  knip` (unused frontend files, exports and dependencies; `frontend/knip.json`). Delete dead code rather than ignore it. Tool versions are in `mise.toml`.
 - Actions are pinned to commit SHAs (`pinact run` pins a new one; zizmor fails an unpinned one) and images by digest.
   Dependabot moves both, after a 7-day cooldown; upgrade by hand only to a release at least 7 days old.
   Rust moves by hand: `rust-toolchain.toml` and the Dockerfile's `rust:` image together; Node by hand from LTS to LTS.
