@@ -95,3 +95,12 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
         source = 'pub async fn migrate() { tx.query("ALTER TABLE t DROP COLUMN c").unprepared().await?; }'
         self.assertEqual(names(source), [])
 
+    def test_a_plain_string_continued_over_lines(self):
+        source = '''pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+    tx.query("ALTER TABLE planes DROP COLUMN \\
+              address").unprepared().await?;
+    Ok(())
+}
+'''
+        self.assertEqual(names(sql_of(source)), [("column", "address")])
+

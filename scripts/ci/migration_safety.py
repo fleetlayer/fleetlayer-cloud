@@ -32,7 +32,11 @@ def sql_of(source):
     literals = [m.group(2) for m in re.finditer(r'r(#*)"(.*?)"\1', source, flags=re.S)]
     rest = re.sub(r'r(#*)".*?"\1', " ", source, flags=re.S)
     rest = re.sub(r"//[^\n]*", " ", rest)
-    literals += [m.group(1).replace('\\"', '"') for m in re.finditer(r'"((?:[^"\\]|\\.)*)"', rest, flags=re.S)]
+    # A `\` at a line's end continues a plain string: Rust drops it, the newline and the next line's leading spaces.
+    literals += [
+        re.sub(r"\\\n\s*", "", m.group(1)).replace('\\"', '"')
+        for m in re.finditer(r'"((?:[^"\\]|\\.)*)"', rest, flags=re.S)
+    ]
     return ";\n".join(literals)
 
 
