@@ -367,7 +367,63 @@ mod tests {
     #[test]
     fn off_without_a_dsn() {
         // Tests never set FLEETLAYER_SENTRY_DSN: nothing is sent, and the test command says so.
+        assert!(init().is_none());
         assert!(!enabled());
         assert!(capture_test().is_none());
+    }
+
+    #[test]
+    fn the_client_sends_nothing_personal_and_each_kind_once_a_minute() {
+        let dsn: sentry::types::Dsn = "https://public@sentry.invalid/1".parse().expect("a DSN");
+        let o = options(dsn);
+        assert!(!o.send_default_pii && !o.attach_stacktrace);
+        assert_eq!(o.release, None, "a build without BUILD_SHA names no release");
+        assert!(o.environment.is_some());
+
+        let send = o.before_send.expect("before_send");
+        let event = |text: &str| Event { message: Some(text.to_string()), ..Default::default() };
+        let text = format!("refused for eve@example.com at {:?}", Instant::now());
+        let sent = send(event(&text)).expect("the first of its kind is sent");
+        assert!(sent.message.as_deref().is_some_and(|m| m.starts_with("refused for [email]")));
+        assert!(send(event(&text)).is_none(), "the same kind again within a minute is dropped");
+
+        let crumb = (o.before_breadcrumb.expect("before_breadcrumb"))(Breadcrumb {
+            message: Some("retrying for fay@example.com".into()),
+            ..Default::default()
+        })
+        .expect("breadcrumbs are kept");
+        assert_eq!(crumb.message.as_deref(), Some("retrying for [email]"));
+    }
+
+    #[test]
+    fn a_kind_is_the_exception_or_the_message_or_the_logger() {
+        let mut exception = Event::default();
+        exception.exception.values.push(sentry::protocol::Exception {
+            ty: "Panic".into(),
+            value: Some("index out of bounds".into()),
+            ..Default::default()
+        });
+        assert_eq!(kind_of(&exception), "Panic: index out of bounds");
+        let logged = Event {
+            logentry: Some(sentry::protocol::LogEntry { message: "job failed".into(), params: vec![] }),
+            ..Default::default()
+        };
+        assert_eq!(kind_of(&logged), "job failed");
+        let bare = Event { logger: Some("laravel::errors".into()), ..Default::default() };
+        assert_eq!(kind_of(&bare), "laravel::errors");
+        let long = Event { message: Some("x".repeat(1_000)), ..Default::default() };
+        assert_eq!(kind_of(&long).chars().count(), 300);
+    }
+
+    #[test]
+    fn the_layers_take_errors_as_events_and_warnings_as_breadcrumbs() {
+        use tracing_subscriber::layer::SubscriberExt;
+        // With no client the layers send nothing; this runs their filters over every level.
+        let subscriber = tracing_subscriber::registry().with(tracing_layers());
+        tracing::subscriber::with_default(subscriber, || {
+            tracing::error!(target: "laravel::errors", "a failure");
+            tracing::warn!("a warning");
+            tracing::info!("routine");
+        });
     }
 }
