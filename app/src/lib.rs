@@ -17,6 +17,7 @@ pub mod models;
 pub mod notify;
 pub mod plane_setup;
 pub mod planes;
+pub mod reporting;
 #[path = "../database/seeders/mod.rs"]
 pub mod seeders;
 pub mod testing;
@@ -44,6 +45,12 @@ pub fn configure() -> ApplicationBuilder {
             http::security::check(config, production)?;
             config.section::<config::DevLogin>().check(&config.app.env)?;
             Ok(())
+        })
+        // Errors to Sentry, when FLEETLAYER_SENTRY_DSN is set (reporting.rs)
+        .with_logging(|logging, _| {
+            if reporting::enabled() {
+                logging.layer(reporting::tracing_layers());
+            }
         })
         .with_middleware(|middleware, config| {
             let proxies = config.section::<config::Network>().trusted_proxies.clone();
@@ -87,5 +94,6 @@ pub fn configure() -> ApplicationBuilder {
             commands.add::<console::staff::OrgSetPlan>();
             commands.add::<console::staff::OrgDelete>();
             commands.add::<console::staff::StripeSetup>();
+            commands.add::<console::staff::SentryTest>();
         })
 }

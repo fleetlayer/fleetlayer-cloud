@@ -2,7 +2,6 @@
 672 app/src/auth/invitations.rs
 518 app/src/auth/sign_in.rs
 582 app/src/billing/routes.rs
-509 app/src/config.rs
 750 app/src/waitlist.rs
 818 crates/envschema/src/lib.rs
 617 frontend/src/pages/BillingPage.tsx
