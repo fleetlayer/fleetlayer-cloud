@@ -1,7 +1,18 @@
 // From VisualCI (Apache-2.0), changed: no project, build or snapshot crumbs, demo banner or public projects.
 import { useEffect, useRef, type MouseEvent, type ReactNode } from 'react'
 import { Link, Outlet, useNavigate, useParams } from '@tanstack/react-router'
-import { ChatTextIcon, CreditCardIcon, KeyIcon, ListChecksIcon, MonitorIcon, MoonIcon, PaperPlaneTiltIcon, SignOutIcon, SunIcon, UsersIcon } from '@phosphor-icons/react'
+import {
+  ChatTextIcon,
+  CreditCardIcon,
+  KeyIcon,
+  ListChecksIcon,
+  MonitorIcon,
+  MoonIcon,
+  PaperPlaneTiltIcon,
+  SignOutIcon,
+  SunIcon,
+  UsersIcon,
+} from '@phosphor-icons/react'
 import { useInvitationAnswer, useLogout, useMe } from '../api/hooks'
 import { errorMessage } from '../api/client'
 import { useTheme, type ThemePref } from '../lib/theme'
@@ -29,7 +40,10 @@ export function ThemeToggle() {
 
 /** The organization whose billing the menu's Billing link opens: the one on screen, else the last one visited, else
  * the first one this person administers. Only admins get the link (billing is theirs). */
-function billingOrg(me: NonNullable<ReturnType<typeof useMe>['data']>, current: string | undefined): string | undefined {
+function billingOrg(
+  me: NonNullable<ReturnType<typeof useMe>['data']>,
+  current: string | undefined,
+): string | undefined {
   const admin = (slug: string | null | undefined) =>
     slug ? me.organizations.find((o) => o.slug === slug && o.role === 'admin')?.slug : undefined
   let last: string | null = null

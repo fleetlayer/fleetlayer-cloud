@@ -28,7 +28,13 @@ export function HeardAboutCard({ options }: { options: HeardAboutOption[] }) {
       <div className="heard-about-options" role="radiogroup" aria-labelledby={`${id}-title`}>
         {options.map((o) => (
           <label key={o.key} className="heard-about-option">
-            <input type="radio" name={`${id}-source`} value={o.key} checked={source === o.key} onChange={() => setSource(o.key)} />
+            <input
+              type="radio"
+              name={`${id}-source`}
+              value={o.key}
+              checked={source === o.key}
+              onChange={() => setSource(o.key)}
+            />
             {o.label}
           </label>
         ))}
@@ -44,7 +50,14 @@ export function HeardAboutCard({ options }: { options: HeardAboutOption[] }) {
             onChange={(e) => setDetail(e.target.value)}
           />
         )}
-        <Button type="submit" variant="primary" size="sm" className="heard-about-save" loading={answer.isPending} disabled={!source}>
+        <Button
+          type="submit"
+          variant="primary"
+          size="sm"
+          className="heard-about-save"
+          loading={answer.isPending}
+          disabled={!source}
+        >
           Save
         </Button>
       </div>

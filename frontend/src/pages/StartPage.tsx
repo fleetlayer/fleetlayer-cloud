@@ -30,7 +30,8 @@ export function StartPage() {
   const { org } = route.useParams()
   const o = useOrg(org)
   const q = usePlanes(org)
-  if (!o.data || q.data === undefined) return <QueryState error={o.error ?? q.error} isPending={o.isPending || q.isPending} />
+  if (!o.data || q.data === undefined)
+    return <QueryState error={o.error ?? q.error} isPending={o.isPending || q.isPending} />
   // Onboarding is off on this server: the page isn't there.
   if (q.data === null) return <QueryState error={new ApiError(404, 'Not found', null)} isPending={false} />
   const plane = q.data.planes[0]
@@ -115,8 +116,8 @@ function Choose({ org, planes }: { org: string; planes: Planes }) {
         <div className="panel">
           <h2>Run it yourself</h2>
           <p className="muted">
-            Fleetlayer is open source. The getting-started guide installs the control plane and a first machine in a
-            few commands. Choose “I run my own” and we stop offering a hosted plane; you can change it here later.
+            Fleetlayer is open source. The getting-started guide installs the control plane and a first machine in a few
+            commands. Choose “I run my own” and we stop offering a hosted plane; you can change it here later.
           </p>
           <div className="form-actions">
             <a className="btn btn-secondary" href={SELF_HOSTED_GUIDE}>

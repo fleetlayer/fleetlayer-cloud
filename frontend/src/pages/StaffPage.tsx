@@ -1,7 +1,13 @@
 // From VisualCI (Apache-2.0), changed: links to the waitlist; open organization invitations to revoke.
 import { Link } from '@tanstack/react-router'
 import { errorMessage } from '../api/client'
-import { useReleasePlaneName, useRevokeInvitation, useStaffInvitations, useStaffPlanes, useStaffSignups } from '../api/hooks'
+import {
+  useReleasePlaneName,
+  useRevokeInvitation,
+  useStaffInvitations,
+  useStaffPlanes,
+  useStaffSignups,
+} from '../api/hooks'
 import { QueryState } from '../components/QueryState'
 import { Button, Empty, Pill } from '../components/ui'
 import { fullDate, timeAgo } from '../lib/format'
@@ -43,8 +49,7 @@ export function StaffPage() {
               {list.map((u) => (
                 <tr key={u.email}>
                   <td>
-                    <strong>{u.name}</strong>{' '}
-                    <span className="muted">{u.login ? `@${u.login}` : u.email}</span>
+                    <strong>{u.name}</strong> <span className="muted">{u.login ? `@${u.login}` : u.email}</span>
                   </td>
                   <td>{u.heard_about ?? <span className="muted">—</span>}</td>
                   <td className="num muted" title={fullDate(u.created_at)}>
@@ -172,7 +177,11 @@ function PlaneNames() {
                         variant="ghost"
                         loading={release.isPending && release.variables === p.id}
                         onClick={() => {
-                          if (window.confirm(`Release ${p.address}? ${p.organization.name} loses the name and anyone can take it.`))
+                          if (
+                            window.confirm(
+                              `Release ${p.address}? ${p.organization.name} loses the name and anyone can take it.`,
+                            )
+                          )
                             release.mutate(p.id)
                         }}
                       >

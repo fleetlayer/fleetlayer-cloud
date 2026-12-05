@@ -125,11 +125,24 @@ export type FailedEmail = {
   created_at: string
   failed_at: string
 }
-export type EmailPreview = { label: string; kind: string; subject: string; text: string; html: string; can_turn_off: boolean }
+export type EmailPreview = {
+  label: string
+  kind: string
+  subject: string
+  text: string
+  html: string
+  can_turn_off: boolean
+}
 
 export type HeardAboutOption = { key: string; label: string; short_label: string; detail_label: string | null }
 
-export type Signup = { name: string; email: string; login: string | null; created_at: string; heard_about: string | null }
+export type Signup = {
+  name: string
+  email: string
+  login: string | null
+  created_at: string
+  heard_about: string | null
+}
 
 /** One piece of feedback an agent sent about Fleetlayer (support_send or the API), for staff. */
 export type StaffFeedback = {

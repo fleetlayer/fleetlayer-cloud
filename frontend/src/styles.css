@@ -117,7 +117,7 @@
     --color-ink: oklch(95% 0.006 262);
     --color-ink-2: oklch(84% 0.01 262);
     --color-muted: oklch(68% 0.014 262);
-  --color-faint: oklch(52% 0.012 262);
+    --color-faint: oklch(52% 0.012 262);
     --color-faint: oklch(52% 0.012 262);
     --color-faint: oklch(52% 0.014 262);
     --color-accent: oklch(72% 0.15 256);
@@ -2280,7 +2280,6 @@ a.stat-cell:hover {
   }
 }
 
-
 /* On a phone the view modes wrap rather than widen the page, and drop their keyboard hints (no keyboard). */
 @media (max-width: 640px) {
   .review-bar .seg {
@@ -2477,15 +2476,40 @@ a.stat-cell:hover {
 }
 
 /* Credit packs on the billing page */
-.pack-row { margin: 12px 0; }
-.pack-reload { display: grid; gap: 8px; margin-top: 8px; }
-.pack-reload-input { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.pack-reload-input .input { width: 5.5em; }
+.pack-row {
+  margin: 12px 0;
+}
+.pack-reload {
+  display: grid;
+  gap: 8px;
+  margin-top: 8px;
+}
+.pack-reload-input {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.pack-reload-input .input {
+  width: 5.5em;
+}
 
 /* Landing: the JSON snapshot example */
-.lp-json { align-self: start; margin: 0; }
-.lp-json h3 { display: flex; gap: 8px; align-items: baseline; margin: 0 0 8px; font-size: 0.95rem; }
-.lp-json-note { margin: 10px 0 0; font-size: 0.85rem; }
+.lp-json {
+  align-self: start;
+  margin: 0;
+}
+.lp-json h3 {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  margin: 0 0 8px;
+  font-size: 0.95rem;
+}
+.lp-json-note {
+  margin: 10px 0 0;
+  font-size: 0.85rem;
+}
 
 /* ---- Docs (/docs): the landing page's header and footer, a sidebar, and one column of prose. */
 
@@ -2595,7 +2619,6 @@ a.stat-cell:hover {
   line-height: 1.15;
   color: var(--color-ink);
 }
-
 
 .docs-content h2,
 .docs-content h3 {

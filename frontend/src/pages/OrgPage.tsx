@@ -47,7 +47,9 @@ export function OrgPage() {
         </Link>
       </div>
 
-      {me.data?.heard_about_pending && me.data.heard_about_options && <HeardAboutCard options={me.data.heard_about_options} />}
+      {me.data?.heard_about_pending && me.data.heard_about_options && (
+        <HeardAboutCard options={me.data.heard_about_options} />
+      )}
 
       {planes.data?.planes[0] ? (
         <PlaneCard plane={planes.data.planes[0]} />

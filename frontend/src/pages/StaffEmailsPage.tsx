@@ -77,10 +77,19 @@ function FailedEmails({ failed }: { failed: FailedEmail[] }) {
               </span>
             </span>
             <span className="row-actions">
-              <Button size="sm" loading={resolve.isPending && resolve.variables?.id === e.id && resolve.variables.action === 'retry'} onClick={() => resolve.mutate({ id: e.id, action: 'retry' })}>
+              <Button
+                size="sm"
+                loading={resolve.isPending && resolve.variables?.id === e.id && resolve.variables.action === 'retry'}
+                onClick={() => resolve.mutate({ id: e.id, action: 'retry' })}
+              >
                 Retry
               </Button>
-              <Button size="sm" variant="ghost" loading={resolve.isPending && resolve.variables?.id === e.id && resolve.variables.action === 'dismiss'} onClick={() => resolve.mutate({ id: e.id, action: 'dismiss' })}>
+              <Button
+                size="sm"
+                variant="ghost"
+                loading={resolve.isPending && resolve.variables?.id === e.id && resolve.variables.action === 'dismiss'}
+                onClick={() => resolve.mutate({ id: e.id, action: 'dismiss' })}
+              >
                 Dismiss
               </Button>
             </span>

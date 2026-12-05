@@ -68,7 +68,11 @@ export function CreateForm({
           {effectiveSlug || '…'}
         </div>
       </Field>
-      {error != null && <div className="field-error" role="alert">{errorMessage(error)}</div>}
+      {error != null && (
+        <div className="field-error" role="alert">
+          {errorMessage(error)}
+        </div>
+      )}
       <div className="form-actions">
         <Button type="submit" variant="primary" loading={pending} disabled={!slugValid || !name.trim()}>
           {submitLabel}

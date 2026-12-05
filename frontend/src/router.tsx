@@ -37,9 +37,21 @@ const appRoute = createRoute({ getParentRoute: () => rootRoute, id: '_app', comp
 const accountRoute = createRoute({ getParentRoute: () => appRoute, path: 'account', component: AccountPage })
 
 // `staff` is reserved too. The API answers 404 to anyone who isn't staff.
-const staffFeedbackRoute = createRoute({ getParentRoute: () => appRoute, path: 'staff/feedback', component: StaffFeedbackPage })
-const staffEmailsRoute = createRoute({ getParentRoute: () => appRoute, path: 'staff/emails', component: StaffEmailsPage })
-const staffWaitlistRoute = createRoute({ getParentRoute: () => appRoute, path: 'staff/waitlist', component: StaffWaitlistPage })
+const staffFeedbackRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: 'staff/feedback',
+  component: StaffFeedbackPage,
+})
+const staffEmailsRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: 'staff/emails',
+  component: StaffEmailsPage,
+})
+const staffWaitlistRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: 'staff/waitlist',
+  component: StaffWaitlistPage,
+})
 const staffRoute = createRoute({ getParentRoute: () => appRoute, path: 'staff', component: StaffPage })
 const askRoute = createRoute({ getParentRoute: () => appRoute, path: 'account/ask', component: AskPage })
 // `device` is a reserved slug: the CLI's sign-in sends people here to approve its code.
@@ -50,7 +62,11 @@ const orgRoute = createRoute({ getParentRoute: () => appRoute, path: '$org', com
 // Getting started: where the organization's control plane runs (sc-9535). Not found while the server's onboarding is off.
 const startRoute = createRoute({ getParentRoute: () => appRoute, path: '$org/start', component: StartPage })
 
-const billingRoute = createRoute({ getParentRoute: () => appRoute, path: '$org/billing', component: () => <BillingPage tab="plan" /> })
+const billingRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: '$org/billing',
+  component: () => <BillingPage tab="plan" />,
+})
 const billingMethodsRoute = createRoute({
   getParentRoute: () => appRoute,
   path: '$org/billing/payment-methods',

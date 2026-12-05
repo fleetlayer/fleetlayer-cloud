@@ -88,8 +88,7 @@ export function Members({
                     <span className="member">
                       <Avatar name={m.name} url={m.avatar_url} size={22} />
                       <span>
-                        <strong>{m.name}</strong>{' '}
-                        <span className="muted">{m.login ? `@${m.login}` : m.email}</span>
+                        <strong>{m.name}</strong> <span className="muted">{m.login ? `@${m.login}` : m.email}</span>
                       </span>
                       {m.billing_owner && (
                         <Pill title="Looks after the bill: plans, payment methods, invoices and billing emails">
@@ -165,7 +164,8 @@ export function Members({
             {invitations.map((i) => (
               <tr key={i.id}>
                 <td>
-                  <span className="mono">{i.invitee}</span> <span className="muted">invited {timeAgo(i.created_at)}</span>
+                  <span className="mono">{i.invitee}</span>{' '}
+                  <span className="muted">invited {timeAgo(i.created_at)}</span>
                 </td>
                 <td>
                   <Pill>{i.role}</Pill>
@@ -218,44 +218,44 @@ function InviteForm({ org }: { org: string }) {
   const [sent, setSent] = useState<string | null>(null)
   return (
     <div className="invite">
-    <form
-      className="input-row invite-row"
-      onSubmit={(e) => {
-        e.preventDefault()
-        const who = invitee.trim()
-        if (!who) return
-        invite.mutate(
-          { invitee: who, role },
-          {
-            onSuccess: () => {
-              setSent(who)
-              setInvitee('')
+      <form
+        className="input-row invite-row"
+        onSubmit={(e) => {
+          e.preventDefault()
+          const who = invitee.trim()
+          if (!who) return
+          invite.mutate(
+            { invitee: who, role },
+            {
+              onSuccess: () => {
+                setSent(who)
+                setInvitee('')
+              },
             },
-          },
-        )
-      }}
-    >
-      <input
-        className="input"
-        aria-label="Email address or GitHub login"
-        placeholder="Email address or GitHub login"
-        value={invitee}
-        onChange={(e) => {
-          setSent(null)
-          setInvitee(e.target.value)
+          )
         }}
-      />
-      <select className="input" aria-label="Role" value={role} onChange={(e) => setRole(e.target.value as Role)}>
-        {ROLES.map((r) => (
-          <option key={r.value} value={r.value} title={r.body}>
-            {r.label}
-          </option>
-        ))}
-      </select>
-      <Button type="submit" variant="primary" loading={invite.isPending} disabled={!invitee.trim()}>
-        Invite
-      </Button>
-    </form>
+      >
+        <input
+          className="input"
+          aria-label="Email address or GitHub login"
+          placeholder="Email address or GitHub login"
+          value={invitee}
+          onChange={(e) => {
+            setSent(null)
+            setInvitee(e.target.value)
+          }}
+        />
+        <select className="input" aria-label="Role" value={role} onChange={(e) => setRole(e.target.value as Role)}>
+          {ROLES.map((r) => (
+            <option key={r.value} value={r.value} title={r.body}>
+              {r.label}
+            </option>
+          ))}
+        </select>
+        <Button type="submit" variant="primary" loading={invite.isPending} disabled={!invitee.trim()}>
+          Invite
+        </Button>
+      </form>
       {invite.error && <p className="field-error">{errorMessage(invite.error)}</p>}
       {sent && !invite.error && (
         <p className="hint" role="status">
