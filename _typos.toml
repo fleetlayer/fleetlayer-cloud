@@ -1,0 +1,8 @@
+# Spelling (typos). The words below are misspelt on purpose: envschema's tests and README show how it suggests the
+# right name for a mistyped environment variable.
+[default.extend-words]
+REGOIN = "REGOIN"
+DATABSE = "DATABSE"
+
+[files]
+extend-exclude = ["target/", "frontend/node_modules/", "*.lock", "frontend/pnpm-lock.yaml"]

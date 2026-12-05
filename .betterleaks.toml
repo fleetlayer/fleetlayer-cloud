@@ -1,0 +1,13 @@
+# Secret scanning (Betterleaks): its default rules, minus the placeholder credentials this repo uses on purpose: the
+# example Postgres URLs with the password "secret", and CI's throwaway test database (user and password "fleetlayer").
+# Passed explicitly with --config (lefthook.yml, CI); add to the regexes only for a value that's certainly not a secret.
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Placeholder and CI-only Postgres credentials"
+regexTarget = "match"
+regexes = [
+  '''postgres://fleetlayer:(secret|fleetlayer)@''',
+  '''PASSWORD: fleetlayer''',
+]

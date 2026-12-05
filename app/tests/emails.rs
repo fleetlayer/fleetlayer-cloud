@@ -33,7 +33,8 @@ fn every_email_asks_for_a_reply() {
     }
 }
 
-/// With `FLEETLAYER_EMAIL_SNAPSHOTS=<dir>` (Fleetlayer's own CI), every email as HTML and text, for its visual job.
+/// With `FLEETLAYER_EMAIL_SNAPSHOTS=<dir>`, every email as HTML and text, to look over by hand. CI doesn't set it yet:
+/// screenshot tests in VisualCI are on the CI checklist (sc-9621).
 fn write_the_emails_for_fleetlayers_own_review() {
     let Ok(dir) = std::env::var("FLEETLAYER_EMAIL_SNAPSHOTS") else { return };
     let dir = std::path::Path::new(&dir);

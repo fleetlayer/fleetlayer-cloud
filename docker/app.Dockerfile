@@ -4,7 +4,7 @@
 # React frontend's build is the image's public/, next to the binary's base path, so the web server serves it and its
 # Content-Security-Policy hashes the very page it serves (app/src/http/security.rs refuses to boot without it).
 
-FROM node:24-trixie-slim AS frontend
+FROM node:24-trixie-slim@sha256:83079001d4ca6bf276035aa1c7b819b9542fc87a858a4fdc52ccc014bbf92143 AS frontend
 WORKDIR /src/frontend
 COPY frontend/package.json frontend/package-lock.json* frontend/pnpm-lock.yaml* ./
 RUN corepack enable && (if [ -f pnpm-lock.yaml ]; then pnpm install --frozen-lockfile; else npm ci; fi)
@@ -15,7 +15,7 @@ ENV FLEETLAYER_ANALYTICS=${FLEETLAYER_ANALYTICS}
 RUN if [ -f pnpm-lock.yaml ]; then pnpm build; else npm run build; fi
 
 # cargo-chef: the dependencies build in a layer of their own, rebuilt only when a Cargo.toml or Cargo.lock changes.
-FROM rust:1.99.1-trixie AS chef
+FROM rust:1.99.1-trixie@sha256:8a4e90c7946b74626488b1446f712c0fe0ed1a596cbd3d871684bc9c5433ae07 AS chef
 RUN cargo install cargo-chef --locked
 WORKDIR /src
 
@@ -36,7 +36,7 @@ ARG BUILD_SHA=dev
 ENV BUILD_SHA=${BUILD_SHA}
 RUN cargo build --release --locked -p fleetlayer-cloud --bin fleetlayer-cloud
 
-FROM debian:trixie-slim
+FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates && rm -rf /var/lib/apt/lists/* \
  && useradd --uid 10001 --create-home fleetlayer
 WORKDIR /app

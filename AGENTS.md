@@ -22,6 +22,16 @@ and the fleetlayer.ai site; this one is private.
   starts its own Postgres in Docker.
 - `docs/environment-variables.md` and `app/.env.example` are generated from `app/src/config.rs`: after changing a
   setting, run app/'s tests with `FLEETLAYER_GOLDEN_UPDATE=1` and commit both. CI fails when they differ.
+- **Hooks and checks.** After cloning or making a worktree, run `mise install && lefthook install`. The pre-commit
+  hook formats Rust (rustfmt) and the frontend (oxfmt, `frontend/.oxfmtrc.json`) and fixes spelling (typos), restaging
+  what it changes; CI never checks formatting. It also runs what CI's `checks` job runs: Betterleaks on the staged
+  change, actionlint and zizmor on workflows, hadolint on the Dockerfile. CI adds `cargo deny check` (advisories,
+  licences, sources: `deny.toml`). Tool versions are in `mise.toml`.
+- Actions are pinned to commit SHAs (`pinact run` pins a new one; zizmor fails an unpinned one) and images by digest.
+  Dependabot moves both, after a 7-day cooldown; upgrade by hand only to a release at least 7 days old.
+- An ignore needs its reason beside it: `deny.toml`'s advisory ignores (and a date to revisit), `.betterleaks.toml`
+  for placeholder values, `.betterleaksignore` only for findings already in history, `_typos.toml` for words misspelt
+  on purpose, `.hadolint.yaml` for rules that don't fit.
 - A test never skips quietly: when a service it needs is missing, it fails with a message naming the service.
 - Every background process (the worker, the scheduler's tasks) ships with a heartbeat that checks the work is done,
   not just that the process is up, in the same change (`app/src/heartbeat.rs`, `/status`).

@@ -1,6 +1,5 @@
 //! The answers recorded from the Loco server's request tests, as the port's contract: the same request must answer the
-//! same JSON once run-to-run noise (ids, slugs, tokens, times, signatures) is replaced by numbered placeholders. CI's
-//! visual job sends these files to Fleetlayer as its `json/` snapshots.
+//! same JSON once run-to-run noise (ids, slugs, tokens, times, signatures) is replaced by numbered placeholders.
 
 use std::collections::HashMap;
 use std::sync::LazyLock;
