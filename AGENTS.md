@@ -32,10 +32,9 @@ and the fleetlayer.ai site; this one is private.
 - Actions are pinned to commit SHAs (`pinact run` pins a new one; zizmor fails an unpinned one) and images by digest.
   Dependabot moves both, after a 7-day cooldown; upgrade by hand only to a release at least 7 days old.
   Rust moves by hand: `rust-toolchain.toml` and the Dockerfile's `rust:` image together; Node by hand from LTS to LTS.
-- On main, the image job scans the pushed image with Trivy (fixable HIGH or CRITICAL fails it, so nothing deploys) and
-  attests its build provenance (`gh attestation verify oci://ghcr.io/fleetlayer/fleetlayer-cloud@<digest> -R
-  fleetlayer/fleetlayer-cloud`). The runtime stage runs `apt-get upgrade`, so a Debian fix lands without waiting for a
-  new base image.
+- On main, the image job scans the pushed image with Trivy (fixable HIGH or CRITICAL fails it, so nothing deploys).
+  The runtime stage runs `apt-get upgrade`, so a Debian fix lands without waiting for a new base image. No build
+  provenance: GitHub stores attestations for private repositories only on Enterprise Cloud.
 - An ignore needs its reason beside it: `deny.toml`'s advisory ignores (and a date to revisit), `.betterleaks.toml`
   for placeholder values, `.betterleaksignore` only for findings already in history, `_typos.toml` for words misspelt
   on purpose, `.hadolint.yaml` for rules that don't fit, `.trivyignore.yaml` with an expiry of six months at most.
