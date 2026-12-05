@@ -40,6 +40,11 @@ and the fleetlayer.ai site; this one is private.
   the scheduler). A new setting that production requires needs a placeholder in that script.
   The runtime stage runs `apt-get upgrade`, so a Debian fix lands without waiting for a new base image. No build
   provenance: GitHub stores attestations for private repositories only on Enterprise Cloud.
+- End-to-end tests (`e2e/`, Playwright): `scripts/ci/e2e` serves the built frontend from a debug build with a fresh
+  database, `APP_ENV=local` and the development sign-in, and clicks through the waitlist, sign-in and staff pages. CI's
+  `e2e` job runs it before the image is built, and sends each `shot()` to VisualCI (project `docspring/fleetlayer-cloud`,
+  build `e2e`). No retries: a flaky test fails. A new page worth guarding gets a test and a `shot()`; keep screenshots
+  free of the clock and random data (fresh database, fixed addresses), so two runs give the same pixels.
 - Files stay short enough to read whole: code up to 500 lines, tests up to 1,000 (`scripts/ci/check-file-length`).
   Split a file that reaches its cap. The files that were already longer are listed in
   `scripts/ci/file-length-exceptions` and may only shrink; never add a line there or raise a number.

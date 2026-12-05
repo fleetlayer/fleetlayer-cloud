@@ -1,0 +1,65 @@
+#!/usr/bin/env bash
+# The end-to-end tests (e2e/): the app as built, the Rust server serving the built frontend from public/ as the image
+# does, with a fresh database, clicked through in Chromium. APP_ENV=local with the development sign-in on, and one
+# host for everything (the host URLs unset), so the tests sign in without GitHub. Screenshots go to
+# tmp/e2e/screenshots (CI sends them to VisualCI), the server's log to tmp/e2e/server.log.
+#
+#   scripts/ci/e2e
+#
+# Needs DATABASE_URL (a Postgres it may drop and create the database of), the app built (E2E_APP_BIN, default
+# target/debug/fleetlayer-cloud), the frontend built (frontend/dist), and e2e/'s packages and Playwright's Chromium
+# installed (`pnpm install && pnpm exec playwright install chromium` in e2e/).
+set -euo pipefail
+
+root=$(cd "$(dirname "$0")/../.." && pwd)
+out=$root/tmp/e2e
+run=$root/tmp/e2e-run
+port=${E2E_PORT:-5160}
+app=${E2E_APP_BIN:-$root/target/debug/fleetlayer-cloud}
+: "${DATABASE_URL:?DATABASE_URL is needed: a Postgres the tests may drop and create the database of}"
+
+fail() {
+  echo "e2e: $*" >&2
+  exit 1
+}
+
+[ -x "$app" ] || fail "no app at $app: build it (cargo build -p fleetlayer-cloud) or set E2E_APP_BIN"
+[ -f "$root/frontend/dist/index.html" ] || fail "the frontend isn't built: pnpm build in frontend/"
+
+rm -rf "$out" "$run"
+mkdir -p "$out/screenshots" "$run/storage/app" "$run/storage/framework" "$run/storage/logs"
+ln -sfn "$root/frontend/dist" "$run/public"
+
+# A fresh database every run.
+db=${DATABASE_URL##*/}
+psql "${DATABASE_URL%/*}/postgres" -qc "DROP DATABASE IF EXISTS $db WITH (FORCE)"
+psql "${DATABASE_URL%/*}/postgres" -qc "CREATE DATABASE $db"
+
+export APP_ENV=local APP_BASE_PATH=$run APP_URL=http://127.0.0.1:$port SERVER_HOST=127.0.0.1 SERVER_PORT=$port
+key=$(head -c 32 /dev/urandom | base64)
+export APP_KEY=base64:$key LOG_CHANNEL=stderr
+export FLEETLAYER_DEV_LOGIN=true FLEETLAYER_WAITLIST=true
+# GitHub sign-in configured, as in production, so the sign-in page offers it; nothing here reaches GitHub.
+export GITHUB_CLIENT_ID=e2e-placeholder GITHUB_CLIENT_SECRET=e2e-placeholder
+unset FLEETLAYER_SITE_URL FLEETLAYER_APP_URL FLEETLAYER_API_URL
+
+"$app" migrate --force >"$out/migrate.log" 2>&1 || { cat "$out/migrate.log" >&2; fail "migrations failed"; }
+"$app" user:create --email staff@e2e.test --name Staff --staff >>"$out/migrate.log" 2>&1 ||
+  { cat "$out/migrate.log" >&2; fail "user:create failed"; }
+
+"$app" serve >"$out/server.log" 2>&1 &
+server=$!
+trap 'kill "$server" 2>/dev/null || true' EXIT INT TERM
+i=0
+until curl -fsS --max-time 2 "http://127.0.0.1:$port/up" >/dev/null 2>&1; do
+  kill -0 "$server" 2>/dev/null || { tail -40 "$out/server.log" >&2; fail "the server exited"; }
+  i=$((i + 1))
+  [ "$i" -lt 60 ] || { tail -40 "$out/server.log" >&2; fail "the server didn't answer /up in 60s"; }
+  sleep 1
+done
+
+cd "$root/e2e"
+status=0
+E2E_BASE_URL=http://127.0.0.1:$port pnpm exec playwright test || status=$?
+[ "$status" -eq 0 ] || { echo "--- server log (last 60 lines)" >&2; tail -60 "$out/server.log" >&2; }
+exit "$status"

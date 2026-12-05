@@ -112,8 +112,65 @@ jobs:
       - run: pnpm test --coverage
       - run: pnpm build
 
+  # The end-to-end tests (e2e/, run by scripts/ci/e2e): the app as built, serving the built frontend, clicked through in
+  # Chromium against a fresh database. Each step's screenshot goes to VisualCI as the `e2e` build, its own check.
+  e2e:
+    runs-on: ${{ fromJSON(vars.CI_RUNNER || '"ubuntu-latest"') }}
+    timeout-minutes: 40
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: fleetlayer
+          POSTGRES_PASSWORD: fleetlayer
+          POSTGRES_DB: fleetlayer_cloud_e2e
+        ports: ["55433:5432"]
+        options: --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # VisualCI finds the baseline through the commit's ancestors.
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - run: rustup show active-toolchain || rustup toolchain install
+      - run: cargo build --locked -p fleetlayer-cloud
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: frontend/package.json
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24.21.0"
+          cache: pnpm
+          cache-dependency-path: |
+            frontend/pnpm-lock.yaml
+            e2e/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile && pnpm build
+        working-directory: frontend
+      - run: pnpm install --frozen-lockfile && pnpm exec playwright install --with-deps chromium
+        working-directory: e2e
+      - run: scripts/ci/e2e
+        env:
+          DATABASE_URL: postgres://fleetlayer:fleetlayer@127.0.0.1:55433/fleetlayer_cloud_e2e
+      # The screenshots go up even when a test failed: the last one shows where it stopped.
+      - uses: DocSpring/visualci/clients/github-action@c337eeafa6b1f044349251988a4dbc382db30628 # v0.2.29
+        if: ${{ !cancelled() }}
+        with:
+          token: ${{ secrets.VISUALCI_TOKEN }}
+          name: e2e
+          upload: tmp/e2e/screenshots --platform chrome-linux
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: e2e
+          path: tmp/e2e
+          retention-days: 7
+
   image:
-    needs: [checks, lint, app, frontend]
+    needs: [checks, lint, app, frontend, e2e]
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     runs-on: ${{ fromJSON(vars.CI_RUNNER || '"ubuntu-latest"') }}
     timeout-minutes: 60
