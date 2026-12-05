@@ -85,7 +85,7 @@ jobs:
       - run: rustup component add llvm-tools
       - name: cargo test with coverage
         env:
-          FLOOR: "0"
+          FLOOR: "87"
         run: cargo llvm-cov --locked --workspace --summary-only --fail-under-lines "$FLOOR"
 
   frontend:
