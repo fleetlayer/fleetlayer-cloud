@@ -19,6 +19,7 @@ import type {
   StaffInvitation,
   Waitlist,
 } from './types'
+import type { Plane, PlaneNameCheck, Planes } from './types'
 
 const enc = encodeURIComponent
 const orgPath = (org: string) => `/api/ui/orgs/${enc(org)}`
@@ -371,5 +372,37 @@ export function useInvoices(org: string) {
         `${orgPath(org)}/billing/invoices${pageParam ? `?after=${enc(pageParam)}` : ''}`,
       ),
     getNextPageParam: (last) => (last.has_more && last.invoices.length ? last.invoices[last.invoices.length - 1].id : undefined),
+  })
+}
+
+// Hosted planes (sc-9535). The list answers 404 while FLEETLAYER_ONBOARDING is off: `null` then, and nothing shows.
+export function usePlanes(org: string) {
+  return useQuery({
+    queryKey: ['planes', org],
+    queryFn: async () => {
+      try {
+        return await get<Planes>(`${orgPath(org)}/planes`)
+      } catch (e) {
+        if (e instanceof ApiError && e.status === 404) return null
+        throw e
+      }
+    },
+  })
+}
+
+export function usePlaneName(name: string) {
+  return useQuery({
+    queryKey: ['plane-name', name],
+    queryFn: () => get<PlaneNameCheck>(`/api/ui/plane-names/${enc(name)}`),
+    enabled: name.length > 0,
+    staleTime: 10_000,
+  })
+}
+
+export function useCreatePlane(org: string) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (v: { name: string; region: string }) => post<{ plane: Plane }>(`${orgPath(org)}/planes`, v),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['planes', org] }),
   })
 }

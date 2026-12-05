@@ -115,6 +115,23 @@ Carried over from VisualCI and kept working, though only staff use them while th
   overrides with reminders. Stripe is optional: without its keys the app runs without billing.
 - Staff pages: sign-ups, the email outbox, feedback and the waitlist.
 
+## Hosted planes: getting started (`app/src/planes.rs`, sc-9535)
+
+Behind `FLEETLAYER_ONBOARDING` (off by default; off, the routes and the page are 404s). An organization's page shows
+its admins "Set up your control plane", which opens `/<org>/start`: "Where should your control plane run?"
+
+- **Hosted:** a name, which is the plane's address (`<name>.fleetlayer.cloud`): a DNS label of 3 to 40 lowercase
+  letters, digits and dashes, starting with a letter, never ending with a dash or holding two in a row, and not one of
+  the reserved names (ours, and ones that read as a mail or name server). Names are unique across organizations;
+  the form checks as you type (`GET /api/ui/plane-names/{name}`). The region is EU (Germany), the only one offered.
+- **Self-hosted:** a link to the getting-started guide on fleetlayer.ai. Nothing is recorded.
+
+`POST /api/ui/orgs/{org}/planes` (admins only) records the request in `planes` with state `requested`, and that's
+all: nothing starts a plane yet. The page says so ("Hosted planes aren't running yet"), and the organization's page
+shows the address with its state. One plane per organization for now. The cell manager (sc-9505), through the
+customer API (sc-9504), moves the state on (`creating`, `ready`, `failed`); sc-9504 adds the plane's address in the
+cluster and `deleted_at`.
+
 ## Heartbeats
 
 Every scheduled task pushes its result to its own Gatus external endpoint (`FLEETLAYER_<NAME>_HEARTBEAT_URL` and

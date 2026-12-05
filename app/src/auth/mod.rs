@@ -189,6 +189,7 @@ pub fn routes(route: &mut laravel::prelude::Router) {
     beta::routes(route);
     billing_owner::routes(route);
     email_login::routes(route);
+    crate::planes::routes(route);
     route.get("/auth/{forge}", sign_in::start);
     route.get("/auth/{forge}/callback", sign_in::callback);
     route.get("/auth/session", sign_in::session);

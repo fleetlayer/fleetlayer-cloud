@@ -14,6 +14,7 @@ import { StaffPage } from './pages/StaffPage'
 import { StaffWaitlistPage } from './pages/StaffWaitlistPage'
 import { AskPage } from './pages/AskPage'
 import { DevicePage } from './pages/DevicePage'
+import { StartPage } from './pages/StartPage'
 
 const rootRoute = createRootRouteWithContext<{ queryClient: QueryClient }>()({
   component: Outlet,
@@ -46,6 +47,9 @@ const deviceRoute = createRoute({ getParentRoute: () => appRoute, path: 'device'
 
 const orgRoute = createRoute({ getParentRoute: () => appRoute, path: '$org', component: OrgPage })
 
+// Getting started: where the organization's control plane runs (sc-9535). Not found while the server's onboarding is off.
+const startRoute = createRoute({ getParentRoute: () => appRoute, path: '$org/start', component: StartPage })
+
 const billingRoute = createRoute({ getParentRoute: () => appRoute, path: '$org/billing', component: () => <BillingPage tab="plan" /> })
 const billingUsageRoute = createRoute({ getParentRoute: () => appRoute, path: '$org/billing/usage', component: () => <BillingPage tab="usage" /> })
 const billingMethodsRoute = createRoute({
@@ -74,6 +78,7 @@ const routeTree = rootRoute.addChildren([
     billingUsageRoute,
     billingMethodsRoute,
     billingInvoicesRoute,
+    startRoute,
   ]),
 ])
 

@@ -3176,3 +3176,31 @@ a.stat-cell:hover {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+
+/* Getting started (sc-9535): the hosted or self-hosted choice, and the plane's address as its name is typed. */
+.plane-kinds {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.plane-address {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.plane-address .input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.plane-host {
+  font-size: var(--text-md);
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 560px) {
+  .plane-kinds {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
