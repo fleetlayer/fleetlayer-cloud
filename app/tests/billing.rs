@@ -4,7 +4,7 @@
 
 use app::billing::webhook::verify_signature;
 use app::models::User;
-use hmac::{Hmac, Mac};
+use hmac::{Hmac, KeyInit, Mac};
 use laravel::db;
 use laravel::http::client;
 use laravel::model::create;
