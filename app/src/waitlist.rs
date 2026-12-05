@@ -1,7 +1,7 @@
 //! The waitlist for hosted Fleetlayer, at the app's front page (`app.fleetlayer.ai`).
 //!
 //! - **Joining** (`POST /waitlist`): an email address, and optionally who it's for (their own agents or their team's),
-//!   what they'd use it for and a GitHub or X handle. It answers the same "check your inbox" page whatever happened, so
+//!   how they run their agents today and a GitHub or X handle. It answers the same "check your inbox" page whatever happened, so
 //!   the page never says whether an address is on the list.
 //! - **Double opt-in:** the confirmation email ([`Kind::WaitlistConfirm`]) has a link to confirm and one to leave. Each
 //!   link opens a page with a button that posts, so a mail scanner that follows links confirms or deletes nothing.
@@ -619,8 +619,9 @@ fn form_page(
              <label class=\"choice\"><input type=\"radio\" name=\"for\" value=\"own\"{own}> My own agents</label>\
              <label class=\"choice\"><input type=\"radio\" name=\"for\" value=\"team\"{team}> My team's agents</label>\
            </fieldset>\
-           <label for=\"note\">What would you use it for? <span class=\"optional\">Optional</span></label>\
-           <textarea id=\"note\" name=\"note\" rows=\"3\" maxlength=\"1000\">{note}</textarea>\
+           <label for=\"note\">How do you run your agents today? <span class=\"optional\">Optional</span></label>\
+           <textarea id=\"note\" name=\"note\" rows=\"3\" maxlength=\"1000\" \
+             placeholder=\"6 Claude Code sessions in tmux on a home server, Codex on my laptop\">{note}</textarea>\
            <label for=\"handle\">GitHub or X handle <span class=\"optional\">Optional</span></label>\
            <input id=\"handle\" name=\"handle\" type=\"text\" maxlength=\"100\" autocomplete=\"off\" \
              placeholder=\"@yourname\" value=\"{handle}\">\
