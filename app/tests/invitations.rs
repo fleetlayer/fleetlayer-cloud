@@ -255,3 +255,176 @@ async fn staff_are_no_admins_of_organizations_they_are_not_in(app: Application) 
         .assert_status(404);
     Ok(())
 }
+
+async fn expire(email: &str, ago: &str) -> laravel::Result<()> {
+    db::query!("UPDATE invitations SET expires_at = now() - {ago}::interval WHERE email = {email}").update().await?;
+    Ok(())
+}
+
+async fn invited_emails(to: &str) -> laravel::Result<i64> {
+    Ok(db::query!("SELECT count(*) FROM emails WHERE kind = 'invited' AND recipient = {to}")
+        .scalar()
+        .await?
+        .unwrap_or(0))
+}
+
+#[laravel::test]
+async fn an_invitation_expires_after_a_week_and_admins_send_it_again(app: Application) -> laravel::Result<()> {
+    let acme = org("acme").await?;
+    let admin = person("Grace", "grace@example.com").await?;
+    let member = person("Linus", "linus@example.com").await?;
+    let ada = person("Ada", "ada@example.com").await?;
+    join(acme, &admin, "admin", "created").await?;
+    join(acme, &member, "member", "invite").await?;
+    let sent = app
+        .post("/api/ui/orgs/acme/invitations")
+        .acting_as(&admin)
+        .header("sec-fetch-site", "same-origin")
+        .json(json!({ "invitee": "ada@example.com", "role": "member" }))
+        .await;
+    sent.assert_ok().assert_json_path("expired", false);
+    let id = sent.json()["id"].as_str().unwrap().to_string();
+    let days: Option<f64> = db::query!(
+        "SELECT extract(epoch FROM expires_at - now())::float8 / 86400 FROM invitations WHERE email = 'ada@example.com'"
+    )
+    .scalar()
+    .await?;
+    assert!((6.9..=7.0).contains(&days.unwrap()), "it lasts 7 days: {days:?}");
+    // Changing its role sends no second email.
+    app.post("/api/ui/orgs/acme/invitations")
+        .acting_as(&admin)
+        .header("sec-fetch-site", "same-origin")
+        .json(json!({ "invitee": "ada@example.com", "role": "read" }))
+        .await
+        .assert_ok();
+    assert_eq!(invited_emails("ada@example.com").await?, 1);
+
+    expire("ada@example.com", "1 minute").await?;
+    app.get("/api/ui/invitations").acting_as(&ada).await.assert_json_path("invitations", json!([]));
+    app.post(format!("/api/ui/invitations/{id}/accept"))
+        .acting_as(&ada)
+        .header("sec-fetch-site", "same-origin")
+        .await
+        .assert_status(404);
+    app.get("/api/ui/orgs/acme/members")
+        .acting_as(&admin)
+        .await
+        .assert_ok()
+        .assert_json_path("invitations.0.expired", true);
+
+    // Only its admins send it again.
+    app.post(format!("/api/ui/orgs/acme/invitations/{id}/resend"))
+        .acting_as(&member)
+        .header("sec-fetch-site", "same-origin")
+        .await
+        .assert_status(403);
+    app.post(format!("/api/ui/orgs/acme/invitations/{id}/resend"))
+        .acting_as(&admin)
+        .header("sec-fetch-site", "same-origin")
+        .await
+        .assert_ok()
+        .assert_json_path("expired", false)
+        .assert_json_path("role", "read");
+    assert_eq!(invited_emails("ada@example.com").await?, 2, "sending again is a new email");
+    app.post(format!("/api/ui/invitations/{id}/accept"))
+        .acting_as(&ada)
+        .header("sec-fetch-site", "same-origin")
+        .await
+        .assert_ok();
+    assert_eq!(role_of(acme, &ada).await?.as_deref(), Some("read"));
+    // Single-use: once accepted, there's nothing to send again.
+    app.post(format!("/api/ui/orgs/acme/invitations/{id}/resend"))
+        .acting_as(&admin)
+        .header("sec-fetch-site", "same-origin")
+        .await
+        .assert_status(404);
+    Ok(())
+}
+
+#[laravel::test]
+async fn inviting_someone_whose_invitation_expired_sends_it_again(app: Application) -> laravel::Result<()> {
+    let acme = org("acme").await?;
+    let admin = person("Grace", "grace@example.com").await?;
+    join(acme, &admin, "admin", "created").await?;
+    for _ in 0..2 {
+        app.post("/api/ui/orgs/acme/invitations")
+            .acting_as(&admin)
+            .header("sec-fetch-site", "same-origin")
+            .json(json!({ "invitee": "ada@example.com", "role": "member" }))
+            .await
+            .assert_ok()
+            .assert_json_path("expired", false);
+        expire("ada@example.com", "1 minute").await?;
+    }
+    assert_eq!(invited_emails("ada@example.com").await?, 2);
+    let rows: Option<i64> =
+        db::query!("SELECT count(*) FROM invitations WHERE email = 'ada@example.com'").scalar().await?;
+    assert_eq!(rows, Some(1), "the same invitation, sent again");
+    Ok(())
+}
+
+#[laravel::test]
+async fn staff_see_open_invitations_and_revoke_them(app: Application) -> laravel::Result<()> {
+    let acme = org("acme").await?;
+    let admin = person("Grace", "grace@example.com").await?;
+    let ada = person("Ada", "ada@example.com").await?;
+    join(acme, &admin, "admin", "created").await?;
+    let staff =
+        create!(User { pid: laravel::str::uuid7(), name: "Staff", email: "staff@fleetlayer.ai", staff: true }).await?;
+    for invitee in ["ada@example.com", "old@example.com"] {
+        app.post("/api/ui/orgs/acme/invitations")
+            .acting_as(&admin)
+            .header("sec-fetch-site", "same-origin")
+            .json(json!({ "invitee": invitee, "role": "member" }))
+            .await
+            .assert_ok();
+    }
+    expire("old@example.com", "1 minute").await?;
+
+    app.get("/api/ui/staff/invitations").acting_as(&admin).await.assert_status(404);
+    let list = app.get("/api/ui/staff/invitations").acting_as(&staff).await;
+    list.assert_ok()
+        .assert_json_path("invitations.0.invitee", "ada@example.com")
+        .assert_json_path("invitations.0.organization.slug", "acme")
+        .assert_json_path("invitations.0.invited_by", "Grace");
+    assert_eq!(list.json()["invitations"].as_array().unwrap().len(), 1, "expired ones aren't open");
+    let id = list.json()["invitations"][0]["id"].as_str().unwrap().to_string();
+
+    app.delete(format!("/api/ui/staff/invitations/{id}"))
+        .acting_as(&admin)
+        .header("sec-fetch-site", "same-origin")
+        .await
+        .assert_status(404);
+    app.delete(format!("/api/ui/staff/invitations/{id}"))
+        .acting_as(&staff)
+        .header("sec-fetch-site", "same-origin")
+        .await
+        .assert_ok();
+    app.get("/api/ui/invitations").acting_as(&ada).await.assert_json_path("invitations", json!([]));
+    app.get("/api/ui/staff/invitations").acting_as(&staff).await.assert_json_path("invitations", json!([]));
+    Ok(())
+}
+
+#[laravel::test]
+async fn expired_invitations_go_a_week_later_with_their_emails(app: Application) -> laravel::Result<()> {
+    let acme = org("acme").await?;
+    let admin = person("Grace", "grace@example.com").await?;
+    join(acme, &admin, "admin", "created").await?;
+    for invitee in ["ada@example.com", "recent@example.com"] {
+        app.post("/api/ui/orgs/acme/invitations")
+            .acting_as(&admin)
+            .header("sec-fetch-site", "same-origin")
+            .json(json!({ "invitee": invitee, "role": "member" }))
+            .await
+            .assert_ok();
+    }
+    expire("ada@example.com", "8 days").await?;
+    expire("recent@example.com", "6 days").await?;
+    let pruned = app::waitlist::prune().await?;
+    assert_eq!(pruned.org_invitations, 1);
+    let left: Vec<String> = db::query!("SELECT email FROM invitations ORDER BY id").select_as::<String>().await?;
+    assert_eq!(left, vec!["recent@example.com".to_string()]);
+    assert_eq!(invited_emails("ada@example.com").await?, 0, "its email went too");
+    assert_eq!(invited_emails("recent@example.com").await?, 1);
+    Ok(())
+}

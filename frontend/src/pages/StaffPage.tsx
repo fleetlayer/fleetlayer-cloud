@@ -1,11 +1,12 @@
-// From VisualCI (Apache-2.0), changed: links to the waitlist.
+// From VisualCI (Apache-2.0), changed: links to the waitlist; open organization invitations to revoke.
 import { Link } from '@tanstack/react-router'
-import { useStaffSignups } from '../api/hooks'
+import { errorMessage } from '../api/client'
+import { useRevokeInvitation, useStaffInvitations, useStaffSignups } from '../api/hooks'
 import { QueryState } from '../components/QueryState'
-import { Empty } from '../components/ui'
+import { Button, Empty, Pill } from '../components/ui'
 import { fullDate, timeAgo } from '../lib/format'
 
-/** Staff only: the newest sign-ups and how each heard about Fleetlayer. */
+/** Staff only: the newest sign-ups and how each heard about Fleetlayer, then every open organization invitation. */
 export function StaffPage() {
   const q = useStaffSignups()
   if (!q.data) return <QueryState error={q.error} isPending={q.isPending} />
@@ -55,6 +56,70 @@ export function StaffPage() {
           </table>
         </div>
       )}
+      <OpenInvitations />
     </div>
+  )
+}
+
+/** Invitations to organizations that still work: members bring teammates into the beta with them, so staff can see
+ * each one and revoke it. */
+function OpenInvitations() {
+  const q = useStaffInvitations()
+  const revoke = useRevokeInvitation()
+  return (
+    <section>
+      <div className="section-head">
+        <h2>Open invitations</h2>
+      </div>
+      {!q.data ? (
+        <QueryState error={q.error} isPending={q.isPending} />
+      ) : q.data.invitations.length === 0 ? (
+        <Empty title="No open invitations" />
+      ) : (
+        <div className="table-wrap">
+          <table className="tbl">
+            <thead>
+              <tr>
+                <th>Invitee</th>
+                <th>Organization</th>
+                <th className="hide-sm">Sent by</th>
+                <th className="num">Expires</th>
+                <th className="num">
+                  <span className="sr-only">Actions</span>
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {q.data.invitations.map((i) => (
+                <tr key={i.id}>
+                  <td>
+                    <span className="mono">{i.invitee}</span> <Pill>{i.role}</Pill>
+                  </td>
+                  <td>{i.organization.name}</td>
+                  <td className="hide-sm">
+                    {i.invited_by ?? <span className="muted">—</span>}
+                    {i.sends > 1 && <span className="muted"> · sent {i.sends} times</span>}
+                  </td>
+                  <td className="num muted" title={fullDate(i.expires_at)}>
+                    {timeAgo(i.expires_at)}
+                  </td>
+                  <td className="num">
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      loading={revoke.isPending && revoke.variables === i.id}
+                      onClick={() => revoke.mutate(i.id)}
+                    >
+                      Revoke
+                    </Button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {revoke.error && <p className="field-error">{errorMessage(revoke.error)}</p>}
+    </section>
   )
 }

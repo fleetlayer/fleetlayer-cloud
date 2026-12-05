@@ -1,7 +1,14 @@
-// From VisualCI (Apache-2.0), changed: no memberships follow repository permissions.
+// From VisualCI (Apache-2.0), changed: no memberships follow repository permissions; invitations expire and resend.
 import { useState } from 'react'
 import { errorMessage } from '../api/client'
-import { useInvite, useRemoveMember, useSetBillingOwner, useUpdateMember, useWithdrawInvitation } from '../api/hooks'
+import {
+  useInvite,
+  useRemoveMember,
+  useResendInvitation,
+  useSetBillingOwner,
+  useUpdateMember,
+  useWithdrawInvitation,
+} from '../api/hooks'
 import type { Invitation, Member, MemberSource, Role } from '../api/types'
 import { Avatar, Button, Help, Pill } from './ui'
 import { fullDate, timeAgo } from '../lib/format'
@@ -37,8 +44,9 @@ export function Members({
   const remove = useRemoveMember(org)
   const setOwner = useSetBillingOwner(org)
   const withdraw = useWithdrawInvitation(org)
+  const resend = useResendInvitation(org)
   const [confirming, setConfirming] = useState<string | null>(null)
-  const actionError = update.error ?? remove.error ?? setOwner.error
+  const actionError = update.error ?? remove.error ?? setOwner.error ?? resend.error ?? withdraw.error
   const actions = isAdmin || canManageBilling
   // An organization keeps at least one admin: the last one can't be demoted or removed here.
   const admins = members.filter((m) => m.role === 'admin').length
@@ -47,7 +55,11 @@ export function Members({
     <section>
       <div className="section-head">
         <h2>
-          Members <Help>Invite people by email address or GitHub login. They join when they next sign in.</Help>
+          Members{' '}
+          <Help>
+            Invite people by email address or GitHub login. They accept when they next sign in, within 7 days; send an
+            expired invitation again to give them another 7.
+          </Help>
         </h2>
       </div>
 
@@ -158,12 +170,35 @@ export function Members({
                 <td>
                   <Pill>{i.role}</Pill>
                 </td>
-                <td className="hide-sm muted">Joins at sign-in</td>
+                <td className="hide-sm muted">
+                  {i.expired ? (
+                    <Pill>Expired</Pill>
+                  ) : i.expires_at ? (
+                    <span title={fullDate(i.expires_at)}>Expires {timeAgo(i.expires_at)}</span>
+                  ) : (
+                    'Joins at sign-in'
+                  )}
+                </td>
                 {isAdmin && (
                   <td className="num">
-                    <Button size="sm" variant="ghost" loading={withdraw.isPending} onClick={() => withdraw.mutate(i.id)}>
-                      Withdraw
-                    </Button>
+                    <span className="row-actions">
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        loading={resend.isPending && resend.variables === i.id}
+                        onClick={() => resend.mutate(i.id)}
+                      >
+                        {i.expired ? 'Send again' : 'Resend'}
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        loading={withdraw.isPending && withdraw.variables === i.id}
+                        onClick={() => withdraw.mutate(i.id)}
+                      >
+                        Withdraw
+                      </Button>
+                    </span>
                   </td>
                 )}
               </tr>
