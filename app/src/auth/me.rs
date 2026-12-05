@@ -214,12 +214,13 @@ pub async fn heard_about(
 #[laravel::input]
 #[validate(authenticated)]
 pub struct BillingEmailInput {
-    /// Empty sends billing emails to the admins again.
+    /// Empty sends billing emails to the billing owner again.
     #[validate(max_length(320))]
     billing_email: Option<String>,
 }
 
-/// `PUT /api/ui/orgs/{org}/billing-email` (admins): where billing emails go instead of the admins.
+/// `PUT /api/ui/orgs/{org}/billing-email` (admins and the billing owner): where billing emails go instead of the
+/// billing owner.
 pub async fn update_billing_email(
     Authenticated(user): Authenticated<User>,
     Params(org): Params<String>,
@@ -234,10 +235,12 @@ pub async fn update_billing_email(
     .await?
     .ok_or_else(|| laravel::abort(404))?;
     let org_id: i64 = row.try_get("id")?;
-    match row.try_get::<Option<String>>("role")?.as_deref().and_then(Role::parse) {
-        Some(Role::Admin) => {}
-        Some(_) => return Err(laravel::abort_with(403, "only admins can change the billing email")),
-        None => return Err(laravel::abort(404)),
+    let role = row.try_get::<Option<String>>("role")?.as_deref().and_then(Role::parse);
+    if role.is_none() {
+        return Err(laravel::abort(404));
+    }
+    if !super::billing_owner::may_manage(user_id, role, org_id).await? {
+        return Err(laravel::abort_with(403, "only admins and the billing owner can change the billing email"));
     }
     let email = p.billing_email.as_deref().unwrap_or("").trim();
     if !email.is_empty() && !matches!(Invitee::parse(email), Ok(Invitee::Email(_))) {

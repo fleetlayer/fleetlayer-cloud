@@ -11,7 +11,7 @@ use crate::config::Postmark;
 /// Who gets an email.
 #[derive(Clone, Debug)]
 pub enum To {
-    /// The organization's billing email, or else its admins (each one's preferences apply).
+    /// The organization's billing email, or else its billing owner (their preferences apply), or else its admins.
     Billing(i64),
     /// One person, by user ID.
     User(i64),
@@ -52,6 +52,19 @@ async fn admins(org_id: i64, preference: Option<Preference>) -> laravel::Result<
     rows.iter().map(|r| Ok((r.try_get::<String>("email")?, Some(r.try_get::<i64>("id")?)))).collect()
 }
 
+/// One person's address, unless they turned this email off.
+async fn person(user_id: i64, preference: Option<Preference>) -> laravel::Result<Vec<(String, Option<i64>)>> {
+    let (low, receipts) =
+        (preference == Some(Preference::LowCredits), preference == Some(Preference::Receipts));
+    let email: Option<String> = db::query!(
+        "SELECT email FROM users WHERE id = {user_id} \
+         AND (NOT {low} OR email_low_credits) AND (NOT {receipts} OR email_receipts)"
+    )
+    .scalar()
+    .await?;
+    Ok(email.map(|e| vec![(e, Some(user_id))]).unwrap_or_default())
+}
+
 /// Record an email in the outbox, once per `dedupe_key` and recipient, and queue its delivery. It's rendered when it's
 /// sent. Returns how many were queued: 0 when it was already queued, or everyone it would go to turned it off.
 ///
@@ -76,7 +89,10 @@ pub async fn queue(kind: &Kind, to: To, org_id: Option<i64>, dedupe_key: &str) -
                 .filter(|e| !e.trim().is_empty());
             match billing {
                 Some(e) => vec![(e.trim().to_string(), None)],
-                None => admins(o, kind.preference()).await?,
+                None => match crate::auth::billing_owner::of(o).await? {
+                    Some(owner) => person(owner, kind.preference()).await?,
+                    None => admins(o, kind.preference()).await?,
+                },
             }
         }
         To::Admins(o) => admins(o, kind.preference()).await?,

@@ -24,6 +24,8 @@ export type Member = {
   role: Role
   source: MemberSource
   since: string
+  /** The member who looks after the bill. */
+  billing_owner?: boolean
 }
 
 export type Invitation = { id: string; invitee: string; role: Role; created_at: string }
@@ -140,8 +142,10 @@ export type UsageEntry = {
 
 export type Org = OrgSummary & {
   subscribed: boolean
-  /** Where billing emails go instead of the admins (admins only). */
+  /** Where billing emails go instead of the billing owner (for those who manage billing). */
   billing_email: string | null
+  /** Admins and the billing owner manage billing. */
+  can_manage_billing?: boolean
   history: UsageEntry[]
   members: Member[]
   /** Pending invitations; admins only. */

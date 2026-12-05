@@ -64,7 +64,7 @@ pub struct CreateInput {
     name: String,
 }
 
-/// `POST /api/ui/orgs`: a new organization with the person as its admin.
+/// `POST /api/ui/orgs`: a new organization with the person as its admin and billing owner.
 pub async fn create(
     Authenticated(user): Authenticated<User>,
     Valid(p): Valid<CreateInput>,
@@ -93,8 +93,8 @@ pub async fn create_org(user: &User, slug: &str, name: &str) -> laravel::Result<
     let created = db::transaction(async |tx| {
         let org: Option<i64> = db::query!(
             tx,
-            "INSERT INTO organizations (pid, slug, name, created_at, updated_at) \
-             VALUES (gen_random_uuid(), {slug}, {name}, now(), now()) ON CONFLICT (slug) DO NOTHING RETURNING id"
+            "INSERT INTO organizations (pid, slug, name, billing_owner_id, created_at, updated_at) \
+             VALUES (gen_random_uuid(), {slug}, {name}, {user_id}, now(), now()) ON CONFLICT (slug) DO NOTHING RETURNING id"
         )
         .scalar()
         .await?;
@@ -123,7 +123,8 @@ pub async fn exists(Params(slug): Params<String>) -> laravel::Result<Json<Value>
 }
 
 /// `GET /api/ui/orgs/{org}`: the organization's page for a member: the last 50 charges, this month's usage, its
-/// members, and for admins its billing email and pending invitations.
+/// members (with its billing owner), its billing email for those who manage billing, and for admins its pending
+/// invitations.
 pub async fn show(
     Authenticated(user): Authenticated<User>,
     Params(org): Params<String>,
@@ -131,6 +132,7 @@ pub async fn show(
     let (org_id, _, role) = super::invitations::org_role(&user, &org).await?;
     let org = Organization::find_or_fail(org_id).await?;
     let admin = role == Role::Admin;
+    let billing = super::billing_owner::may_manage(user.id, Some(role), org_id).await?;
     let history: Vec<Value> = db::query!(
         "SELECT -amount AS credits, kind, reference, \
            to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS created_at FROM credit_transactions \
@@ -152,7 +154,9 @@ pub async fn show(
         "slug": org.slug, "name": org.name, "role": role.as_str(),
         "usage": crate::domain::credits::usage(&org).await?,
         "subscribed": org.stripe_subscription_id.is_some(),
-        "billing_email": if admin { org.billing_email.clone() } else { None },
+        "billing_email": if billing { org.billing_email.clone() } else { None },
+        // Whether this person manages billing: an admin, or the billing owner
+        "can_manage_billing": billing,
         "history": history,
         "members": super::invitations::members_json(org_id, admin).await?, "invitations": invitations,
     })))

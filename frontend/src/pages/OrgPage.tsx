@@ -36,7 +36,13 @@ export function OrgPage() {
 
       {me.data?.heard_about_pending && me.data.heard_about_options && <HeardAboutCard options={me.data.heard_about_options} />}
 
-      <Members org={org} members={o.members} invitations={o.invitations} isAdmin={o.role === 'admin'} />
+      <Members
+        org={org}
+        members={o.members}
+        invitations={o.invitations}
+        isAdmin={o.role === 'admin'}
+        canManageBilling={o.can_manage_billing ?? o.role === 'admin'}
+      />
     </div>
   )
 }

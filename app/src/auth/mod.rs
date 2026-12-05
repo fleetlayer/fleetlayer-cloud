@@ -8,6 +8,7 @@
 //! Nobody found: `401`.
 
 pub mod beta;
+pub mod billing_owner;
 pub mod device;
 pub mod email_login;
 pub mod invitations;
@@ -36,7 +37,8 @@ pub enum Role {
     Read,
     /// Uses what the organization has.
     Member,
-    /// Also settings, tokens, billing and members.
+    /// Also settings, tokens, billing and members. (The billing owner manages billing whatever their role:
+    /// [`billing_owner`].)
     Admin,
 }
 
@@ -185,6 +187,7 @@ pub fn routes(route: &mut laravel::prelude::Router) {
     device::routes(route);
     staff::routes(route);
     beta::routes(route);
+    billing_owner::routes(route);
     email_login::routes(route);
     route.get("/auth/{forge}", sign_in::start);
     route.get("/auth/{forge}/callback", sign_in::callback);

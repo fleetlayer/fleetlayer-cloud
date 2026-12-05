@@ -36,7 +36,7 @@ struct BillingOrg {
     subscription: Option<String>,
 }
 
-/// The organization, when the user is one of its admins.
+/// The organization, when the user manages its billing: one of its admins, or its billing owner.
 async fn billing_org(user: &User, slug: &str) -> laravel::Result<BillingOrg> {
     let user_id = user.id;
     let row = db::query!(
@@ -47,17 +47,21 @@ async fn billing_org(user: &User, slug: &str) -> laravel::Result<BillingOrg> {
     .select_one()
     .await?
     .ok_or_else(|| laravel::abort(404))?;
-    match row.try_get::<Option<String>>("role")?.as_deref() {
-        Some("admin") => Ok(BillingOrg {
-            id: row.try_get("id")?,
-            slug: row.try_get("slug")?,
-            plan: row.try_get("plan")?,
-            customer: row.try_get("stripe_customer_id")?,
-            subscription: row.try_get("stripe_subscription_id")?,
-        }),
-        Some(_) => Err(laravel::abort_with(403, "only admins can change the plan")),
-        None => Err(laravel::abort(404)),
+    let id: i64 = row.try_get("id")?;
+    let role = row.try_get::<Option<String>>("role")?.as_deref().and_then(crate::auth::Role::parse);
+    if role.is_none() {
+        return Err(laravel::abort(404));
     }
+    if !crate::auth::billing_owner::may_manage(user_id, role, id).await? {
+        return Err(laravel::abort_with(403, "only admins and the billing owner can change the plan"));
+    }
+    Ok(BillingOrg {
+        id,
+        slug: row.try_get("slug")?,
+        plan: row.try_get("plan")?,
+        customer: row.try_get("stripe_customer_id")?,
+        subscription: row.try_get("stripe_subscription_id")?,
+    })
 }
 
 /// Stripe's secret key, or a 400 when payments aren't set up.

@@ -57,7 +57,8 @@ export function BillingPage({ tab }: { tab: BillingTab }) {
   if (!q.data) return <QueryState error={q.error} isPending={q.isPending} />
   const o = q.data
   const u = o.usage
-  const canPay = o.role === 'admin'
+  // Admins and the billing owner
+  const canPay = o.can_manage_billing ?? o.role === 'admin'
   const share = Math.min(1, u.credits_this_month / Math.max(1, u.included_credits))
 
   return (
@@ -180,7 +181,7 @@ export function BillingPage({ tab }: { tab: BillingTab }) {
                 <p className="muted hint">Payments aren’t set up on this server yet.</p>
               )}
               {plans.data.stripe_enabled && !canPay && (
-                <p className="muted hint">Only admins can change the plan.</p>
+                <p className="muted hint">Only admins and the billing owner can change the plan.</p>
               )}
               {checkout.isError && <p className="field-error">{errorMessage(checkout.error)}</p>}
               {portal.isError && <p className="field-error">{errorMessage(portal.error)}</p>}
@@ -458,7 +459,7 @@ function Invoices({ org }: { org: string }) {
   )
 }
 
-/** Where billing emails go: an address of its own, or (empty) the organization's admins. */
+/** Where billing emails go: an address of its own, or (empty) the organization's billing owner. */
 function BillingEmail({ org, current }: { org: string; current: string | null }) {
   const save = useBillingEmail(org)
   const [value, setValue] = useState(current ?? '')
@@ -468,8 +469,8 @@ function BillingEmail({ org, current }: { org: string; current: string | null })
         <h2>
           Billing email{' '}
           <Help label="About the billing email">
-            Low credits, packs bought, failed payments and plan changes go here instead of to every admin. Leave it empty
-            to send them to the admins.
+            Low credits, packs bought, failed payments and plan changes go here instead of to the billing owner. Leave
+            it empty to send them to the billing owner.
           </Help>
         </h2>
       </div>
@@ -487,7 +488,7 @@ function BillingEmail({ org, current }: { org: string; current: string | null })
           id="billing-email"
           className="input"
           type="email"
-          placeholder="The admins"
+          placeholder="The billing owner"
           value={value}
           onChange={(e) => setValue(e.target.value)}
         />

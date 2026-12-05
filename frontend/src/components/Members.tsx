@@ -1,7 +1,7 @@
 // From VisualCI (Apache-2.0), changed: no memberships follow repository permissions.
 import { useState } from 'react'
 import { errorMessage } from '../api/client'
-import { useInvite, useRemoveMember, useUpdateMember, useWithdrawInvitation } from '../api/hooks'
+import { useInvite, useRemoveMember, useSetBillingOwner, useUpdateMember, useWithdrawInvitation } from '../api/hooks'
 import type { Invitation, Member, MemberSource, Role } from '../api/types'
 import { Avatar, Button, Help, Pill } from './ui'
 import { fullDate, timeAgo } from '../lib/format'
@@ -18,23 +18,28 @@ const SOURCE: Record<MemberSource, string> = {
   created: 'Created the organization',
 }
 
-/** An organization's people: role and where each one's access came from, invitations, and (for admins) changes. */
+/** An organization's people: role and where each one's access came from, invitations, its billing owner, and (for
+ * admins) changes. Admins and the billing owner hand the billing owner's role to another member. */
 export function Members({
   org,
   members,
   invitations,
   isAdmin,
+  canManageBilling = false,
 }: {
   org: string
   members: Member[]
   invitations: Invitation[]
   isAdmin: boolean
+  canManageBilling?: boolean
 }) {
   const update = useUpdateMember(org)
   const remove = useRemoveMember(org)
+  const setOwner = useSetBillingOwner(org)
   const withdraw = useWithdrawInvitation(org)
   const [confirming, setConfirming] = useState<string | null>(null)
-  const actionError = update.error ?? remove.error
+  const actionError = update.error ?? remove.error ?? setOwner.error
+  const actions = isAdmin || canManageBilling
   // An organization keeps at least one admin: the last one can't be demoted or removed here.
   const admins = members.filter((m) => m.role === 'admin').length
 
@@ -55,7 +60,7 @@ export function Members({
               <th>Person</th>
               <th>Role</th>
               <th className="hide-sm">Access from</th>
-              {isAdmin && (
+              {actions && (
                 <th className="num">
                   <span className="sr-only">Actions</span>
                 </th>
@@ -74,6 +79,11 @@ export function Members({
                         <strong>{m.name}</strong>{' '}
                         <span className="muted">{m.login ? `@${m.login}` : m.email}</span>
                       </span>
+                      {m.billing_owner && (
+                        <Pill title="Looks after the bill: plans, payment methods, invoices and billing emails">
+                          Billing owner
+                        </Pill>
+                      )}
                     </span>
                   </td>
                   <td>
@@ -98,31 +108,43 @@ export function Members({
                   <td className="hide-sm muted" title={fullDate(m.since)}>
                     {SOURCE[m.source] ?? m.source}
                   </td>
-                  {isAdmin && (
+                  {actions && (
                     <td className="num">
-                      {lastAdmin ? (
-                        <span className="muted" title="Make someone else an admin first">
-                          Only admin
-                        </span>
-                      ) : confirming === m.id ? (
-                        <span className="confirm">
+                      <span className="row-actions">
+                        {canManageBilling && !m.billing_owner && (
                           <Button
                             size="sm"
-                            variant="danger"
-                            loading={remove.isPending}
-                            onClick={() => remove.mutate(m.id, { onSettled: () => setConfirming(null) })}
+                            variant="ghost"
+                            loading={setOwner.isPending && setOwner.variables === m.id}
+                            onClick={() => setOwner.mutate(m.id)}
                           >
+                            Make billing owner
+                          </Button>
+                        )}
+                        {!isAdmin ? null : lastAdmin ? (
+                          <span className="muted" title="Make someone else an admin first">
+                            Only admin
+                          </span>
+                        ) : confirming === m.id ? (
+                          <span className="confirm">
+                            <Button
+                              size="sm"
+                              variant="danger"
+                              loading={remove.isPending}
+                              onClick={() => remove.mutate(m.id, { onSettled: () => setConfirming(null) })}
+                            >
+                              Remove
+                            </Button>
+                            <Button size="sm" variant="ghost" onClick={() => setConfirming(null)}>
+                              Keep
+                            </Button>
+                          </span>
+                        ) : (
+                          <Button size="sm" variant="ghost" onClick={() => setConfirming(m.id)}>
                             Remove
                           </Button>
-                          <Button size="sm" variant="ghost" onClick={() => setConfirming(null)}>
-                            Keep
-                          </Button>
-                        </span>
-                      ) : (
-                        <Button size="sm" variant="ghost" onClick={() => setConfirming(m.id)}>
-                          Remove
-                        </Button>
-                      )}
+                        )}
+                      </span>
                     </td>
                   )}
                 </tr>
