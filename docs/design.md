@@ -124,13 +124,21 @@ its admins "Set up your control plane", which opens `/<org>/start`: "Where shoul
   letters, digits and dashes, starting with a letter, never ending with a dash or holding two in a row, and not one of
   the reserved names (ours, and ones that read as a mail or name server). Names are unique across organizations;
   the form checks as you type (`GET /api/ui/plane-names/{name}`). The region is EU (Germany), the only one offered.
-- **Self-hosted:** a link to the getting-started guide on fleetlayer.ai. Nothing is recorded.
+- **Self-hosted:** a link to the getting-started guide on fleetlayer.ai, and "I run my own", which records the choice
+  on the organization (`self_hosted_at`, `PUT /api/ui/orgs/{org}/plane-choice`). The Set up card then goes; the
+  organization's page says the control plane is self-hosted, with a link back to the getting-started page, where an
+  admin can choose hosted instead.
 
 `POST /api/ui/orgs/{org}/planes` (admins only) records the request in `planes` with state `requested`, and that's
 all: nothing starts a plane yet. The page says so ("Hosted planes aren't running yet"), and the organization's page
 shows the address with its state. One plane per organization for now. The cell manager (sc-9505), through the
 customer API (sc-9504), moves the state on (`creating`, `ready`, `failed`); sc-9504 adds the plane's address in the
 cluster and `deleted_at`.
+
+**Names held without a plane.** Reserved names keep ours and the mail ones. Beyond that, staff see every plane asked
+for on /staff (`GET /api/ui/staff/planes`) and release a name with nothing running behind it, `requested` or `failed`
+(`DELETE /api/ui/staff/planes/{id}`): the row goes, the release is written to `admin_audit`, and the organization can
+ask again. That's enough while sign-up is invite-only.
 
 ## Heartbeats
 

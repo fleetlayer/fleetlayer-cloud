@@ -25,6 +25,20 @@ export function OrgPage() {
           <h1>{o.name}</h1>
           <p className="muted">
             <span className="mono">{o.slug}</span> · your role: {o.role}
+            {planes.data?.self_hosted && !planes.data.planes[0] && (
+              <>
+                {' · '}control plane: self-hosted
+                {planes.data.can_create && (
+                  <>
+                    {' ('}
+                    <Link to="/$org/start" params={{ org }}>
+                      change
+                    </Link>
+                    {')'}
+                  </>
+                )}
+              </>
+            )}
           </p>
         </div>
         <Link to="/$org/billing" params={{ org }} className="balance-chip" title="Plan, usage and billing">
@@ -40,7 +54,7 @@ export function OrgPage() {
 
       {planes.data?.planes[0] ? (
         <PlaneCard plane={planes.data.planes[0]} />
-      ) : planes.data?.can_create ? (
+      ) : planes.data?.can_create && !planes.data.self_hosted ? (
         <section className="panel" aria-labelledby="plane-start">
           <h2 id="plane-start">Set up your control plane</h2>
           <p className="muted">Choose where it runs: hosted by us, or on a machine of your own.</p>

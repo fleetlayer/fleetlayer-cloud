@@ -1,10 +1,10 @@
 // Getting started (sc-9535): where an organization's control plane runs. Hosted asks for a plane at
 // `<name>.fleetlayer.cloud`; self-hosted points at the guide. Only while the server has FLEETLAYER_ONBOARDING on.
-import { Link, getRouteApi } from '@tanstack/react-router'
+import { Link, getRouteApi, useNavigate } from '@tanstack/react-router'
 import { useQueryClient } from '@tanstack/react-query'
 import { useEffect, useId, useState } from 'react'
 import { ApiError, errorMessage } from '../api/client'
-import { useCreatePlane, useOrg, usePlaneName, usePlanes } from '../api/hooks'
+import { useCreatePlane, useOrg, usePlaneChoice, usePlaneName, usePlanes } from '../api/hooks'
 import type { Planes } from '../api/types'
 import { QueryState } from '../components/QueryState'
 import { PlaneCard } from '../components/PlaneCard'
@@ -48,6 +48,8 @@ export function StartPage() {
       </div>
       {plane ? (
         <PlaneCard plane={plane} />
+      ) : q.data.self_hosted ? (
+        <SelfHosted org={org} canChange={q.data.can_create} />
       ) : q.data.can_create ? (
         <Choose org={org} planes={q.data} />
       ) : (
@@ -62,9 +64,37 @@ export function StartPage() {
   )
 }
 
+/** The organization runs its own plane: the guide, and for admins a way back to hosted. */
+function SelfHosted({ org, canChange }: { org: string; canChange: boolean }) {
+  const choice = usePlaneChoice(org)
+  return (
+    <div className="panel">
+      <h2>You run your own control plane</h2>
+      <p className="muted">The getting-started guide covers installing it, connecting machines and moving it later.</p>
+      <div className="form-actions">
+        <a className="btn btn-secondary" href={SELF_HOSTED_GUIDE}>
+          Open the guide
+        </a>
+        {canChange && (
+          <Button variant="ghost" loading={choice.isPending} onClick={() => choice.mutate(false)}>
+            Choose hosted instead
+          </Button>
+        )}
+      </div>
+      {choice.error != null && (
+        <div className="field-error" role="alert">
+          {errorMessage(choice.error)}
+        </div>
+      )}
+    </div>
+  )
+}
+
 function Choose({ org, planes }: { org: string; planes: Planes }) {
   const id = useId()
   const [kind, setKind] = useState<'hosted' | 'self'>('hosted')
+  const choice = usePlaneChoice(org)
+  const navigate = useNavigate()
   return (
     <>
       <div className="radio-cards plane-kinds" role="radiogroup" aria-label="Where it runs">
@@ -86,13 +116,25 @@ function Choose({ org, planes }: { org: string; planes: Planes }) {
           <h2>Run it yourself</h2>
           <p className="muted">
             Fleetlayer is open source. The getting-started guide installs the control plane and a first machine in a
-            few commands.
+            few commands. Choose “I run my own” and we stop offering a hosted plane; you can change it here later.
           </p>
-          <div>
+          <div className="form-actions">
             <a className="btn btn-secondary" href={SELF_HOSTED_GUIDE}>
               Open the guide
             </a>
+            <Button
+              variant="primary"
+              loading={choice.isPending}
+              onClick={() => choice.mutate(true, { onSuccess: () => navigate({ to: '/$org', params: { org } }) })}
+            >
+              I run my own
+            </Button>
           </div>
+          {choice.error != null && (
+            <div className="field-error" role="alert">
+              {errorMessage(choice.error)}
+            </div>
+          )}
         </div>
       )}
     </>
