@@ -60,8 +60,9 @@ and the fleetlayer.ai site; this one is private.
   `k3s/resources/fleetlayer-cloud/`). Before moving, renaming or deleting one of those items, tell the
   `talira infra@agents-talira` session so the ExternalSecret changes first.
 - Deploys: CI pushes the image digest to talira-ai/infra and ArgoCD applies it, normally within about 3 minutes
-  (`https://api.fleetlayer.ai/status` gives the running `commit`). Ask `talira infra@agents-talira` about a stuck
-  rollout. The API is on api.fleetlayer.ai: the app host returns 404 for `/api/v1/*` on purpose.
+  (`https://api.fleetlayer.ai/status` gives the running `commit`). CI's `smoke` job then waits for the rollout and
+  checks production answers (`scripts/ci/smoke <commit>`, also by hand). Ask `talira infra@agents-talira` about a
+  stuck rollout. The API is on api.fleetlayer.ai: the app host returns 404 for `/api/v1/*` on purpose.
 - Files carried over from VisualCI keep a "From VisualCI (Apache-2.0), changed: ..." note when you change them
   substantially; new files don't need one.
 - Any UI design: load the `hallmark` skill and the frontend design skills before writing markup or CSS. The waitlist

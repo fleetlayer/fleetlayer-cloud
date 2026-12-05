@@ -1,0 +1,59 @@
+#!/bin/sh
+# After a deploy: wait until production runs this commit (or a later one from main), then check it answers. CI's smoke
+# job runs it after the deploy job; run it by hand after a manual rollout.
+#
+#   scripts/ci/smoke <commit> [<seconds to wait, default 900>]
+set -eu
+cd "$(dirname "$0")/../.." || exit 1
+want=$1
+wait=${2-900}
+api=https://api.fleetlayer.ai
+app=https://app.fleetlayer.ai
+
+# Whether <commit> comes after $want on main. In CI the checkout can't fetch (no stored credentials), so a commit pushed
+# since is looked up with GitHub's compare API and the job's token.
+later() {
+  if git cat-file -e "$1^{commit}" 2>/dev/null; then
+    git merge-base --is-ancestor "$want" "$1"
+  elif [ -n "${GH_TOKEN:-}" ] && [ -n "${GITHUB_REPOSITORY:-}" ]; then
+    [ "$(gh api "repos/$GITHUB_REPOSITORY/compare/$want...$1" -q .status 2>/dev/null)" = ahead ]
+  else
+    git fetch -q origin main 2>/dev/null && git merge-base --is-ancestor "$want" "$1"
+  fi
+}
+
+# ArgoCD usually applies a deploy within about 3 minutes.
+deadline=$(($(date +%s) + wait))
+while :; do
+  running=$(curl -fsS --max-time 10 "$api/status" | sed -n 's/.*"commit":"\([0-9a-f]\{40\}\)".*/\1/p' || true)
+  if [ "$running" = "$want" ]; then break; fi
+  if [ -n "$running" ] && later "$running"; then
+    echo "smoke: production already runs $running, a later commit; checking that"
+    break
+  fi
+  if [ "$(date +%s)" -ge "$deadline" ]; then
+    echo "smoke: production still runs ${running:-nothing that answers} after ${wait}s, not $want: check the rollout (ArgoCD, talira infra@agents-talira)" >&2
+    exit 1
+  fi
+  sleep 15
+done
+echo "smoke: production runs ${running}"
+
+failed=0
+expect() { # <name> <url> <status> <text the body must contain>
+  body=$(mktemp)
+  code=$(curl -sS --max-time 15 -o "$body" -w '%{http_code}' "$2" || echo 000)
+  if [ "$code" != "$3" ] || ! grep -qF -- "$4" "$body"; then
+    echo "smoke: $1 failed: $2 answered $code (want $3 containing '$4')" >&2
+    head -c 400 "$body" >&2
+    echo >&2
+    failed=1
+  else
+    echo "smoke: $1 ok"
+  fi
+  rm -f "$body"
+}
+expect status "$api/status" 200 '"ok":true'
+expect waitlist "$app/" 200 '<title>'
+expect sign-in "$app/login" 200 '/auth/github'
+exit $failed
