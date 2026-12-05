@@ -35,7 +35,9 @@ and the fleetlayer.ai site; this one is private.
 - Actions are pinned to commit SHAs (`pinact run` pins a new one; zizmor fails an unpinned one) and images by digest.
   Dependabot moves both, after a 7-day cooldown; upgrade by hand only to a release at least 7 days old.
   Rust moves by hand: `rust-toolchain.toml` and the Dockerfile's `rust:` image together; Node by hand from LTS to LTS.
-- On main, the image job scans the pushed image with Trivy (fixable HIGH or CRITICAL fails it, so nothing deploys).
+- On main, the image job scans the pushed image with Trivy (fixable HIGH or CRITICAL fails it, so nothing deploys)
+  and boots it against a throwaway Postgres (`scripts/ci/image-smoke <image>`: migrations, the pages, the worker and
+  the scheduler). A new setting that production requires needs a placeholder in that script.
   The runtime stage runs `apt-get upgrade`, so a Debian fix lands without waiting for a new base image. No build
   provenance: GitHub stores attestations for private repositories only on Enterprise Cloud.
 - Files stay short enough to read whole: code up to 500 lines, tests up to 1,000 (`scripts/ci/check-file-length`).

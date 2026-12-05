@@ -1,0 +1,94 @@
+#!/bin/sh
+# The built image boots before it's deployed: with a throwaway Postgres, the migrations run (`migrate --force`, as the
+# deploy's hook does), the web server answers /status, the waitlist and the sign-in page, and the worker and the
+# scheduler are still running after a few seconds. Settings production requires get placeholders; nothing reaches an
+# outside service. CI's image job runs it on the pushed digest; run it by hand on any image.
+#
+#   scripts/ci/image-smoke <image>
+set -eu
+image=$1
+run=fleetlayer-smoke-$$
+net=$run
+db_url=postgres://fleetlayer:fleetlayer@$run-db:5432/fleetlayer
+
+cleanup() {
+  status=$?
+  if [ "$status" -ne 0 ]; then
+    for c in "$run-web" "$run-worker" "$run-scheduler" "$run-migrate"; do
+      docker logs "$c" >/dev/null 2>&1 && { echo "--- $c logs (last 40 lines)" >&2; docker logs --tail 40 "$c" >&2 2>&1; }
+    done
+  fi
+  docker rm -f "$run-db" "$run-web" "$run-worker" "$run-scheduler" "$run-migrate" >/dev/null 2>&1 || true
+  docker network rm "$net" >/dev/null 2>&1 || true
+  exit "$status"
+}
+trap cleanup EXIT INT TERM
+
+docker network create "$net" >/dev/null
+docker run -d --name "$run-db" --network "$net" -e POSTGRES_USER=fleetlayer -e POSTGRES_PASSWORD=fleetlayer \
+  -e POSTGRES_DB=fleetlayer postgres:17 >/dev/null
+i=0
+until docker exec "$run-db" pg_isready -q -U fleetlayer -d fleetlayer 2>/dev/null; do
+  i=$((i + 1))
+  [ "$i" -lt 60 ] || { echo "image-smoke: Postgres didn't start in 60s" >&2; exit 1; }
+  sleep 1
+done
+
+# The production settings, as placeholders (app/src/config.rs marks which are required in production).
+env_file=$(mktemp)
+cat >"$env_file" <<ENV
+DATABASE_URL=$db_url
+APP_KEY=base64:$(head -c 32 /dev/urandom | base64)
+APP_URL=http://localhost:5150
+FLEETLAYER_SITE_URL=https://fleetlayer.ai
+FLEETLAYER_APP_URL=http://localhost:5150
+FLEETLAYER_API_URL=http://localhost:5150
+FLEETLAYER_WAITLIST=true
+FLEETLAYER_POSTMARK_SERVER_TOKEN=image-smoke-placeholder
+GITHUB_CLIENT_ID=image-smoke-placeholder
+GITHUB_CLIENT_SECRET=image-smoke-placeholder
+ENV
+
+docker run --name "$run-migrate" --network "$net" --env-file "$env_file" "$image" migrate --force
+docker run -d --name "$run-web" --network "$net" --env-file "$env_file" -p 127.0.0.1::5150 "$image" serve >/dev/null
+docker run -d --name "$run-worker" --network "$net" --env-file "$env_file" "$image" queue:work >/dev/null
+docker run -d --name "$run-scheduler" --network "$net" --env-file "$env_file" "$image" schedule:work >/dev/null
+rm -f "$env_file"
+port=$(docker port "$run-web" 5150/tcp | head -1 | sed 's/.*://')
+base=http://127.0.0.1:$port
+
+i=0
+until curl -fsS --max-time 2 "$base/status" >/dev/null 2>&1; do
+  i=$((i + 1))
+  [ "$i" -lt 60 ] || { echo "image-smoke: the web server didn't answer /status in 60s" >&2; exit 1; }
+  sleep 1
+done
+
+failed=0
+expect() { # <name> <path> <status> <text the body must contain>
+  body=$(mktemp)
+  code=$(curl -sS --max-time 10 -o "$body" -w '%{http_code}' "$base$2" || echo 000)
+  if [ "$code" != "$3" ] || ! grep -qF -- "$4" "$body"; then
+    echo "image-smoke: $1 failed: $2 answered $code (want $3 containing '$4')" >&2
+    head -c 400 "$body" >&2
+    echo >&2
+    failed=1
+  else
+    echo "image-smoke: $1 ok"
+  fi
+  rm -f "$body"
+}
+expect status /status 200 '"ok":true'
+expect waitlist / 200 '<title>'
+expect sign-in /login 200 '/auth/github'
+
+sleep 5
+for c in worker scheduler; do
+  if [ "$(docker inspect -f '{{.State.Running}}' "$run-$c")" != true ]; then
+    echo "image-smoke: the $c exited: $(docker inspect -f '{{.State.ExitCode}}' "$run-$c")" >&2
+    failed=1
+  else
+    echo "image-smoke: $c running"
+  fi
+done
+exit $failed
