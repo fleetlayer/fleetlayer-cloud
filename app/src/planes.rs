@@ -138,7 +138,7 @@ fn enabled(onboarding: &Onboarding) -> laravel::Result<()> {
 /// The organization's planes that aren't deleted, oldest first; with `pid`, only that one.
 pub(crate) async fn planes_json(org_id: i64, pid: Option<&str>) -> laravel::Result<Vec<Value>> {
     db::query!(
-        "SELECT pid::text AS id, name, region, state, plane_id, waiting_for_owner, has_root, \
+        "SELECT pid::text AS id, name, region, state, plane_id, waiting_for_owner, has_root, hooks_url, \
            to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS created_at \
          FROM planes WHERE organization_id = {org_id} AND deleted_at IS NULL \
            AND ({pid}::text IS NULL OR pid::text = {pid}) ORDER BY id"
@@ -155,6 +155,7 @@ pub(crate) async fn planes_json(org_id: i64, pid: Option<&str>) -> laravel::Resu
             "region": r.try_get::<String>("region")?,
             "state": r.try_get::<String>("state")?,
             "created_at": r.try_get::<String>("created_at")?,
+            "hooks_url": r.try_get::<Option<String>>("hooks_url")?,
             "setup": {
                 "plane_id": r.try_get::<Option<String>>("plane_id")?,
                 "waiting_for_owner": r.try_get::<bool>("waiting_for_owner")?,

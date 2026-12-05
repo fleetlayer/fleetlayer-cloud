@@ -420,6 +420,10 @@ async fn an_admin_gets_a_setup_code_for_a_running_plane_until_its_set_up(app: Ap
         page.json()["planes"][0]["setup"],
         json!({ "plane_id": null, "waiting_for_owner": true, "has_root": false })
     );
+    assert_eq!(page.json()["planes"][0]["hooks_url"], serde_json::Value::Null);
+    db::query!("UPDATE planes SET hooks_url = 'https://hooks-acme.fleetlayer.cloud'").update().await?;
+    let page = app.get("/api/ui/orgs/acme/planes").acting_as(&bob).await;
+    assert_eq!(page.json()["planes"][0]["hooks_url"], "https://hooks-acme.fleetlayer.cloud");
 
     ask(&bob).await.assert_status(403);
     let answer = ask(&ada).await;

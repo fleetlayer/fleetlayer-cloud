@@ -16,7 +16,7 @@ afterEach(() => {
 
 const states: PlaneState[] = ['requested', 'creating', 'ready', 'failed', 'suspended']
 
-function plane(state: PlaneState, setup: Partial<Plane['setup']> = {}): Plane {
+function plane(state: PlaneState, setup: Partial<Plane['setup']> = {}, hooks_url: string | null = null): Plane {
   return {
     id: 'p1',
     name: 'acme',
@@ -24,6 +24,7 @@ function plane(state: PlaneState, setup: Partial<Plane['setup']> = {}): Plane {
     region: 'eu',
     state,
     created_at: '2026-12-05T00:00:00Z',
+    hooks_url,
     setup: { plane_id: null, waiting_for_owner: false, has_root: false, ...setup },
   }
 }
@@ -35,6 +36,21 @@ describe('the plane card', () => {
       expect(container.textContent).toContain('acme.fleetlayer.cloud')
       cleanup()
     }
+  })
+
+  it('shows a running plane its webhook address to copy, and only a running one', () => {
+    const url = 'https://hooks-acme.fleetlayer.cloud'
+    const { container, getByRole } = render(<PlaneCard plane={plane('ready', {}, url)} />)
+    expect(container.textContent).toContain(url)
+    expect(getByRole('heading', { name: 'Webhooks' })).toBeTruthy()
+    cleanup()
+    for (const state of states.filter((s) => s !== 'ready')) {
+      const other = render(<PlaneCard plane={plane(state, {}, url)} />)
+      expect(other.container.textContent).not.toContain(url)
+      cleanup()
+    }
+    const none = render(<PlaneCard plane={plane('ready')} />)
+    expect(none.container.textContent).not.toContain('Webhooks')
   })
 
   it('says a stopped plane keeps its data', () => {

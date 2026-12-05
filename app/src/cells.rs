@@ -6,10 +6,13 @@
 //!
 //! - `POST /v1/cells` `{name, region, plane}`: 202 `{name, state}`. The same name and plane again gives the same
 //!   answer; a different plane for a name in use is a 409.
-//! - `GET /v1/cells/{name}`: `{name, state, address, release, updated_at, plane_id, waiting_for, plane_root}`,
+//! - `GET /v1/cells/{name}`: `{name, state, address, release, updated_at, plane_id, waiting_for, plane_root,
+//!   hooks_url, dashboard_url}`,
 //!   `state` being `creating`, `ready`, `failed`, `suspended` or `deleted`; 404 for a cell it doesn't know.
 //!   `plane_id` is set once the owner's app has set the plane up, `waiting_for` is `"owner"` while the cell waits for
-//!   that, and `plane_root` is true once the owner has made the plane's root.
+//!   that, and `plane_root` is true once the owner has made the plane's root. `hooks_url` and `dashboard_url` are the
+//!   cell's public addresses (`https://…`) from hosted infra's hostnames, null until the cell runs or when none is
+//!   published; the app records them and the plane card shows the webhook one (sc-9997).
 //! - `POST /v1/cells`'s answer carries `setup_code` once (in the answer that made the cell's secrets). The app drops it
 //!   unread: the sync runs with nobody to show it to, and a code nobody holds can't set the plane up.
 //! - `POST /v1/cells/{name}/setup-code`: 200 `{setup_code}`, a new code replacing the one before, usable within about
@@ -78,6 +81,10 @@ pub struct Cell {
     pub waiting_for_owner: bool,
     /// The owner has made the plane's root.
     pub has_root: bool,
+    /// Where services send the plane's webhooks, publicly (`https://…`).
+    pub hooks_url: Option<String>,
+    /// The cell's view-only dashboard, publicly (`https://…`).
+    pub dashboard_url: Option<String>,
 }
 
 /// What the provisioner said to a request for a new setup code.
@@ -89,6 +96,18 @@ pub enum SetupCode {
     SetUp,
     /// The provisioner doesn't know the cell (404).
     Unknown,
+}
+
+/// A public address as the provisioner reports them: `https://`, a lowercase host (and port), and an optional path of
+/// plain characters, at most [`MAX_ADDRESS`] long. Nothing that could be markup or another scheme.
+fn is_public_url(s: &str) -> bool {
+    let Some(rest) = s.strip_prefix("https://") else { return false };
+    let (host, path) = rest.split_once('/').map_or((rest, ""), |(h, p)| (h, p));
+    s.len() <= MAX_ADDRESS
+        && !host.is_empty()
+        && !host.starts_with(['.', '-', ':'])
+        && host.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"-.:".contains(&b))
+        && path.bytes().all(|b| b.is_ascii_alphanumeric() || b"-._~/".contains(&b))
 }
 
 /// A plane ID as the plane makes them: `fp_` and 26 base32 letters.
@@ -132,12 +151,22 @@ impl Cell {
                 return Err(laravel::Error::msg(format!("the provisioner gave cell {name} a plane ID that isn't one")));
             }
         };
+        let url = |field: &str| match &body[field] {
+            Value::Null => Ok(None),
+            Value::String(u) if is_public_url(u) => Ok(Some(u.clone())),
+            _ => Err(laravel::Error::msg(format!(
+                "the provisioner gave cell {name} a {field} that isn't an https address"
+            ))),
+        };
+        let (hooks_url, dashboard_url) = (url("hooks_url")?, url("dashboard_url")?);
         Ok(Self {
             state: state.to_string(),
             address: address.map(str::to_string),
             plane_id,
             waiting_for_owner: body["waiting_for"].as_str() == Some("owner"),
             has_root: body["plane_root"].as_bool() == Some(true),
+            hooks_url,
+            dashboard_url,
         })
     }
 }
@@ -299,6 +328,7 @@ pub fn summary(problems: &[String]) -> String {
 pub async fn sync(provisioner: &Provisioner) -> laravel::Result<Vec<String>> {
     let rows = db::query!(
         "SELECT id, pid::text AS pid, name, region, state, address, plane_id, waiting_for_owner, has_root, \
+           hooks_url, dashboard_url, \
            extract(epoch FROM now() - updated_at)::bigint / 60 AS minutes \
          FROM planes WHERE deleted_at IS NULL ORDER BY id"
     )
@@ -311,6 +341,7 @@ pub async fn sync(provisioner: &Provisioner) -> laravel::Result<Vec<String>> {
         let (state, address): (String, Option<String>) = (row.try_get("state")?, row.try_get("address")?);
         let setup: (Option<String>, bool, bool) =
             (row.try_get("plane_id")?, row.try_get("waiting_for_owner")?, row.try_get("has_root")?);
+        let urls: (Option<String>, Option<String>) = (row.try_get("hooks_url")?, row.try_get("dashboard_url")?);
         let minutes: i64 = row.try_get::<Option<i64>>("minutes")?.unwrap_or(0);
         let cell = if state == "requested" {
             // Recorded before the request goes, so the name stays held whatever happens to the answer; a plane
@@ -363,6 +394,12 @@ pub async fn sync(provisioner: &Provisioner) -> laravel::Result<Vec<String>> {
                 .update()
                 .await?;
             }
+        }
+        if (&cell.hooks_url, &cell.dashboard_url) != (&urls.0, &urls.1) {
+            let (hooks, dashboard) = (cell.hooks_url.as_deref(), cell.dashboard_url.as_deref());
+            db::query!("UPDATE planes SET hooks_url = {hooks}, dashboard_url = {dashboard} WHERE id = {id}")
+                .update()
+                .await?;
         }
         if cell.state != state || cell.address != address {
             let (new_state, new_address) = (cell.state.as_str(), cell.address.as_deref());
