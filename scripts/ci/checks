@@ -43,6 +43,7 @@ check migration-safety-tests env PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -
 # Migrations run before the rollout: a new one mustn't drop, rename or retype what the release serving still reads.
 if [ -n "$base" ]; then
   check migration-safety python3 scripts/ci/migration_safety.py "$base"
+  check squawk python3 scripts/ci/squawk_migrations.py "$base"
 fi
 check cargo-deny cargo deny --locked check
 check cargo-shear cargo shear

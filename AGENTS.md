@@ -57,6 +57,10 @@ and the fleetlayer.ai site; this one is private.
   main's `app/src` still names, or adds a NOT NULL column with no default. Add the new column and copy the data in
   one change, stop reading the old one, and drop it in a later change. A name the old code uses for something else:
   `-- contract: <name>: <why>` in the migration.
+- New migrations don't lock busy tables (Squawk, `scripts/ci/squawk_migrations.py`): start each with
+  `SET LOCAL lock_timeout = '5s';`, add a NOT NULL column with a default, and add constraints and foreign keys
+  `NOT VALID`, then `VALIDATE` them in a later statement. A deliberate exception is `-- squawk-ignore <rule>` in the
+  SQL, with its reason on the comment line above. The rules left out, and why, are listed in the script.
 - An ignore needs its reason beside it: `deny.toml`'s advisory ignores (and a date to revisit), `.betterleaks.toml`
   for placeholder values, `.betterleaksignore` only for findings already in history, `_typos.toml` for words misspelt
   on purpose, `.hadolint.yaml` for rules that don't fit, `.trivyignore.yaml` with an expiry of six months at most.
