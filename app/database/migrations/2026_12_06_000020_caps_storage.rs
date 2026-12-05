@@ -5,7 +5,7 @@
 //!   enforces it itself (`billing::usage::charge`), before anything is used.
 //! - `organizations.storage_packs`: storage add-ons on the subscription, each `billing::STORAGE_PACK` on top of the
 //!   plan's own, as its Stripe subscription item's quantity says.
-//! - `usage_charges`: each metered charge, once (`reference` names what it's for and when), as the cap counts it.
+//! - `usage_charges`: each metered charge, once per organization (`reference` names what it's for and when), as the cap counts it.
 //!   `reported_at` is when it went to Stripe's meter; nothing reports yet, the first metered item brings the reporter.
 
 use laravel::db::AnyTransaction;
@@ -26,9 +26,10 @@ CREATE TABLE usage_charges (
     kind TEXT NOT NULL,
     quantity NUMERIC NOT NULL CHECK (quantity >= 0),
     amount_cents BIGINT NOT NULL CHECK (amount_cents >= 0),
-    reference TEXT NOT NULL UNIQUE,
+    reference TEXT NOT NULL,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-    reported_at TIMESTAMPTZ
+    reported_at TIMESTAMPTZ,
+    UNIQUE (organization_id, reference)
 );
 CREATE INDEX usage_charges_org_time ON usage_charges (organization_id, created_at);
 "#;

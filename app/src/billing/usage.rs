@@ -61,23 +61,33 @@ pub async fn charge(
     amount_cents: i64,
     reference: &str,
 ) -> laravel::Result<Result<Charged, Refused>> {
-    if amount_cents < 0 || quantity < 0.0 {
-        return Err(laravel::Error::msg("a charge can't be negative"));
+    if amount_cents < 0 || !quantity.is_finite() || quantity < 0.0 {
+        return Err(laravel::Error::msg("a charge needs a finite quantity and amount, neither negative"));
     }
-    let org = Organization::find_or_fail(org_id).await?;
-    let standing = super::standing(&org, laravel::now().timestamp());
     db::transaction(async |tx| {
-        let cap: Option<i64> =
-            db::query!(tx, "SELECT monthly_cap_cents FROM organizations WHERE id = {org_id} FOR UPDATE")
-                .scalar::<Option<i64>>()
-                .await?
-                .flatten();
-        let done: Option<i64> =
-            db::query!(tx, "SELECT id FROM usage_charges WHERE reference = {reference}").scalar().await?;
-        if done.is_some() {
+        // Locked first, then read: a charge can't slip in as the trial ends, a plan lapses or another charge lands
+        // (a plain read sees the latest committed row, and nothing can change it while the lock is held)
+        db::query!(tx, "SELECT id FROM organizations WHERE id = {org_id} FOR UPDATE").scalar::<i64>().await?;
+        let org = Organization::find_or_fail(org_id).await?;
+        let cap = org.monthly_cap_cents;
+        let before = db::query!(
+            tx,
+            "SELECT kind, quantity::float8 AS quantity, amount_cents FROM usage_charges \
+             WHERE organization_id = {org_id} AND reference = {reference}"
+        )
+        .select_one()
+        .await?;
+        if let Some(row) = before {
+            // The same reference must be the same charge: a different one is a bug in the caller, never free usage
+            let same = row.try_get::<String>("kind")? == kind
+                && row.try_get::<i64>("amount_cents")? == amount_cents
+                && (row.try_get::<f64>("quantity")? - quantity).abs() < 1e-9;
+            if !same {
+                return Err(laravel::Error::msg(format!("usage charge {reference} was recorded with other values")));
+            }
             return Ok(Ok(Charged::Already));
         }
-        if standing == Standing::Lapsed {
+        if super::standing(&org, laravel::now().timestamp()) == Standing::Lapsed {
             return Ok(Err(Refused::Lapsed));
         }
         if let Some(cap) = cap {
@@ -89,7 +99,7 @@ pub async fn charge(
             .scalar::<i64>()
             .await?
             .unwrap_or(0);
-            if spent + amount_cents > cap {
+            if spent.checked_add(amount_cents).is_none_or(|total| total > cap) {
                 return Ok(Err(Refused::OverCap { cap_cents: cap, spent_cents: spent }));
             }
         }

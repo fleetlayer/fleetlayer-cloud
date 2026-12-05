@@ -171,7 +171,8 @@ pub fn summary(org: &Organization) -> Value {
             "included_gb": included_gb,
             "packs": org.storage_packs,
             "pack_gb": STORAGE_PACK.gb,
-            "total_gb": included_gb + i64::from(org.storage_packs) * STORAGE_PACK.gb,
+            // Packs count only while the subscription does
+            "total_gb": if standing == Standing::Lapsed { 0 } else { included_gb + i64::from(org.storage_packs) * STORAGE_PACK.gb },
         },
         "monthly_cap_cents": org.monthly_cap_cents,
     })

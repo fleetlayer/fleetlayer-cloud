@@ -218,14 +218,34 @@ pub async fn resume(
     set_cancel(&user, &org, &stripe, false).await
 }
 
-/// The organization's live subscription, as Stripe has it now: its ID and object. A 400 without one.
-async fn live_subscription(key: &str, org: &BillingOrg) -> laravel::Result<(String, Value)> {
+/// The organization's live subscription, as Stripe has it now: its ID and object. A 400 without one, and (`paid_up`)
+/// unless it's paid up: a subscription whose payment failed takes no new charges until the card is fixed.
+async fn live_subscription(key: &str, org: &BillingOrg, paid_up: bool) -> laravel::Result<(String, Value)> {
     let Some(id) = org.subscription.clone().filter(|_| live_status(org.status.as_deref())) else {
         return Err(laravel::abort_with(400, "this organization has no subscription: choose a plan first"));
     };
+    if paid_up {
+        require_paid_up(org)?;
+    }
     let sub = stripe::get(key, &format!("subscriptions/{id}"), &[]).await?;
     Ok((id, sub))
 }
+
+/// A 402 unless the subscription is paid up (active, or in its trial days).
+fn require_paid_up(org: &BillingOrg) -> laravel::Result<()> {
+    if matches!(org.status.as_deref(), Some("active" | "trialing")) {
+        return Ok(());
+    }
+    Err(laravel::abort_with(
+        402,
+        "the last payment failed: update the card under Payment methods before adding to the subscription",
+    ))
+}
+
+/// A change that charges goes through only if its invoice is paid: with Stripe's default (`allow_incomplete`), a
+/// declined card would still get the bigger plan or more storage.
+const CHARGED: [(&str, &str); 2] =
+    [("proration_behavior", "always_invoice"), ("payment_behavior", "error_if_incomplete")];
 
 /// The subscription's item whose price has this lookup key, or (`plan`) any plan's: its ID and quantity.
 fn item(sub: &Value, plan: bool, lookup_key: &str) -> Option<(String, i64)> {
@@ -262,11 +282,11 @@ pub async fn switch_plan(
     if !stripe.can_sell() {
         return Err(laravel::abort_with(400, "the plans' prices aren't set yet"));
     }
-    let (id, sub) = live_subscription(key, &org).await?;
+    let (id, sub) = live_subscription(key, &org, true).await?;
     let (item_id, _) = item(&sub, true, "").ok_or_else(|| laravel::Error::msg("the subscription has no plan"))?;
     let price = catalog(key).await?.price(plan.id).ok_or_else(|| laravel::Error::msg("no price"))?.to_string();
-    let form =
-        [("items[0][id]", item_id), ("items[0][price]", price), ("proration_behavior", "always_invoice".to_string())];
+    let mut form = vec![("items[0][id]", item_id), ("items[0][price]", price)];
+    form.extend(CHARGED.map(|(k, v)| (k, v.to_string())));
     stripe::request(key, Method::Post, &format!("subscriptions/{id}"), &form, None).await?;
     tracing::info!(org_id = org.id, plan = plan.id, by = user.id, "plan switched");
     // The webhook records it, and emails the billing contact
@@ -296,31 +316,51 @@ pub async fn set_storage(
     if !stripe.can_sell() {
         return Err(laravel::abort_with(400, "the plans' prices aren't set yet"));
     }
-    let (id, sub) = live_subscription(key, &org).await?;
     let packs = p.packs;
-    let mut form = vec![("proration_behavior", "always_invoice".to_string())];
-    match (item(&sub, false, STORAGE_PRICE), packs) {
-        (None, 0) => {}
-        (Some((item_id, _)), 0) => {
-            form.push(("items[0][id]", item_id));
-            form.push(("items[0][deleted]", "true".to_string()));
-        }
-        (Some((item_id, _)), n) => {
-            form.push(("items[0][id]", item_id));
-            form.push(("items[0][quantity]", n.to_string()));
-        }
-        (None, n) => {
-            form.push(("items[0][price]", catalog(key).await?.storage_price.clone()));
-            form.push(("items[0][quantity]", n.to_string()));
-        }
-    }
-    if form.len() > 1 {
-        stripe::request(key, Method::Post, &format!("subscriptions/{id}"), &form, None).await?;
-    }
     let org_id = org.id;
-    db::query!("UPDATE organizations SET storage_packs = {packs}, updated_at = now() WHERE id = {org_id}")
-        .update()
-        .await?;
+    // One change at a time per organization: two quick saves would both see no storage item and both add one
+    let packs = db::transaction(async |tx| {
+        db::query!(tx, "SELECT pg_advisory_xact_lock(hashtext('fleetlayer-storage'), {org_id}::int)").select().await?;
+        // Fewer packs charge nothing, so they're allowed with a failed payment; more need a paid-up subscription
+        let (id, sub) = live_subscription(key, &org, false).await?;
+        let current = item(&sub, false, STORAGE_PRICE);
+        let more = packs > current.as_ref().map_or(0, |(_, n)| i32::try_from(*n).unwrap_or(i32::MAX));
+        if more {
+            require_paid_up(&org)?;
+        }
+        let mut form = Vec::new();
+        match (current, packs) {
+            (None, 0) => {}
+            // Removing the item credits the unused time; error_if_incomplete doesn't take deleted items
+            (Some((item_id, _)), 0) => {
+                form.push(("items[0][id]", item_id));
+                form.push(("items[0][deleted]", "true".to_string()));
+                form.push(("proration_behavior", "always_invoice".to_string()));
+            }
+            (Some((item_id, _)), n) => {
+                form.push(("items[0][id]", item_id));
+                form.push(("items[0][quantity]", n.to_string()));
+                form.extend(CHARGED.map(|(k, v)| (k, v.to_string())));
+            }
+            (None, n) => {
+                form.push(("items[0][price]", catalog(key).await?.storage_price.clone()));
+                form.push(("items[0][quantity]", n.to_string()));
+                form.extend(CHARGED.map(|(k, v)| (k, v.to_string())));
+            }
+        }
+        // The count as Stripe has it after the change (the webhook keeps it from then on)
+        let packs = if form.is_empty() {
+            packs
+        } else {
+            let updated = stripe::request(key, Method::Post, &format!("subscriptions/{id}"), &form, None).await?;
+            item(&updated, false, STORAGE_PRICE).map_or(0, |(_, n)| i32::try_from(n).unwrap_or(0))
+        };
+        db::query!(tx, "UPDATE organizations SET storage_packs = {packs}, updated_at = now() WHERE id = {org_id}")
+            .update()
+            .await?;
+        Ok(packs)
+    })
+    .await?;
     tracing::info!(org_id, packs, by = user.id, "storage packs set");
     Ok(Json(json!({ "packs": packs })))
 }

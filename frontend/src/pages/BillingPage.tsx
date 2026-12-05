@@ -80,8 +80,11 @@ export function BillingPage({ tab }: { tab: BillingTab }) {
               {plans.data && <PlanList org={o} plans={plans.data} canPay={canPay} />}
             </section>
           </div>
-          <Storage org={o} plans={plans.data} canPay={canPay} />
-          {canPay && o.spending && <SpendingCap org={o.slug} spending={o.spending} />}
+          {/* Keyed on the saved values, so a save or a webhook's update resets the forms to them */}
+          <Storage key={o.billing.storage.packs} org={o} plans={plans.data} canPay={canPay} />
+          {canPay && o.spending && (
+            <SpendingCap key={String(o.spending.cap_cents)} org={o.slug} spending={o.spending} />
+          )}
           {canPay && <BillingEmail org={o.slug} current={o.billing_email} />}
         </>
       )}

@@ -458,9 +458,15 @@ async fn a_paid_invoice_keeps_the_two_subscriptions_notice(app: Application) -> 
     Ok(())
 }
 
-fn subscription_with_items() -> serde_json::Value {
-    json!({ "id": "sub_1", "items": { "data": [
-        { "id": "si_plan", "quantity": 1, "price": { "lookup_key": "fleetlayer_team_monthly" } } ] } })
+fn sub(packs: Option<i64>) -> serde_json::Value {
+    let mut items =
+        vec![json!({ "id": "si_plan", "quantity": 1, "price": { "lookup_key": "fleetlayer_team_monthly" } })];
+    if let Some(n) = packs {
+        items.push(
+            json!({ "id": "si_storage", "quantity": n, "price": { "lookup_key": "fleetlayer_storage_monthly" } }),
+        );
+    }
+    json!({ "id": "sub_1", "items": { "data": items } })
 }
 
 #[laravel::test(app = with_stripe_key)]
@@ -473,12 +479,28 @@ async fn storage_packs_and_plan_switches_change_the_subscription(app: Applicatio
     )
     .update()
     .await?;
+    // Each change reads the subscription, then updates it; Stripe's answer is the count we keep
     let stripe = client::fake()
-        .with("api.stripe.com/v1/subscriptions/sub_1", subscription_with_items())
+        .with(
+            "api.stripe.com/v1/subscriptions/sub_1",
+            client::sequence()
+                .push(sub(None))
+                .push(sub(Some(3)))
+                .push(sub(Some(3)))
+                .push(sub(Some(5)))
+                .push(sub(Some(5)))
+                .push(sub(None))
+                .push(sub(None))
+                .push(sub(None))
+                .push(sub(None)),
+        )
         .with("api.stripe.com/*", json!({ "id": "price_x", "url": "https://x.test", "data": [] }));
     let body = |r: &laravel::http::client::Request| String::from_utf8_lossy(r.body()).into_owned();
     let posted = |r: &laravel::http::client::Request| {
         r.method().as_str() == "POST" && r.url().ends_with("/v1/subscriptions/sub_1")
+    };
+    let packs = async || -> laravel::Result<i32> {
+        Ok(db::query!("SELECT storage_packs FROM organizations WHERE id = {org}").scalar().await?.unwrap_or(-1))
     };
     let put = |path: &str, v: serde_json::Value| {
         app.put(format!("/api/ui/orgs/acme/billing/{path}"))
@@ -487,27 +509,92 @@ async fn storage_packs_and_plan_switches_change_the_subscription(app: Applicatio
             .json(v)
     };
     put("storage", json!({ "packs": 41 })).await.assert_status(400);
+
+    // Added: a new item, paid at once or not at all
     put("storage", json!({ "packs": 3 })).await.assert_ok().assert_json_path("packs", 3);
     stripe.assert_sent(|r| {
         posted(r)
             && body(r).contains("items%5B0%5D%5Bquantity%5D=3")
             && !body(r).contains("items%5B0%5D%5Bid%5D")
             && body(r).contains("proration_behavior=always_invoice")
+            && body(r).contains("payment_behavior=error_if_incomplete")
     });
-    let packs: Option<i32> = db::query!("SELECT storage_packs FROM organizations WHERE id = {org}").scalar().await?;
-    assert_eq!(packs, Some(3));
+    assert_eq!(packs().await?, 3);
     app.get("/api/ui/orgs/acme").acting_as(&admin).await.assert_json_path("billing.storage.total_gb", 50 + 3 * 50);
+
+    // More: the same item's quantity
+    put("storage", json!({ "packs": 5 })).await.assert_ok().assert_json_path("packs", 5);
+    stripe.assert_sent(|r| {
+        posted(r)
+            && body(r).contains("items%5B0%5D%5Bid%5D=si_storage")
+            && body(r).contains("items%5B0%5D%5Bquantity%5D=5")
+            && body(r).contains("payment_behavior=error_if_incomplete")
+    });
+    assert_eq!(packs().await?, 5);
+
+    // None: the item goes, credited
+    put("storage", json!({ "packs": 0 })).await.assert_ok().assert_json_path("packs", 0);
+    stripe.assert_sent(|r| {
+        posted(r)
+            && body(r).contains("items%5B0%5D%5Bid%5D=si_storage")
+            && body(r).contains("items%5B0%5D%5Bdeleted%5D=true")
+            && !body(r).contains("payment_behavior")
+    });
+    assert_eq!(packs().await?, 0);
 
     put("plan", json!({ "plan": "company" })).await.assert_ok().assert_json_path("plan", "company");
     stripe.assert_sent(|r| {
-        posted(r) && body(r).contains("items%5B0%5D%5Bid%5D=si_plan") && body(r).contains("items%5B0%5D%5Bprice%5D=")
+        posted(r)
+            && body(r).contains("items%5B0%5D%5Bid%5D=si_plan")
+            && body(r).contains("items%5B0%5D%5Bprice%5D=price_x")
+            && body(r).contains("payment_behavior=error_if_incomplete")
     });
     put("plan", json!({ "plan": "staff" })).await.assert_status(400);
+
+    // A failed payment: nothing more is added until the card is fixed
+    db::query!("UPDATE organizations SET subscription_status = 'past_due' WHERE id = {org}").update().await?;
+    let sent = stripe.sent().len();
+    put("plan", json!({ "plan": "team" })).await.assert_status(402);
+    put("storage", json!({ "packs": 1 })).await.assert_status(402);
+    assert_eq!(stripe.sent().len(), sent + 1, "only the subscription read for the storage change");
 
     // Without a live subscription there's nothing to change
     db::query!("UPDATE organizations SET subscription_status = 'canceled' WHERE id = {org}").update().await?;
     put("storage", json!({ "packs": 1 })).await.assert_status(400);
     put("plan", json!({ "plan": "solo" })).await.assert_status(400);
+    Ok(())
+}
+
+#[laravel::test(app = with_stripe_key)]
+async fn a_declined_card_changes_nothing(app: Application) -> laravel::Result<()> {
+    let org = org().await?;
+    let admin = member(org, "admin@example.com", "admin").await?;
+    db::query!(
+        "UPDATE organizations SET stripe_subscription_id = 'sub_1', subscription_status = 'active', plan = 'team' \
+         WHERE id = {org}"
+    )
+    .update()
+    .await?;
+    let _stripe = client::fake()
+        .with(
+            "api.stripe.com/v1/subscriptions/sub_1",
+            client::sequence().push(sub(None)).push(
+                client::response()
+                    .status(402)
+                    .json(json!({ "error": { "type": "card_error", "message": "Your card was declined." } })),
+            ),
+        )
+        .with("api.stripe.com/*", json!({ "id": "price_x", "data": [] }));
+    let response = app
+        .put("/api/ui/orgs/acme/billing/storage")
+        .acting_as(&admin)
+        .header("sec-fetch-site", "same-origin")
+        .json(json!({ "packs": 2 }))
+        .await;
+    response.assert_status(402);
+    assert!(response.text().contains("Your card was declined. Nothing was changed"), "{}", response.text());
+    let packs: Option<i32> = db::query!("SELECT storage_packs FROM organizations WHERE id = {org}").scalar().await?;
+    assert_eq!(packs, Some(0));
     Ok(())
 }
 
@@ -535,5 +622,17 @@ async fn the_webhook_reads_the_storage_packs(app: Application) -> laravel::Resul
     assert_eq!(row.try_get::<String>("plan")?, "solo", "the plan's item, wherever it is");
     assert_eq!(row.try_get::<i32>("storage_packs")?, 2);
     assert_eq!(row.try_get::<Option<i64>>("renews")?, Some(1_900_000_000));
+
+    // The storage item removed: none
+    post(
+        &app,
+        json!({ "type": "customer.subscription.updated", "created": 200, "data": { "object": {
+        "id": "sub_1", "customer": "cus_1", "status": "active", "metadata": { "organization_id": org.to_string() },
+        "items": { "data": [ { "quantity": 1, "price": { "lookup_key": "fleetlayer_solo_monthly" } } ] } } } }),
+    )
+    .await
+    .assert_ok();
+    let packs: Option<i32> = db::query!("SELECT storage_packs FROM organizations WHERE id = {org}").scalar().await?;
+    assert_eq!(packs, Some(0));
     Ok(())
 }

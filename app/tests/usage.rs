@@ -54,6 +54,9 @@ async fn charges_stop_at_the_cap_and_count_once(app: Application) -> laravel::Re
     db::query!("UPDATE organizations SET trial_ends_at = now() - interval '1 day' WHERE id = {org}").update().await?;
     assert_eq!(charge(org, "machine_hours", 1.0, 100, "m1:h4").await?, Err(Refused::Lapsed));
     assert!(charge(org, "machine_hours", -1.0, 100, "m1:h5").await.is_err(), "never negative");
+    assert!(charge(org, "machine_hours", f64::NAN, 100, "m1:h5").await.is_err(), "never NaN");
+    // The same reference with other values is a bug, never a free charge
+    assert!(charge(org, "machine_hours", 1.0, 999, "m1:h3").await.is_err());
     let _ = app;
     Ok(())
 }
@@ -84,5 +87,40 @@ async fn admins_and_the_billing_owner_set_the_cap(app: Application) -> laravel::
         .assert_json_path("spending.this_month_cents", 0);
     assert!(app.get("/api/ui/orgs/acme").acting_as(&other).await.json()["spending"].is_null());
     set(&admin, json!(null)).await.assert_ok().assert_json_path("cap_cents", json!(null));
+    Ok(())
+}
+
+#[laravel::test]
+async fn references_belong_to_their_organization(app: Application) -> laravel::Result<()> {
+    let a = org().await?;
+    let b: i64 = db::query!(
+        "INSERT INTO organizations (pid, slug, name, created_at, updated_at) \
+         VALUES (gen_random_uuid(), 'other', 'Other', now(), now()) RETURNING id"
+    )
+    .scalar()
+    .await?
+    .expect("an id");
+    assert_eq!(charge(a, "machine_hours", 1.0, 100, "h1").await?, Ok(Charged::Recorded));
+    assert_eq!(charge(b, "machine_hours", 1.0, 100, "h1").await?, Ok(Charged::Recorded), "b pays for its own");
+    assert_eq!(spent_this_month(b).await?, 100);
+    let _ = app;
+    Ok(())
+}
+
+#[laravel::test]
+async fn charges_at_once_never_pass_the_cap_together(app: Application) -> laravel::Result<()> {
+    let org = org().await?;
+    db::query!("UPDATE organizations SET monthly_cap_cents = 1000 WHERE id = {org}").update().await?;
+    let tasks: Vec<_> = (0..8)
+        .map(|i| laravel::task::spawn(async move { charge(org, "machine_hours", 1.0, 300, &format!("burst:{i}")).await }))
+        .collect();
+    let mut results = Vec::new();
+    for t in tasks {
+        results.push(t.await.expect("the task"));
+    }
+    let recorded = results.iter().filter(|r| matches!(r, Ok(Ok(Charged::Recorded)))).count();
+    assert_eq!(recorded, 3, "{results:?}");
+    assert_eq!(spent_this_month(org).await?, 900);
+    let _ = app;
     Ok(())
 }

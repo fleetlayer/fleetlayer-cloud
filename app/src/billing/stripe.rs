@@ -48,9 +48,18 @@ pub async fn request(
     let response = pending.await?;
     let body: Value = response.json().unwrap_or_default();
     if !response.successful() {
+        if response.status() == 402 {
+            return Err(laravel::abort_with(402, declined(&body)));
+        }
         return Err(laravel::Error::msg(format!("Stripe: HTTP {}: {}", response.status(), body["error"]["message"])));
     }
     Ok(body)
+}
+
+/// What to tell the person when Stripe refused a payment (HTTP 402): its own reason, which names no card details.
+fn declined(body: &Value) -> String {
+    let reason = body["error"]["message"].as_str().unwrap_or("the payment was declined");
+    format!("{reason} Nothing was changed: update the card under Payment methods and try again.")
 }
 
 /// # Errors
