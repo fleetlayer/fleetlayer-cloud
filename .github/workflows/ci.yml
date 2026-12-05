@@ -124,6 +124,9 @@ jobs:
     permissions:
       contents: read
       packages: write
+      # Build provenance: GitHub signs a statement of which workflow and commit built the image (keyless, Sigstore).
+      id-token: write
+      attestations: write
     outputs:
       app: ${{ steps.app.outputs.digest }}
     steps:
@@ -147,6 +150,24 @@ jobs:
           tags: ghcr.io/fleetlayer/fleetlayer-cloud:${{ github.sha }}
           cache-from: type=gha,scope=app
           cache-to: type=gha,mode=max,scope=app
+      # The image as it will run: fixable HIGH or CRITICAL vulnerabilities fail the job, so nothing deploys. An exception
+      # goes in .trivyignore.yaml with a statement and an expiry of six months at most.
+      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+        with:
+          install_args: trivy
+          # No cache in the job that publishes the image: a pull request could have written it.
+          cache: false
+      - name: trivy
+        env:
+          TRIVY_USERNAME: ${{ github.actor }}
+          TRIVY_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+          IMAGE: ghcr.io/fleetlayer/fleetlayer-cloud@${{ steps.app.outputs.digest }}
+        run: trivy image --ignore-unfixed --severity HIGH,CRITICAL --scanners vuln --exit-code 1 --ignorefile .trivyignore.yaml "$IMAGE"
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ghcr.io/fleetlayer/fleetlayer-cloud
+          subject-digest: ${{ steps.app.outputs.digest }}
+          push-to-registry: true
 
   deploy:
     needs: [image]
