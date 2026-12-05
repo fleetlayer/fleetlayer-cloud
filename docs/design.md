@@ -74,20 +74,22 @@ While sign-ups are closed, someone new gets an account only when they're admitte
 
 - **A beta invitation.** Staff invite a confirmed waitlist address from `/staff/waitlist` (`POST
   /api/ui/staff/waitlist/{id}/invite`), or any address with `beta:invite --email …`. The email links to
-  `/join/<token>`: opening it remembers the invitation in the browser's session (scanners that open it change
+  `/join?t=<token>`: opening it remembers the invitation in the browser's session (scanners that open it change
   nothing) and shows the sign-in page. The token is kept hashed, works once and for 14 days, and a resend replaces
-  it. A pending invitation also admits its own address without the link.
+  it. Tokens ride in the query, never the path, because request logs and traces record paths. A pending invitation also admits its own address without the link.
 - **An organization's invitation** to one of their verified addresses or their GitHub login, so a team in the beta
   brings its teammates; they still accept it in the app.
 
-Joining spends the beta invitation (its token is cleared; the row stays as the record of who invited whom) and takes
+Signing up claims the beta invitation before the account is made, so one invitation makes one account even with its
+link open in two browsers. Joining clears its token (the row stays as the record of who invited whom) and takes
 the account's address and the invitation's off the waitlist, with their waitlist emails.
 
 **The emailed link** (`POST /auth/email`) goes to an address that has an account, that's admitted, or to anyone while
-sign-ups are open; the answer is the same page either way. The link opens a page with one button that posts it
-back, works once, for 15 minutes, in any browser, and carries the invitation the requesting browser held. Limits: 3
-links to an address in ten minutes and 10 a day, 20 tries an hour per network address (an HMAC of it). A try that
-sends nothing keeps a hash of the address, not the address.
+sign-ups are open; the answer is the same page either way. The link (`/auth/email/sign-in?t=…`) opens a page with
+one button that posts it back, works once, for 15 minutes, in any browser, and carries the invitation the requesting
+browser held. Limits: 3 tries for an address in ten minutes and 10 a day, counted alike whether a link went or not
+(so a 429 says nothing about who has an account), and 20 tries an hour per network address (an IPv6 address by its
+/64). Both are counted by HMACs; a try that sends nothing keeps the HMAC of the address, not the address.
 
 The hourly prune (beside the waitlist's, under its heartbeat) deletes invitations a week after they expire, sign-in
 links and tries after a day with their emails, and clears a sent invitation's or link's email body after an hour.

@@ -188,12 +188,19 @@ pub async fn callback(
 
     let mut admission = None;
     if sign_ups.closed() && is_new_person(&sign_in.identity).await? {
-        admission = super::beta::admits(&sign_in.identity, &session).await?;
+        // Claimed before the account is made, so one invitation makes one account
+        admission = super::beta::claim(super::beta::admits(&sign_in.identity, &session).await?).await?;
         if admission.is_none() {
             return crate::waitlist::from_sign_in(&sign_in.identity, &session).await;
         }
     }
-    let (user, created) = user_for_sign_in(&sign_in.identity).await?;
+    let (user, created) = match user_for_sign_in(&sign_in.identity).await {
+        Ok(found) => found,
+        Err(e) => {
+            super::beta::release(admission).await?;
+            return Err(e);
+        }
+    };
     if created {
         if let Some(admission) = admission {
             super::beta::admitted(user.id, admission, Some(&session)).await?;

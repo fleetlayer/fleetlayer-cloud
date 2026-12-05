@@ -2,13 +2,16 @@
 //! account only when they're admitted ([`admission`]):
 //!
 //! - **A beta invitation** that staff sent ([`invite`], from the waitlist page or `beta:invite`). Its email links to
-//!   `/join/<token>`, which remembers the invitation in the browser's session and offers every way to sign in. The
-//!   token works once and for [`INVITE_DAYS`] days; a resend replaces it. A pending invitation also admits its own
+//!   `/join?t=<token>` (in the query, never the path, which request logs record), which remembers the invitation in
+//!   the browser's session and offers every way to sign in. The token works once and for [`INVITE_DAYS`] days; a
+//!   resend replaces it. A pending invitation also admits its own
 //!   address without the link (signing in with Google, GitHub or an emailed link that proves the address).
 //! - **An organization's invitation** to one of their verified addresses or their GitHub login: a team in the beta
 //!   brings its teammates.
 //!
-//! Joining takes the address off the waitlist (its row and its emails go, as leaving does) and spends the invitation.
+//! Signing up claims the invitation before the account is made ([`claim`]), so one invitation makes one account even
+//! when its link is open in two browsers. Joining takes the address off the waitlist (its row and its emails go, as
+//! leaving does).
 //! Only the token's SHA-256 is kept; the outbox's copy of the email is cleared an hour after it's sent, and an
 //! invitation nobody used is deleted a week after it expires ([`prune`]).
 
@@ -29,7 +32,7 @@ pub const INVITE_DAYS: i32 = 14;
 const SESSION_KEY: &str = "beta.invite";
 
 pub fn routes(route: &mut Router) {
-    route.get("/join/{token}", join_page);
+    route.get("/join", join_page);
     route.post("/api/ui/staff/waitlist/{id}/invite", staff_invite);
 }
 
@@ -104,8 +107,41 @@ pub async fn admits(id: &Identity, session: &Session) -> laravel::Result<Option<
     admission(id.trusted_emails(), github, Some(session), None).await
 }
 
-/// A new account `user_id` was admitted: the beta invitation is spent, the session forgets it, and the account's
-/// address and the invitation's leave the waitlist.
+/// Claim what admits someone, just before their account is made: a beta invitation is marked accepted unless it was
+/// claimed, or expired, meanwhile (then `None`: admit nobody). An organization's invitation needs no claim.
+///
+/// # Errors
+/// On a database error.
+pub async fn claim(admission: Option<Admission>) -> laravel::Result<Option<Admission>> {
+    match admission {
+        Some(Admission::Invite(id)) => {
+            let claimed: Option<i64> = db::query!(
+                "UPDATE beta_invites SET accepted_at = now(), updated_at = now() \
+                 WHERE id = {id} AND accepted_at IS NULL AND expires_at > now() RETURNING id"
+            )
+            .scalar()
+            .await?;
+            Ok(claimed.map(Admission::Invite))
+        }
+        other => Ok(other),
+    }
+}
+
+/// Give back a claim when the account couldn't be made after all.
+///
+/// # Errors
+/// On a database error.
+pub async fn release(admission: Option<Admission>) -> laravel::Result<()> {
+    if let Some(Admission::Invite(id)) = admission {
+        db::query!("UPDATE beta_invites SET accepted_at = NULL WHERE id = {id} AND accepted_by IS NULL")
+            .update()
+            .await?;
+    }
+    Ok(())
+}
+
+/// A new account `user_id` was admitted with a [`claim`]ed admission: the beta invitation records who it admitted and
+/// loses its token, the session forgets it, and the account's address and the invitation's leave the waitlist.
 ///
 /// # Errors
 /// On a database error.
@@ -117,8 +153,8 @@ pub async fn admitted(user_id: i64, admission: Admission, session: Option<&Sessi
         db::query!("SELECT lower(email) FROM users WHERE id = {user_id}").select_as::<String>().await?;
     if let Admission::Invite(id) = admission {
         let email: Option<String> = db::query!(
-            "UPDATE beta_invites SET accepted_by = {user_id}, accepted_at = now(), token_hash = NULL, \
-             updated_at = now() WHERE id = {id} AND accepted_at IS NULL RETURNING lower(email)"
+            "UPDATE beta_invites SET accepted_by = {user_id}, accepted_at = COALESCE(accepted_at, now()), \
+             token_hash = NULL, updated_at = now() WHERE id = {id} RETURNING lower(email)"
         )
         .scalar()
         .await?;
@@ -173,7 +209,7 @@ pub async fn invite(email: &str, by: Option<&User>) -> laravel::Result<Invited> 
     .ok_or_else(|| laravel::Error::msg("no beta invitation row"))?;
     let (id, sends): (i64, i32) = (row.try_get("id")?, row.try_get("sends")?);
     let base = laravel::config().section::<HostUrls>().app_url().to_string();
-    let kind = Kind::BetaInvite { join_url: format!("{base}/join/{token}"), days: INVITE_DAYS };
+    let kind = Kind::BetaInvite { join_url: format!("{base}/join?t={token}"), days: INVITE_DAYS };
     notify::queue(&kind, To::Address(email.clone()), None, &format!("beta_invite:{id}:{sends}")).await?;
     Ok(Invited { pid: row.try_get("pid")?, email, expires_at: row.try_get("expires_at")? })
 }
@@ -199,11 +235,16 @@ pub async fn staff_invite(
     Ok(Json(json!({ "id": invited.pid, "email": invited.email, "expires_at": invited.expires_at })))
 }
 
-/// `GET /join/{token}`: the beta invitation's page. A usable invitation is remembered in this browser's session, and
+#[laravel::query]
+pub struct JoinQuery {
+    t: Option<String>,
+}
+
+/// `GET /join?t=…`: the beta invitation's page. A usable invitation is remembered in this browser's session, and
 /// the page offers every way to sign in; signing up then makes the account. Mail scanners that open the link change
 /// nothing: the invitation is spent only by an account made with it.
 pub async fn join_page(
-    Params(token): Params<String>,
+    Query(q): Query<JoinQuery>,
     auth: Auth<User>,
     session: Session,
     social: laravel::config::Section<laravel::config::social::Social>,
@@ -211,12 +252,17 @@ pub async fn join_page(
     if auth.user().await?.is_some() {
         return Ok(laravel::http::Response::new(Redirect::to("/")));
     }
+    let token = q.t.unwrap_or_default();
     let hash = token_hash(token.trim());
-    let row = db::query!(
-        "SELECT id, email FROM beta_invites WHERE token_hash = {hash} AND accepted_at IS NULL AND expires_at > now()"
-    )
-    .select_one()
-    .await?;
+    let row = if token.is_empty() || token.len() > 100 {
+        None
+    } else {
+        db::query!(
+            "SELECT id, email FROM beta_invites WHERE token_hash = {hash} AND accepted_at IS NULL AND expires_at > now()"
+        )
+        .select_one()
+        .await?
+    };
     let Some(row) = row else {
         return Ok(crate::waitlist::html_page(
             "This invitation doesn't work any more",

@@ -3,10 +3,11 @@
 //!
 //! - `beta_invites`: staff invite an address (usually from the waitlist) while sign-ups are closed. The email's link
 //!   carries a token whose SHA-256 is kept here; it's single-use and expires. A pending invitation also lets its
-//!   address sign up directly, with Google, GitHub or a sign-in link. Accepted ones are kept (who invited whom) with
-//!   their token cleared; expired ones are deleted a week after they expire (`account::prune`).
-//! - `email_logins`: a sign-in link sent by email. Only the token's SHA-256 is kept; a link works once, for 15 minutes,
-//!   and rows go after a day. `address_hash` is the requester's network address as an HMAC, for the rate limit.
+//!   address sign up directly, with Google, GitHub or a sign-in link. Signing up claims it first (`accepted_at`), so
+//!   it makes one account; accepted ones are kept (who invited whom) with their token cleared; expired ones are deleted a week after they expire (`account::prune`).
+//! - `email_logins`: a sign-in link sent by email, or a try that sent nothing (no address kept, only its HMAC). Only
+//!   the token's SHA-256 is kept; a link works once, for 15 minutes, and rows go after a day. `address_hash` is the
+//!   requester's network address as an HMAC (an IPv6 address by its /64), for the rate limits.
 //! - `organizations.billing_owner_id`: the member who looks after the bill, set to each organization's first admin.
 
 use laravel::db::AnyTransaction;
@@ -36,7 +37,10 @@ CREATE INDEX beta_invites_expires ON beta_invites (expires_at) WHERE accepted_at
 
 CREATE TABLE email_logins (
     id BIGSERIAL PRIMARY KEY,
-    email TEXT NOT NULL CHECK (char_length(email) BETWEEN 3 AND 254),
+    -- The address a link went to; NULL for a try that sent nothing, which keeps only `email_hash`.
+    email TEXT CHECK (char_length(email) BETWEEN 3 AND 254),
+    -- An HMAC of the lowercased address, for the per-address limit, on every row.
+    email_hash TEXT NOT NULL,
     token_hash TEXT NOT NULL UNIQUE,
     address_hash TEXT NOT NULL,
     beta_invite_id BIGINT REFERENCES beta_invites(id) ON DELETE SET NULL,
@@ -45,7 +49,7 @@ CREATE TABLE email_logins (
     used_at TIMESTAMPTZ,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
-CREATE INDEX email_logins_email ON email_logins (lower(email), created_at);
+CREATE INDEX email_logins_email ON email_logins (email_hash, created_at);
 CREATE INDEX email_logins_address ON email_logins (address_hash, created_at);
 
 -- A Google sign-in while sign-ups are closed puts its verified address on the waitlist, as GitHub's does.

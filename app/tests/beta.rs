@@ -82,6 +82,12 @@ fn path_of(url: &str) -> String {
     format!("/{}", rest.split_once('/').expect("a path").1)
 }
 
+/// Post a sign-in link's button, as its page does.
+async fn use_link(app: &Application, link: &str, page: &TestResponse) -> TestResponse {
+    let token = link.split("t=").nth(1).expect("a token");
+    post(app, "/auth/email/sign-in", &[("t", token)], Some(page)).await
+}
+
 async fn emails(kind: &str, email: &str) -> laravel::Result<i64> {
     let (kind, email) = (kind.to_string(), email.to_string());
     Ok(db::query!("SELECT count(*) FROM emails WHERE kind = {kind} AND recipient = {email}")
@@ -282,7 +288,7 @@ async fn an_emailed_link_signs_in_once(app: Application) -> laravel::Result<()> 
     // Opening it changes nothing: a button posts it
     let page = app.get(&link).await;
     page.assert_ok().assert_see("Sign in as ada@example.com");
-    let done = post(&app, &link, &[], Some(&page)).await;
+    let done = use_link(&app, &link, &page).await;
     done.assert_redirect_to("/");
     done.assert_cookie("fl_signed_in", "1");
     let me = app.get("/auth/session").with_cookies_from(&done).await;
@@ -294,7 +300,7 @@ async fn an_emailed_link_signs_in_once(app: Application) -> laravel::Result<()> 
 
     // Once only
     app.get(&link).await.assert_status(404);
-    post(&app, &link, &[], Some(&page)).await.assert_status(404);
+    use_link(&app, &link, &page).await.assert_status(404);
     Ok(())
 }
 
@@ -312,7 +318,7 @@ async fn a_link_goes_only_to_an_account_or_an_invitation(app: Application) -> la
     post(&app, "/auth/email", &[("email", "ada@example.com"), ("return_to", "/account")], None).await.assert_ok();
     let link = path_of(&link_in("sign_in_link", "SignInLink", "url", "ada@example.com").await?);
     let page = app.get(&link).await;
-    post(&app, &link, &[], Some(&page)).await.assert_redirect_to("/account");
+    use_link(&app, &link, &page).await.assert_redirect_to("/account");
     let ada = User::first_where(User::email.eq("ada@example.com")).await?.expect("an account");
     assert!(ada.email_verified_at.is_some());
     assert_eq!(ada.signup_via.as_deref(), Some("email"));
@@ -331,7 +337,7 @@ async fn a_link_from_the_invitations_page_carries_the_invitation(app: Applicatio
     post(&app, "/auth/email", &[("email", "ada@home.example")], Some(&page)).await.assert_ok();
     let link = path_of(&link_in("sign_in_link", "SignInLink", "url", "ada@home.example").await?);
     let elsewhere = app.get(&link).await;
-    post(&app, &link, &[], Some(&elsewhere)).await.assert_redirect_to("/");
+    use_link(&app, &link, &elsewhere).await.assert_redirect_to("/");
     assert!(User::first_where(User::email.eq("ada@home.example")).await?.is_some());
     Ok(())
 }
@@ -344,6 +350,11 @@ async fn links_are_limited_per_address_and_expire(app: Application) -> laravel::
     }
     post(&app, "/auth/email", &[("email", "ada@example.com")], None).await.assert_status(429);
     assert_eq!(emails("sign_in_link", "ada@example.com").await?, 3);
+    // An address with no account reaches the same limit, so the limit says nothing about who has one
+    for _ in 0..3 {
+        post(&app, "/auth/email", &[("email", "nobody@example.com")], None).await.assert_ok();
+    }
+    post(&app, "/auth/email", &[("email", "Nobody@Example.com")], None).await.assert_status(429);
 
     let link = path_of(&link_in("sign_in_link", "SignInLink", "url", "ada@example.com").await?);
     db::query!("UPDATE email_logins SET expires_at = now() - interval '1 second'").update().await?;
@@ -351,6 +362,19 @@ async fn links_are_limited_per_address_and_expire(app: Application) -> laravel::
 
     db::query!("UPDATE email_logins SET created_at = now() - interval '2 days'").update().await?;
     let pruned = app::waitlist::prune().await?;
-    assert_eq!(pruned.sign_in_links.links, 3);
+    assert_eq!(pruned.sign_in_links.links, 6);
+    Ok(())
+}
+
+#[laravel::test]
+async fn an_invitation_is_claimed_once(app: Application) -> laravel::Result<()> {
+    let _ = app;
+    use app::auth::beta::{Admission, claim, release};
+    app::auth::beta::invite("ada@example.com", None).await?;
+    let id: i64 = db::query!("SELECT id FROM beta_invites").scalar().await?.unwrap();
+    assert_eq!(claim(Some(Admission::Invite(id))).await?, Some(Admission::Invite(id)));
+    assert_eq!(claim(Some(Admission::Invite(id))).await?, None, "a second sign-up at the same moment is refused");
+    release(Some(Admission::Invite(id))).await?;
+    assert_eq!(claim(Some(Admission::Invite(id))).await?, Some(Admission::Invite(id)), "given back, it works again");
     Ok(())
 }

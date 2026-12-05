@@ -4,13 +4,16 @@
 //!    it's admitted to the beta ([`super::beta::admission`]: its own invitation, the one this browser opened at
 //!    `/join/<token>`, or an organization's invitation). The answer is the same "check your inbox" page whatever
 //!    happened, so it never says whether an address has an account.
-//! 2. The link (`GET /auth/email/<token>`) opens a page with one button that posts it back, because mail scanners
-//!    follow links. It works once, for [`LINK_MINUTES`] minutes, and in any browser.
-//! 3. `POST /auth/email/<token>` spends it and signs in: the account with that address (now verified), or a new one.
+//! 2. The link (`GET /auth/email/sign-in?t=<token>`) opens a page with one button that posts it back, because mail
+//!    scanners follow links. It works once, for [`LINK_MINUTES`] minutes, and in any browser. The token is in the query,
+//!    never the path, because request logs and traces record paths.
+//! 3. `POST /auth/email/sign-in` spends it and signs in: the account with that address (now verified), or a new one.
 //!
-//! Only the token's SHA-256 is kept. Limits: [`LINKS_PER_ADDRESS_10_MIN`] links to one email address in ten minutes and
-//! [`LINKS_PER_ADDRESS_DAY`] a day, and [`TRIES_PER_NETWORK_HOUR`] tries an hour from one network address (counted by
-//! an HMAC of it). Rows go after a day, and a sent link's email body an hour after it went ([`prune`]).
+//! Only the token's SHA-256 is kept. Limits: [`LINKS_PER_ADDRESS_10_MIN`] tries for one email address in ten minutes
+//! and [`LINKS_PER_ADDRESS_DAY`] a day, counted alike whether a link went or not (so the limit says nothing about
+//! which addresses have accounts), and [`TRIES_PER_NETWORK_HOUR`] tries an hour from one network address (an IPv6
+//! address by its /64). Both are counted by HMACs. Rows go after a day, and a sent link's email body an hour after it
+//! went ([`prune`]).
 
 use laravel::auth::Auth;
 use laravel::db;
@@ -34,8 +37,8 @@ pub const TRIES_PER_NETWORK_HOUR: i64 = 20;
 
 pub fn routes(route: &mut Router) {
     route.post("/auth/email", request_link).middleware(limit_tries);
-    route.get("/auth/email/{token}", link_page);
-    route.post("/auth/email/{token}", use_link);
+    route.get("/auth/email/sign-in", link_page);
+    route.post("/auth/email/sign-in", use_link);
 }
 
 /// The network address a request came from, as an HMAC.
@@ -46,7 +49,7 @@ pub struct NetworkHash(pub String);
 /// a 429 page. Tries are counted by the links sent; each one is recorded, sent or not.
 #[middleware]
 pub async fn limit_tries(request: Request, next: Next) -> Response {
-    let address = crate::waitlist::keyed_hash(&request.ip().to_string());
+    let address = crate::waitlist::keyed_hash(&network(request.ip()));
     let tries: laravel::Result<Option<i64>> = db::query!(
         "SELECT count(*) FROM email_logins WHERE address_hash = {address} AND created_at > now() - interval '1 hour'"
     )
@@ -60,6 +63,20 @@ pub async fn limit_tries(request: Request, next: Next) -> Response {
     let mut http = request.into_http();
     http.extensions_mut().insert(NetworkHash(address));
     next.run(Request::from_http(http)).await
+}
+
+/// A network address as the limit counts it: an IPv4 address whole, an IPv6 address by its /64 (one site's).
+fn network(ip: std::net::IpAddr) -> String {
+    match ip {
+        std::net::IpAddr::V4(v4) => v4.to_string(),
+        std::net::IpAddr::V6(v6) => match v6.to_ipv4_mapped() {
+            Some(v4) => v4.to_string(),
+            None => {
+                let s = v6.segments();
+                format!("{:x}:{:x}:{:x}:{:x}::/64", s[0], s[1], s[2], s[3])
+            }
+        },
+    }
 }
 
 fn too_many() -> Response {
@@ -102,9 +119,10 @@ pub async fn request_link(
         let social = laravel::config().social.clone();
         return Ok(sign_in_again(&session, &social, "That doesn't look like an email address.").with_status(422));
     }
+    let email_hash = crate::waitlist::keyed_hash(&format!("email:{email}"));
     let counts = db::query!(
         "SELECT count(*) FILTER (WHERE created_at > now() - interval '10 minutes') AS recent, count(*) AS today \
-         FROM email_logins WHERE lower(email) = {email} AND created_at > now() - interval '1 day'"
+         FROM email_logins WHERE email_hash = {email_hash} AND created_at > now() - interval '1 day'"
     )
     .select_one()
     .await?
@@ -121,24 +139,23 @@ pub async fn request_link(
     match may_have_link(&email, &session).await? {
         Some(invite) => {
             let id: i64 = db::query!(
-                "INSERT INTO email_logins (email, token_hash, address_hash, beta_invite_id, return_to, expires_at) \
-                 VALUES ({email}, {hash}, {address}, {invite}, {return_to}, \
+                "INSERT INTO email_logins (email, email_hash, token_hash, address_hash, beta_invite_id, return_to, \
+                   expires_at) VALUES ({email}, {email_hash}, {hash}, {address}, {invite}, {return_to}, \
                    now() + make_interval(mins => {minutes})) RETURNING id"
             )
             .scalar()
             .await?
             .ok_or_else(|| laravel::Error::msg("no email login id"))?;
             let base = laravel::config().section::<HostUrls>().app_url().to_string();
-            let kind = Kind::SignInLink { url: format!("{base}/auth/email/{token}"), minutes: LINK_MINUTES };
+            let kind = Kind::SignInLink { url: format!("{base}/auth/email/sign-in?t={token}"), minutes: LINK_MINUTES };
             notify::queue(&kind, To::Address(email.clone()), None, &format!("sign_in_link:{id}")).await?;
         }
-        // Nothing goes, but the try counts against the network address like a sent one. The address itself isn't
-        // kept: its hash stands in.
+        // Nothing goes, but the try counts like a sent one, for the address and the network. The address itself isn't
+        // kept: its HMAC stands in.
         None => {
-            let email = token_hash(&email);
             db::query!(
-                "INSERT INTO email_logins (email, token_hash, address_hash, expires_at, used_at) \
-                 VALUES ({email}, {hash}, {address}, now(), now())"
+                "INSERT INTO email_logins (email_hash, token_hash, address_hash, expires_at, used_at) \
+                 VALUES ({email_hash}, {hash}, {address}, now(), now())"
             )
             .insert()
             .await?;
@@ -189,15 +206,30 @@ fn expired() -> laravel::http::Response {
     .with_status(404)
 }
 
-/// `GET /auth/email/{token}`: the button that signs in.
-pub async fn link_page(Params(token): Params<String>, session: Session) -> laravel::Result<laravel::http::Response> {
+#[laravel::query]
+pub struct LinkQuery {
+    t: Option<String>,
+}
+
+#[laravel::input]
+#[validate(anyone)]
+pub struct UseInput {
+    t: Option<String>,
+}
+
+/// `GET /auth/email/sign-in?t=…`: the button that signs in.
+pub async fn link_page(Query(q): Query<LinkQuery>, session: Session) -> laravel::Result<laravel::http::Response> {
+    let token = q.t.unwrap_or_default();
+    if token.is_empty() || token.len() > 100 {
+        return Ok(expired());
+    }
     let Some(email) = live_link(&token).await? else { return Ok(expired()) };
     Ok(html_page(
         "Sign in to Fleetlayer",
         &format!(
-            "<h1>Sign in to Fleetlayer</h1><p>Sign in as {}.</p><form method=\"post\" action=\"/auth/email/{}\">\
-             <input type=\"hidden\" name=\"_token\" value=\"{}\"><button type=\"submit\" class=\"btn\">Sign in</button>\
-             </form>",
+            "<h1>Sign in to Fleetlayer</h1><p>Sign in as {}.</p><form method=\"post\" action=\"/auth/email/sign-in\">\
+             <input type=\"hidden\" name=\"t\" value=\"{}\"><input type=\"hidden\" name=\"_token\" value=\"{}\">\
+             <button type=\"submit\" class=\"btn\">Sign in</button></form>",
             escape(&email),
             escape(token.trim()),
             escape(&session.token()),
@@ -205,19 +237,23 @@ pub async fn link_page(Params(token): Params<String>, session: Session) -> larav
     ))
 }
 
-/// `POST /auth/email/{token}`: spend the link and sign in, to the account with its address or a new one.
+/// `POST /auth/email/sign-in`: spend the link and sign in, to the account with its address or a new one.
 pub async fn use_link(
-    Params(token): Params<String>,
     auth: Auth<User>,
     session: Session,
     sign_ups: laravel::config::Section<SignUps>,
     hosts: laravel::config::Section<HostUrls>,
+    Valid(p): Valid<UseInput>,
 ) -> laravel::Result<laravel::http::Response> {
+    let token = p.t.unwrap_or_default();
+    if token.is_empty() || token.len() > 100 {
+        return Ok(expired());
+    }
     let hash = token_hash(token.trim());
     // Spent here, once: a second click, or a second tab, finds nothing
     let row = db::query!(
         "UPDATE email_logins SET used_at = now() \
-         WHERE token_hash = {hash} AND used_at IS NULL AND expires_at > now() \
+         WHERE token_hash = {hash} AND used_at IS NULL AND expires_at > now() AND email IS NOT NULL \
          RETURNING lower(email) AS email, beta_invite_id, return_to"
     )
     .select_one()
@@ -241,7 +277,9 @@ pub async fn use_link(
         }
         None => {
             let admission = if sign_ups.closed() {
-                match beta::admission(std::slice::from_ref(&email), None, Some(&session), bound).await? {
+                // Claimed before the account is made, so one invitation makes one account
+                let admission = beta::admission(std::slice::from_ref(&email), None, Some(&session), bound).await?;
+                match beta::claim(admission).await? {
                     Some(a) => Some(a),
                     None => {
                         return Ok(html_page(
@@ -258,7 +296,13 @@ pub async fn use_link(
                 None
             };
             let name = email.split('@').next().unwrap_or("you").to_string();
-            let user = super::sign_in::create_user(&name, &email, true, None, "email").await?;
+            let user = match super::sign_in::create_user(&name, &email, true, None, "email").await {
+                Ok(user) => user,
+                Err(e) => {
+                    beta::release(admission).await?;
+                    return Err(e);
+                }
+            };
             if let Some(admission) = admission {
                 beta::admitted(user.id, admission, Some(&session)).await?;
             }
