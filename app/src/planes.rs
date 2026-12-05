@@ -7,6 +7,11 @@
 //! - `GET /api/ui/orgs/{org}/planes`: the organization's planes, for a member, and whether this person may ask for one.
 //! - `GET /api/ui/plane-names/{name}`: whether a name is free, and what's wrong with it if it can't be one.
 //! - `POST /api/ui/orgs/{org}/planes`: an admin asks for the organization's plane. One per organization for now.
+//! - `PUT /api/ui/orgs/{org}/plane-choice`: an admin says the organization runs its own plane (or no longer does), so
+//!   the app stops (or starts again) offering to set up a hosted one.
+//! - `GET /api/ui/staff/planes` and `DELETE /api/ui/staff/planes/{id}`: staff see every plane asked for and release a
+//!   name someone holds without a running plane behind it, recorded in `admin_audit`. While sign-up is invite-only
+//!   that, with the reserved names, is how a squatted name is handled.
 
 use laravel::auth::Authenticated;
 use laravel::config::Section;
@@ -22,6 +27,9 @@ pub fn routes(route: &mut Router) {
     route.get("/api/ui/orgs/{org}/planes", list);
     route.post("/api/ui/orgs/{org}/planes", create);
     route.get("/api/ui/plane-names/{name}", name_check);
+    route.put("/api/ui/orgs/{org}/plane-choice", choose);
+    route.get("/api/ui/staff/planes", staff_list);
+    route.delete("/api/ui/staff/planes/{id}", staff_release);
 }
 
 /// The domain planes live under.
@@ -145,10 +153,13 @@ pub async fn list(
     enabled(&onboarding)?;
     let (org_id, _, role) = crate::auth::invitations::org_role(&user, &org).await?;
     let planes = planes_json(org_id).await?;
+    let self_hosted: bool =
+        db::query!("SELECT self_hosted_at IS NOT NULL FROM organizations WHERE id = {org_id}").scalar().await?.unwrap_or(false);
     Ok(Json(json!({
         "planes": planes,
         // One plane per organization for now, asked for by an admin
         "can_create": role == Role::Admin && planes.is_empty(),
+        "self_hosted": self_hosted,
         "domain": DOMAIN,
         "regions": REGIONS.iter().map(|(key, label)| json!({ "key": key, "label": label })).collect::<Vec<_>>(),
     })))
@@ -225,4 +236,126 @@ pub async fn create(
     }
     let planes = planes_json(org_id).await?;
     Ok(Json(json!({ "plane": planes.into_iter().next() })))
+}
+
+#[laravel::input]
+#[validate(authenticated)]
+pub struct ChoiceInput {
+    self_hosted: bool,
+}
+
+/// `PUT /api/ui/orgs/{org}/plane-choice`: `{self_hosted}`. 403 for a member who isn't an admin; 409 for self-hosted
+/// once the organization has asked for a hosted plane.
+pub async fn choose(
+    Authenticated(user): Authenticated<User>,
+    onboarding: Section<Onboarding>,
+    Params(org): Params<String>,
+    Valid(p): Valid<ChoiceInput>,
+) -> laravel::Result<Json<Value>> {
+    enabled(&onboarding)?;
+    let (org_id, _, role) = crate::auth::invitations::org_role(&user, &org).await?;
+    if role < Role::Admin {
+        return Err(laravel::abort_with(403, "only admins choose where the organization's plane runs"));
+    }
+    let self_hosted = p.self_hosted;
+    if self_hosted {
+        let has: Option<i64> = db::query!("SELECT id FROM planes WHERE organization_id = {org_id} LIMIT 1").scalar().await?;
+        if has.is_some() {
+            return Err(laravel::abort_with(409, "the organization has asked for a hosted plane"));
+        }
+    }
+    db::query!(
+        "UPDATE organizations SET self_hosted_at = CASE WHEN {self_hosted}::boolean THEN COALESCE(self_hosted_at, now()) END, \
+           updated_at = now() WHERE id = {org_id}"
+    )
+    .update()
+    .await?;
+    Ok(Json(json!({ "self_hosted": self_hosted })))
+}
+
+fn staff_only(user: &User) -> laravel::Result<()> {
+    if user.staff { Ok(()) } else { Err(laravel::abort(404)) }
+}
+
+/// `GET /api/ui/staff/planes` (staff): the newest 500 planes asked for, with their organization and who asked.
+pub async fn staff_list(
+    Authenticated(user): Authenticated<User>,
+    onboarding: Section<Onboarding>,
+) -> laravel::Result<Json<Value>> {
+    enabled(&onboarding)?;
+    staff_only(&user)?;
+    let list = db::query!(
+        "SELECT p.pid::text AS id, p.name, p.state, o.slug AS org_slug, o.name AS org_name, u.name AS created_by, \
+           to_char(p.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS created_at \
+         FROM planes p JOIN organizations o ON o.id = p.organization_id LEFT JOIN users u ON u.id = p.created_by \
+         ORDER BY p.id DESC LIMIT 500"
+    )
+    .select()
+    .await?
+    .iter()
+    .map(|r| {
+        let name: String = r.try_get("name")?;
+        let state: String = r.try_get("state")?;
+        Ok(json!({
+            "id": r.try_get::<String>("id")?,
+            "address": format!("{name}.{DOMAIN}"),
+            "name": name,
+            "releasable": releasable(&state),
+            "state": state,
+            "organization": { "slug": r.try_get::<String>("org_slug")?, "name": r.try_get::<String>("org_name")? },
+            "created_by": r.try_get::<Option<String>>("created_by")?,
+            "created_at": r.try_get::<String>("created_at")?,
+        }))
+    })
+    .collect::<laravel::Result<Vec<_>>>()?;
+    Ok(Json(json!({ "planes": list })))
+}
+
+/// A name can be released while nothing runs behind it: asked for, or failed to start.
+fn releasable(state: &str) -> bool {
+    matches!(state, "requested" | "failed")
+}
+
+/// `DELETE /api/ui/staff/planes/{id}` (staff): release a held name: the plane's row goes, so its organization can ask
+/// again and anyone can take the name. 409 for a plane that's starting or running.
+pub async fn staff_release(
+    Authenticated(user): Authenticated<User>,
+    onboarding: Section<Onboarding>,
+    Params(id): Params<String>,
+) -> laravel::Result<Json<Value>> {
+    enabled(&onboarding)?;
+    staff_only(&user)?;
+    let pid = laravel::str::Uuid::parse_str(&id).map_err(|_| laravel::abort(404))?.to_string();
+    let staff_id = user.id;
+    let released = db::transaction(async |tx| {
+        let row = db::query!(
+            tx,
+            "SELECT p.id, p.name, p.state, o.slug FROM planes p JOIN organizations o ON o.id = p.organization_id \
+             WHERE p.pid = {pid}::uuid FOR UPDATE OF p"
+        )
+        .select_one()
+        .await?;
+        let Some(row) = row else { return Ok(Err(404)) };
+        let (plane_id, name, state, org): (i64, String, String, String) =
+            (row.try_get("id")?, row.try_get("name")?, row.try_get("state")?, row.try_get("slug")?);
+        if !releasable(&state) {
+            return Ok(Err(409));
+        }
+        db::query!(tx, "DELETE FROM planes WHERE id = {plane_id}").delete().await?;
+        let arguments = json!({ "plane": pid, "name": name, "organization": org, "state": state }).to_string();
+        db::query!(
+            tx,
+            "INSERT INTO admin_audit (user_id, client, tool, arguments, ok) \
+             VALUES ({staff_id}, 'web', 'planes.release_name', {arguments}::jsonb, true)"
+        )
+        .insert()
+        .await?;
+        Ok(Ok(()))
+    })
+    .await?;
+    match released {
+        Ok(()) => Ok(Json(json!({ "ok": true }))),
+        Err(409) => Err(laravel::abort_with(409, "it's starting or running: only a name with no plane behind it is released")),
+        Err(code) => Err(laravel::abort(code)),
+    }
 }

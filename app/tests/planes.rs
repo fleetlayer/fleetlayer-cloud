@@ -118,3 +118,79 @@ fn names_are_dns_labels() {
         assert!(name_problem(bad).is_some(), "{bad}");
     }
 }
+
+/// An admin who runs their own plane says so, and the app stops offering a hosted one until they change their mind.
+#[laravel::test(app = onboarding)]
+async fn an_admin_chooses_self_hosted(app: Application) -> laravel::Result<()> {
+    let ada = user("Ada").await?;
+    let bob = user("Bob").await?;
+    let acme = fixtures::organization("acme").await?;
+    fixtures::member(&acme, &ada, "admin").await?;
+    fixtures::member(&acme, &bob, "member").await?;
+    let choose = |who: &User, self_hosted: bool| {
+        app.put("/api/ui/orgs/acme/plane-choice")
+            .acting_as(who)
+            .header("sec-fetch-site", "same-origin")
+            .json(json!({ "self_hosted": self_hosted }))
+    };
+    app.get("/api/ui/orgs/acme/planes").acting_as(&ada).await.assert_ok().assert_json_path("self_hosted", false);
+    choose(&bob, true).await.assert_status(403);
+    choose(&ada, true).await.assert_ok();
+    app.get("/api/ui/orgs/acme/planes").acting_as(&bob).await.assert_ok().assert_json_path("self_hosted", true);
+    choose(&ada, false).await.assert_ok();
+    app.get("/api/ui/orgs/acme/planes").acting_as(&ada).await.assert_ok().assert_json_path("self_hosted", false);
+
+    // Once a hosted plane is asked for, self-hosted isn't the choice any more.
+    app.post("/api/ui/orgs/acme/planes")
+        .acting_as(&ada)
+        .header("sec-fetch-site", "same-origin")
+        .json(json!({ "name": "acme", "region": "eu" }))
+        .await
+        .assert_ok();
+    choose(&ada, true).await.assert_status(409);
+    Ok(())
+}
+
+/// Staff see every plane asked for and release a held name, which is recorded; a running plane's name stays.
+#[laravel::test(app = onboarding)]
+async fn staff_release_a_held_name(app: Application) -> laravel::Result<()> {
+    let ada = user("Ada").await?;
+    let sam = create!(User { pid: laravel::str::uuid7(), name: "Sam", email: "sam@example.com", staff: true }).await?;
+    let acme = fixtures::organization("acme").await?;
+    fixtures::member(&acme, &ada, "admin").await?;
+    app.post("/api/ui/orgs/acme/planes")
+        .acting_as(&ada)
+        .header("sec-fetch-site", "same-origin")
+        .json(json!({ "name": "google", "region": "eu" }))
+        .await
+        .assert_ok();
+
+    app.get("/api/ui/staff/planes").acting_as(&ada).await.assert_status(404);
+    let list = app.get("/api/ui/staff/planes").acting_as(&sam).await;
+    list.assert_ok()
+        .assert_json_path("planes.0.name", "google")
+        .assert_json_path("planes.0.organization.slug", "acme")
+        .assert_json_path("planes.0.created_by", "Ada")
+        .assert_json_path("planes.0.releasable", true);
+    let id = list.json()["planes"][0]["id"].as_str().unwrap_or_default().to_string();
+    let release = |who: &User| {
+        app.delete(&format!("/api/ui/staff/planes/{id}")).acting_as(who).header("sec-fetch-site", "same-origin")
+    };
+
+    release(&ada).await.assert_status(404);
+    db::query!("UPDATE planes SET state = 'ready'").update().await?;
+    release(&sam).await.assert_status(409);
+    db::query!("UPDATE planes SET state = 'requested'").update().await?;
+    release(&sam).await.assert_ok();
+    release(&sam).await.assert_status(404);
+
+    app.get("/api/ui/plane-names/google").acting_as(&ada).await.assert_ok().assert_json_path("available", true);
+    let audit: Option<String> = db::query!(
+        "SELECT arguments->>'name' FROM admin_audit WHERE tool = 'planes.release_name' AND user_id = (SELECT id FROM users WHERE name = 'Sam')"
+    )
+    .scalar()
+    .await?;
+    assert_eq!(audit.as_deref(), Some("google"));
+    app.get("/api/ui/orgs/acme/planes").acting_as(&ada).await.assert_ok().assert_json_path("can_create", true);
+    Ok(())
+}

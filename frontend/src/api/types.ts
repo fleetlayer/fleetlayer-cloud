@@ -225,6 +225,8 @@ export interface Plane {
 export interface Planes {
   planes: Plane[]
   can_create: boolean
+  /** An admin said the organization runs its own plane: the app stops offering a hosted one. */
+  self_hosted: boolean
   domain: string
   regions: { key: string; label: string }[]
 }
@@ -232,4 +234,17 @@ export interface Planes {
 export interface PlaneNameCheck {
   available: boolean
   problem: string | null
+}
+
+/** A plane asked for, as staff see it. */
+export interface StaffPlane {
+  id: string
+  name: string
+  address: string
+  state: PlaneState
+  /** Nothing runs behind it (requested or failed), so staff can release the name. */
+  releasable: boolean
+  organization: { slug: string; name: string }
+  created_by: string | null
+  created_at: string
 }

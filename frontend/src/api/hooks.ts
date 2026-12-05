@@ -19,7 +19,7 @@ import type {
   StaffInvitation,
   Waitlist,
 } from './types'
-import type { Plane, PlaneNameCheck, Planes } from './types'
+import type { Plane, PlaneNameCheck, Planes, StaffPlane } from './types'
 
 const enc = encodeURIComponent
 const orgPath = (org: string) => `/api/ui/orgs/${enc(org)}`
@@ -404,5 +404,38 @@ export function useCreatePlane(org: string) {
   return useMutation({
     mutationFn: (v: { name: string; region: string }) => post<{ plane: Plane }>(`${orgPath(org)}/planes`, v),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['planes', org] }),
+  })
+}
+
+/** An admin says the organization runs its own plane, or no longer does. */
+export function usePlaneChoice(org: string) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (self_hosted: boolean) => request('PUT', `${orgPath(org)}/plane-choice`, { self_hosted }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['planes', org] }),
+  })
+}
+
+/** Staff: every plane asked for; `null` while onboarding is off. */
+export function useStaffPlanes() {
+  return useQuery({
+    queryKey: ['staff', 'planes'],
+    queryFn: async () => {
+      try {
+        return await get<{ planes: StaffPlane[] }>('/api/ui/staff/planes')
+      } catch (e) {
+        if (e instanceof ApiError && e.status === 404) return null
+        throw e
+      }
+    },
+  })
+}
+
+/** Staff: release a held plane name. */
+export function useReleasePlaneName() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (id: string) => del(`/api/ui/staff/planes/${enc(id)}`),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['staff', 'planes'] }),
   })
 }

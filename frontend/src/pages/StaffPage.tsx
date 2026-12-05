@@ -1,7 +1,7 @@
 // From VisualCI (Apache-2.0), changed: links to the waitlist; open organization invitations to revoke.
 import { Link } from '@tanstack/react-router'
 import { errorMessage } from '../api/client'
-import { useRevokeInvitation, useStaffInvitations, useStaffSignups } from '../api/hooks'
+import { useReleasePlaneName, useRevokeInvitation, useStaffInvitations, useStaffPlanes, useStaffSignups } from '../api/hooks'
 import { QueryState } from '../components/QueryState'
 import { Button, Empty, Pill } from '../components/ui'
 import { fullDate, timeAgo } from '../lib/format'
@@ -57,6 +57,7 @@ export function StaffPage() {
         </div>
       )}
       <OpenInvitations />
+      <PlaneNames />
     </div>
   )
 }
@@ -120,6 +121,72 @@ function OpenInvitations() {
         </div>
       )}
       {revoke.error && <p className="field-error">{errorMessage(revoke.error)}</p>}
+    </section>
+  )
+}
+
+/** Hosted planes asked for (sc-9535), while onboarding is on. A name held with nothing running behind it (a squatted
+ * brand, an abandoned request) can be released: the row goes, the release is recorded, and anyone can take the name. */
+function PlaneNames() {
+  const q = useStaffPlanes()
+  const release = useReleasePlaneName()
+  if (q.data === null) return null
+  return (
+    <section>
+      <div className="section-head">
+        <h2>Plane names</h2>
+      </div>
+      {!q.data ? (
+        <QueryState error={q.error} isPending={q.isPending} />
+      ) : q.data.planes.length === 0 ? (
+        <Empty title="No planes asked for yet" />
+      ) : (
+        <div className="table-wrap">
+          <table className="tbl">
+            <thead>
+              <tr>
+                <th>Address</th>
+                <th>Organization</th>
+                <th className="hide-sm">Asked by</th>
+                <th className="num">When</th>
+                <th className="num">
+                  <span className="sr-only">Actions</span>
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {q.data.planes.map((p) => (
+                <tr key={p.id}>
+                  <td>
+                    <span className="mono">{p.address}</span> <Pill>{p.state}</Pill>
+                  </td>
+                  <td>{p.organization.name}</td>
+                  <td className="hide-sm">{p.created_by ?? <span className="muted">—</span>}</td>
+                  <td className="num muted" title={fullDate(p.created_at)}>
+                    {timeAgo(p.created_at)}
+                  </td>
+                  <td className="num">
+                    {p.releasable && (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        loading={release.isPending && release.variables === p.id}
+                        onClick={() => {
+                          if (window.confirm(`Release ${p.address}? ${p.organization.name} loses the name and anyone can take it.`))
+                            release.mutate(p.id)
+                        }}
+                      >
+                        Release
+                      </Button>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {release.error && <p className="field-error">{errorMessage(release.error)}</p>}
     </section>
   )
 }
