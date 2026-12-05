@@ -21,7 +21,7 @@ pre-commit:
       glob: "*.{ts,tsx,js,mjs}"
       run: mise x -- oxlint -c .oxlintrc.json --report-unused-disable-directives-severity=error {staged_files}
     shellcheck:
-      glob: "{*.sh,scripts/on-dev,scripts/ci/check*,scripts/ci/smoke,scripts/ci/image-smoke}"
+      glob: "{*.sh,scripts/on-dev,scripts/ci/check*,scripts/ci/smoke,scripts/ci/image-smoke,scripts/ci/e2e}"
       run: mise x -- shellcheck -S warning {staged_files}
     typos:
       run: mise x -- typos -w --force-exclude {staged_files}
