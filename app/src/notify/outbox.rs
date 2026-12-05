@@ -54,8 +54,7 @@ async fn admins(org_id: i64, preference: Option<Preference>) -> laravel::Result<
 
 /// One person's address, unless they turned this email off.
 async fn person(user_id: i64, preference: Option<Preference>) -> laravel::Result<Vec<(String, Option<i64>)>> {
-    let (low, receipts) =
-        (preference == Some(Preference::LowCredits), preference == Some(Preference::Receipts));
+    let (low, receipts) = (preference == Some(Preference::LowCredits), preference == Some(Preference::Receipts));
     let email: Option<String> = db::query!(
         "SELECT email FROM users WHERE id = {user_id} \
          AND (NOT {low} OR email_low_credits) AND (NOT {receipts} OR email_receipts)"
