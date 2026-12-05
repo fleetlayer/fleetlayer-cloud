@@ -131,7 +131,7 @@ Carried over from VisualCI and kept working, though only staff use them while th
   charge once per organization by its reference in `usage_charges` (the same reference with other values is an
   error, never a free charge). Nothing is metered yet; reporting charges to Stripe's usage meters
   (with a heartbeat) comes with the first metered item.
-- VisualCI's credits are gone from the code; their columns and tables stay until production shows them empty.
+- VisualCI's credits are gone: the code in sc-9503, their tables and columns in sc-9596 (production had none).
 - Staff pages: sign-ups, the email outbox, feedback and the waitlist.
 
 ## Hosted planes: getting started (`app/src/planes.rs`, sc-9535)
