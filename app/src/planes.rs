@@ -153,8 +153,10 @@ pub async fn list(
     enabled(&onboarding)?;
     let (org_id, _, role) = crate::auth::invitations::org_role(&user, &org).await?;
     let planes = planes_json(org_id).await?;
-    let self_hosted: bool =
-        db::query!("SELECT self_hosted_at IS NOT NULL FROM organizations WHERE id = {org_id}").scalar().await?.unwrap_or(false);
+    let self_hosted: bool = db::query!("SELECT self_hosted_at IS NOT NULL FROM organizations WHERE id = {org_id}")
+        .scalar()
+        .await?
+        .unwrap_or(false);
     Ok(Json(json!({
         "planes": planes,
         // One plane per organization for now, asked for by an admin
@@ -259,7 +261,8 @@ pub async fn choose(
     }
     let self_hosted = p.self_hosted;
     if self_hosted {
-        let has: Option<i64> = db::query!("SELECT id FROM planes WHERE organization_id = {org_id} LIMIT 1").scalar().await?;
+        let has: Option<i64> =
+            db::query!("SELECT id FROM planes WHERE organization_id = {org_id} LIMIT 1").scalar().await?;
         if has.is_some() {
             return Err(laravel::abort_with(409, "the organization has asked for a hosted plane"));
         }
@@ -355,7 +358,9 @@ pub async fn staff_release(
     .await?;
     match released {
         Ok(()) => Ok(Json(json!({ "ok": true }))),
-        Err(409) => Err(laravel::abort_with(409, "it's starting or running: only a name with no plane behind it is released")),
+        Err(409) => {
+            Err(laravel::abort_with(409, "it's starting or running: only a name with no plane behind it is released"))
+        }
         Err(code) => Err(laravel::abort(code)),
     }
 }

@@ -174,7 +174,7 @@ async fn staff_release_a_held_name(app: Application) -> laravel::Result<()> {
         .assert_json_path("planes.0.releasable", true);
     let id = list.json()["planes"][0]["id"].as_str().unwrap_or_default().to_string();
     let release = |who: &User| {
-        app.delete(&format!("/api/ui/staff/planes/{id}")).acting_as(who).header("sec-fetch-site", "same-origin")
+        app.delete(format!("/api/ui/staff/planes/{id}")).acting_as(who).header("sec-fetch-site", "same-origin")
     };
 
     release(&ada).await.assert_status(404);
