@@ -1,0 +1,32 @@
+# Git hooks (Lefthook). Install once per clone or worktree: `mise install && lefthook install`.
+#
+# Formatters fix and restage what they change (stage_fixed) and never fail: CI doesn't check formatting, so a commit
+# made without the hooks is formatted the next time someone's hook touches the file. The other commands mirror CI's
+# checks job, with the tool versions in mise.toml. Commands are POSIX sh (dash on Linux).
+pre-commit:
+  parallel: true
+  commands:
+    rustfmt:
+      glob: "*.rs"
+      # rustup puts rustfmt in ~/.cargo/bin, which a non-interactive shell may not have on PATH.
+      run: PATH="$HOME/.cargo/bin:$PATH" rustfmt --edition 2024 {staged_files}
+      stage_fixed: true
+    oxfmt:
+      root: frontend/
+      glob: "*.{ts,tsx,js,mjs,css}"
+      run: mise x -- oxfmt {staged_files}
+      stage_fixed: true
+    typos:
+      run: mise x -- typos -w --force-exclude {staged_files}
+      stage_fixed: true
+    betterleaks:
+      run: mise x -- betterleaks git --pre-commit --staged --no-banner --redact --config .betterleaks.toml .
+    actionlint:
+      glob: ".github/workflows/*.{yml,yaml}"
+      run: mise x -- actionlint {staged_files}
+    zizmor:
+      glob: ".github/workflows/*.{yml,yaml}"
+      run: mise x -- zizmor --offline --min-severity medium {staged_files}
+    hadolint:
+      glob: "docker/*Dockerfile"
+      run: mise x -- hadolint {staged_files}

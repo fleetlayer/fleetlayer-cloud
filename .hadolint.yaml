@@ -1,0 +1,5 @@
+# hadolint (CI's checks job). Base images are pinned by digest and Dependabot moves the digests (.github/dependabot.yml).
+ignored:
+  # Pinning apt package versions breaks the build whenever Debian replaces a version (old ones leave the mirror); the
+  # digest-pinned base image already fixes which release we build on.
+  - DL3008

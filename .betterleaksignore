@@ -1,0 +1,15 @@
+# Betterleaks findings that are placeholders, all in VisualCI's starter kit as first imported (74a50d67) or the first CI
+# file (06130517): example URLs with the password "secret" and throwaway CI test databases. One fingerprint each.
+74a50d67b1d2a6ff989f9c89aebe9eb011f3673d:.github/workflows/ci.yml:generic-credential-uri:294
+74a50d67b1d2a6ff989f9c89aebe9eb011f3673d:.github/workflows/ci.yml:generic-password:62
+74a50d67b1d2a6ff989f9c89aebe9eb011f3673d:app/.env.example:generic-credential-uri:285
+74a50d67b1d2a6ff989f9c89aebe9eb011f3673d:app/.env.example:generic-credential-uri:286
+74a50d67b1d2a6ff989f9c89aebe9eb011f3673d:app/.env.example:generic-credential-uri:335
+74a50d67b1d2a6ff989f9c89aebe9eb011f3673d:app/src/config.rs:generic-credential-uri:365
+74a50d67b1d2a6ff989f9c89aebe9eb011f3673d:app/src/config.rs:generic-credential-uri:406
+74a50d67b1d2a6ff989f9c89aebe9eb011f3673d:app/src/testing.rs:generic-credential-uri:10
+74a50d67b1d2a6ff989f9c89aebe9eb011f3673d:crates/visualci-cli/src/ci.rs:generic-credential-uri:221
+74a50d67b1d2a6ff989f9c89aebe9eb011f3673d:crates/visualci-cli/src/ci.rs:generic-credential-uri:271
+74a50d67b1d2a6ff989f9c89aebe9eb011f3673d:frontend/content/docs/self-hosting/environment-variables.md:generic-credential-uri:191
+74a50d67b1d2a6ff989f9c89aebe9eb011f3673d:frontend/content/docs/self-hosting/environment-variables.md:generic-credential-uri:218
+74a50d67b1d2a6ff989f9c89aebe9eb011f3673d:scripts/ci/visual.sh:generic-credential-uri:20
