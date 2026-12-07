@@ -24,11 +24,20 @@ pub fn routes(route: &mut Router) {
 }
 
 /// Why `user_id` can't delete their account yet, one line per organization in the way, and the organizations that
-/// would go with it. Locks their memberships' organizations in a transaction.
+/// would go with it. Locks their organizations' rows, so nobody joins one between the check and the delete.
 ///
 /// # Errors
 /// On a database error.
 pub async fn blockers(tx: &mut db::AnyTransaction<'_>, user_id: i64) -> laravel::Result<(Vec<String>, Vec<i64>)> {
+    // Locked first, then read in a statement of its own: one that waited for a joining member's insert would judge
+    // the memberships by the snapshot it started with, and miss them
+    db::query!(
+        tx,
+        "SELECT o.id FROM organizations o JOIN memberships m ON m.organization_id = o.id \
+         WHERE m.user_id = {user_id} ORDER BY o.id FOR UPDATE OF o"
+    )
+    .select()
+    .await?;
     let rows = db::query!(
         tx,
         "SELECT o.id, o.name, m.role, \
@@ -39,7 +48,7 @@ pub async fn blockers(tx: &mut db::AnyTransaction<'_>, user_id: i64) -> laravel:
              AND bm.user_id = o.billing_owner_id), (SELECT am.user_id FROM memberships am \
              WHERE am.organization_id = o.id AND am.role = 'admin' ORDER BY am.id LIMIT 1)) = {user_id}, false) AS owner \
          FROM memberships m JOIN organizations o ON o.id = m.organization_id \
-         WHERE m.user_id = {user_id} ORDER BY o.name FOR UPDATE OF o"
+         WHERE m.user_id = {user_id} ORDER BY o.name"
     )
     .select()
     .await?;
@@ -114,7 +123,9 @@ pub async fn delete(
         db::query!(tx, "DELETE FROM identities WHERE user_id = {user_id}").delete().await?;
         db::query!(tx, "DELETE FROM user_tokens WHERE user_id = {user_id}").delete().await?;
         db::query!(tx, "DELETE FROM sessions WHERE user_id = {pid}").delete().await?;
-        db::query!(tx, "DELETE FROM invitations WHERE for_user_id = {user_id} AND accepted_at IS NULL").delete().await?;
+        db::query!(tx, "DELETE FROM invitations WHERE for_user_id = {user_id} AND accepted_at IS NULL")
+            .delete()
+            .await?;
         let purge_on: String = db::query!(
             tx,
             "UPDATE users SET pid = gen_random_uuid(), name = 'Deleted account', \
