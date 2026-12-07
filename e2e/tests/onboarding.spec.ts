@@ -3,7 +3,7 @@
 // offer, and can be changed back. The trial includes one hosted plane per person, not per organization (sc-10757): a
 // second organization in the same trial is refused with the reason, a plane deleted after the provisioner had it still
 // counts, and a subscription lifts the rule. An organization whose trial is over gets no plane until it has a plan.
-// No provisioner runs here (FLEETLAYER_CELLS_URL unset), so a plane asked for stays "Name kept".
+// Nothing runs the cells sync here (provisioner.spec.ts does), so a plane asked for stays "Name kept".
 import { type Page, expect, test } from '@playwright/test'
 import { endTrial, sql } from './seed'
 import { signedIn } from './session'

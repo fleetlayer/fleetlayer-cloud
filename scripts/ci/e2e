@@ -4,7 +4,8 @@
 # host for everything (only the app's URL set, for links and Stripe's return addresses), so the tests sign in without
 # GitHub. The outside services are stand-ins
 # (e2e/fakes/server.mjs, on E2E_FAKES_PORT): the app's emails go to its fake Postmark, which the tests read, sent by
-# the worker (queue:work) as in production, and its payments to a fake Stripe, which signs its webhooks. Screenshots
+# the worker (queue:work) as in production, its payments to a fake Stripe, which signs its webhooks, and its hosted
+# planes to a fake cell provisioner. Screenshots
 # go to tmp/e2e/screenshots (CI sends them to VisualCI), the logs to tmp/e2e/{server,worker,fakes}.log.
 #
 #   scripts/ci/e2e [playwright test's arguments, such as a file or --grep]
@@ -45,8 +46,14 @@ export APP_ENV=local APP_BASE_PATH=$run APP_URL=http://127.0.0.1:$port SERVER_HO
 key=$(head -c 32 /dev/urandom | base64)
 export APP_KEY=base64:$key LOG_CHANNEL=stderr
 export FLEETLAYER_DEV_LOGIN=true FLEETLAYER_WAITLIST=true
-# Getting started and hosted planes are on, as they will be at launch (no provisioner: a plane asked for stays requested)
+# Getting started and hosted planes are on, as they will be at launch
 export FLEETLAYER_ONBOARDING=true
+# The cell provisioner is the fake's (e2e/fakes/cells.mjs), which checks the app's signatures against this run's key.
+# Nothing runs the cells sync on its own (no scheduler): a test runs it (`schedule:run`, e2e/tests/cells.ts), so a plane
+# asked for stays "Name kept" until then.
+export FLEETLAYER_CELLS_URL=http://127.0.0.1:$fakes_port/cells FLEETLAYER_CELLS_KEY_ID=e2e
+FLEETLAYER_CELLS_SIGNING_KEY=$(head -c 32 /dev/urandom | base64)
+export FLEETLAYER_CELLS_SIGNING_KEY
 # Terms to accept (sc-10775): the development sign-in accepts them unless asked not to
 export FLEETLAYER_TERMS_VERSION=2026-12-07 FLEETLAYER_TERMS_URL=https://fleetlayer.test/terms \
   FLEETLAYER_PRIVACY_URL=https://fleetlayer.test/privacy FLEETLAYER_DPA_URL=https://fleetlayer.test/dpa \
@@ -87,7 +94,8 @@ wait_for() {
 
 E2E_FAKES_PORT=$fakes_port E2E_FAKES_URL=http://127.0.0.1:$fakes_port E2E_APP_URL=http://127.0.0.1:$port \
   E2E_POSTMARK_TOKEN=$FLEETLAYER_POSTMARK_SERVER_TOKEN E2E_STRIPE_KEY=$FLEETLAYER_STRIPE_SECRET_KEY \
-  E2E_STRIPE_WEBHOOK_SECRET=$FLEETLAYER_STRIPE_WEBHOOK_SECRET node "$root/e2e/fakes/server.mjs" >"$out/fakes.log" 2>&1 &
+  E2E_STRIPE_WEBHOOK_SECRET=$FLEETLAYER_STRIPE_WEBHOOK_SECRET E2E_CELLS_SIGNING_KEY=$FLEETLAYER_CELLS_SIGNING_KEY \
+  node "$root/e2e/fakes/server.mjs" >"$out/fakes.log" 2>&1 &
 pids+=($!)
 wait_for fakes "$!" "$out/fakes.log" "http://127.0.0.1:$fakes_port/_fake/up"
 
@@ -101,7 +109,9 @@ pids+=("$worker")
 
 cd "$root/e2e"
 status=0
-E2E_BASE_URL=http://127.0.0.1:$port E2E_FAKES_URL=http://127.0.0.1:$fakes_port pnpm exec playwright test "$@" || status=$?
+# E2E_APP_BIN: the tests run the app's own commands (the schedule) with this run's settings, which they inherit
+E2E_BASE_URL=http://127.0.0.1:$port E2E_FAKES_URL=http://127.0.0.1:$fakes_port E2E_APP_BIN=$app \
+  pnpm exec playwright test "$@" || status=$?
 kill -0 "$worker" 2>/dev/null || { echo "e2e: the worker exited during the tests" >&2; status=1; }
 if [ "$status" -ne 0 ]; then
   for log in server worker fakes; do
