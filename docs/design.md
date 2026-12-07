@@ -107,6 +107,10 @@ Carried over from VisualCI and kept working, though only staff use them while th
   `FLEETLAYER_DEV_LOGIN` outside production.
 - Each person gets a personal organization; organizations have admins, members and read-only members, and
   invitations by email or GitHub login.
+- An admin deletes an organization (`app/src/auth/org_delete.rs`, slug typed to confirm) only when nothing outside the
+  app depends on it: no hosted plane ever sent to the provisioner, no live subscription, and not someone's own
+  organization (that goes with the account, sc-10770). The other members are emailed; its Stripe customer and
+  invoices stay in Stripe.
 - Each organization has a **billing owner** (`app/src/auth/billing_owner.rs`): its creator to start with. They manage
   billing (plans, payment methods, invoices, the billing email) whatever their role, as admins do, and billing emails
   go to them unless a billing email is set. Only the billing owner hands the role to another member; when they

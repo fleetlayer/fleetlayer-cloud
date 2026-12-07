@@ -1,0 +1,28 @@
+// An admin deletes an organization (sc-10770's first part): its slug typed again; someone's own organization says why
+// it can't go.
+import { expect, test } from '@playwright/test'
+import { shot } from './shots'
+
+test('an admin deletes an organization they made, and their own one says why it stays', async ({ page }) => {
+  const res = await page.request.post('/auth/dev-login', { data: { email: 'deleter@e2e.test' } })
+  expect(res.ok(), `dev-login answered ${res.status()}`).toBeTruthy()
+  const made = await page.request.post('/api/ui/orgs', {
+    data: { slug: 'doomed', name: 'Doomed' },
+    headers: { 'sec-fetch-site': 'same-origin' },
+  })
+  expect(made.ok(), `creating answered ${made.status()}`).toBeTruthy()
+
+  await page.goto('/deleter')
+  await expect(page.getByRole('heading', { name: /^Delete / })).toBeVisible()
+  await expect(page.getByText(/can.t be deleted: it.s someone.s own organization/)).toBeVisible()
+
+  await page.goto('/doomed')
+  const button = page.getByRole('button', { name: 'Delete organization' })
+  await expect(button).toBeDisabled()
+  await page.getByLabel('Type doomed to confirm').fill('doomed')
+  await expect(button).toBeEnabled()
+  await shot(page, 'org-delete')
+  await button.click()
+  await expect(page).not.toHaveURL(/\/doomed$/)
+  expect((await page.request.get('/api/ui/orgs/doomed')).status()).toBe(404)
+})

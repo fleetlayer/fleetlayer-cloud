@@ -181,6 +181,8 @@ export type Org = OrgSummary & {
   members: Member[]
   /** Pending invitations; admins only. */
   invitations: Invitation[]
+  /** Why it can't be deleted, or null when an admin can delete it. */
+  delete_blocked?: string | null
 }
 
 export type Token = { id: number; name: string; prefix: string; last_used_at: string | null; created_at: string }

@@ -5,6 +5,7 @@ import { PlaneCard } from '../components/PlaneCard'
 import { HeardAboutCard } from '../components/HeardAboutCard'
 import { PaymentFailing } from '../components/PaymentFailing'
 import { Members } from '../components/Members'
+import { DeleteOrg } from '../components/DeleteOrg'
 import { QueryState } from '../components/QueryState'
 import { billingLabel } from '../lib/billing'
 
@@ -76,6 +77,7 @@ export function OrgPage() {
       ) : null}
 
       <Members org={org} members={o.members} invitations={o.invitations} isAdmin={o.role === 'admin'} />
+      {o.role === 'admin' && <DeleteOrg org={org} name={o.name} blocked={o.delete_blocked ?? null} />}
     </div>
   )
 }
