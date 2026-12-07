@@ -20,6 +20,7 @@ use crate::models::Organization;
 
 pub mod lapse;
 pub mod notices;
+pub mod orphans;
 pub mod routes;
 pub mod stripe;
 pub mod usage;

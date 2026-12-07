@@ -1,8 +1,9 @@
 //! An admin deletes an organization (`DELETE /api/ui/orgs/{org}`), typing its slug to confirm, when nothing outside
 //! the app depends on it: no hosted plane was ever sent to the provisioner (it holds the plane's name and data until
 //! its own delete, sc-10772), and no subscription is live in Stripe. A person's own organization goes with their
-//! account instead (sc-10770). The other members are told. Its Stripe customer, if any, stays in Stripe with its
-//! invoices.
+//! account instead (sc-10770). Its customer's open Checkout sessions are expired first, so none completes once it's
+//! gone (`crate::billing::orphans`, sc-10828). The other members are told, and `admin_audit` keeps a row of who deleted
+//! what, for support. Its Stripe customer, if any, stays in Stripe with its invoices.
 
 use laravel::auth::Authenticated;
 use laravel::db;
@@ -75,10 +76,32 @@ pub async fn delete(
     if p.confirm.trim() != slug {
         return Err(laravel::abort_with(422, "type the organization's slug to confirm"));
     }
+    // Nothing paid for before the delete may finish after it: a Stripe that can't be asked keeps the organization
+    let customer: Option<String> =
+        db::query!("SELECT stripe_customer_id FROM organizations WHERE id = {org_id}").scalar().await?.flatten();
+    if let Some(customer) = customer {
+        let key = laravel::config().section::<crate::config::Stripe>().secret_key.clone().filter(|k| !k.is_empty());
+        let key = key.ok_or_else(|| laravel::abort_with(503, "billing isn't available: try again later"))?;
+        crate::billing::orphans::expire_open_checkouts(&key, &customer).await.map_err(|e| {
+            tracing::error!(error = %e, org_id, "expiring Checkout sessions before a delete");
+            laravel::abort_with(503, "billing isn't available: try again later")
+        })?;
+    }
     let user_id = user.id;
+    let arguments = json!({ "organization": slug, "id": org_id, "name": name }).to_string();
     let outcome = db::transaction(async |tx| {
         if let Some(why) = blocked(tx, org_id).await? {
             return Ok(Err(why));
+        }
+        // Still an admin once the row is locked: a demotion that raced the request wins
+        let admin: Option<String> = db::query!(
+            tx,
+            "SELECT role FROM memberships WHERE organization_id = {org_id} AND user_id = {user_id} FOR UPDATE"
+        )
+        .scalar()
+        .await?;
+        if admin.as_deref() != Some("admin") {
+            return Ok(Err("you're no longer its admin"));
         }
         let others: Vec<i64> = db::query!(
             tx,
@@ -87,6 +110,13 @@ pub async fn delete(
         .select_as()
         .await?;
         db::query!(tx, "DELETE FROM organizations WHERE id = {org_id}").delete().await?;
+        db::query!(
+            tx,
+            "INSERT INTO admin_audit (user_id, client, tool, arguments, ok) \
+             VALUES ({user_id}, 'web', 'orgs.delete', {arguments}::jsonb, true)"
+        )
+        .insert()
+        .await?;
         Ok(Ok(others))
     })
     .await?;

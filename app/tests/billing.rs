@@ -705,3 +705,44 @@ async fn the_webhook_takes_only_fleetlayer_subscriptions_of_the_organizations_cu
     assert_eq!(state(org).await?.0, "solo");
     Ok(())
 }
+
+fn stripe_and_key() -> Application {
+    app::testing::configure()
+        .with_env("FLEETLAYER_STRIPE_WEBHOOK_SECRET", SECRET)
+        .with_env("FLEETLAYER_STRIPE_SECRET_KEY", "sk_test_x")
+        .create()
+}
+
+/// sc-10828: a subscription whose organization was deleted (a Checkout that finished after the delete) is cancelled
+/// at once and its first payment refunded, never billed monthly to someone with no organization.
+#[laravel::test(app = stripe_and_key)]
+async fn a_subscription_for_a_deleted_organization_is_cancelled_and_refunded(app: Application) -> laravel::Result<()> {
+    let gone = org().await?;
+    db::query!("DELETE FROM organizations WHERE id = {gone}").delete().await?;
+    let stripe = client::fake()
+        .with(
+            "api.stripe.com/v1/subscriptions/sub_9*",
+            client::sequence()
+                .push(json!({ "id": "sub_9", "customer": "cus_1", "status": "active",
+                    "latest_invoice": { "id": "in_9", "amount_paid": 2000, "payment_intent": "pi_9" } }))
+                .push(json!({ "id": "sub_9", "status": "canceled" }))
+                .push(json!({ "id": "sub_9", "customer": "cus_1", "status": "canceled",
+                    "latest_invoice": { "id": "in_9", "amount_paid": 2000, "payment_intent": "pi_9" } })),
+        )
+        .with("api.stripe.com/v1/refunds", json!({ "id": "re_9" }));
+    post(&app, checkout_completed(gone, "sub_9", "solo", 100))
+        .await
+        .assert_ok()
+        .assert_json_path("cancelled", "its organization was deleted");
+    stripe.assert_sent(|r| r.method().as_str() == "DELETE" && r.url().ends_with("/v1/subscriptions/sub_9"));
+    stripe.assert_sent(|r| {
+        r.url().ends_with("/v1/refunds")
+            && String::from_utf8_lossy(r.body()).contains("payment_intent=pi_9")
+            && r.header("idempotency-key") == Some("orphan-refund-pi_9")
+    });
+    // Its subscription event too: already cancelled, so only the refund is asked again (idempotent at Stripe)
+    post(&app, subscription("created", gone, "sub_9", "active", "solo", 101)).await.assert_ok();
+    let deletes = stripe.sent().iter().filter(|r| r.method().as_str() == "DELETE").count();
+    assert_eq!(deletes, 1, "cancelled once");
+    Ok(())
+}

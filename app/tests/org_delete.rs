@@ -4,6 +4,7 @@
 use app::models::User;
 use app::testing::fixtures;
 use laravel::db;
+use laravel::http::client;
 use laravel::model::create;
 use laravel::testing::prelude::*;
 
@@ -65,6 +66,9 @@ async fn an_admin_deletes_an_organization_and_its_members_hear(app: Application)
     .scalar()
     .await?;
     assert_eq!(left, Some(0));
+    let audit: Option<String> =
+        db::query!("SELECT arguments->>'organization' FROM admin_audit WHERE tool = 'orgs.delete'").scalar().await?;
+    assert_eq!(audit.as_deref(), Some("acme"), "support can see who deleted what");
     let told: Vec<String> =
         db::query!("SELECT recipient FROM emails WHERE kind = 'org_deleted' ORDER BY recipient").select_as().await?;
     assert_eq!(told, vec!["ada@example.com"], "the others, not the admin who did it");
@@ -110,5 +114,33 @@ async fn an_organization_that_reaches_outside_the_app_stays(app: Application) ->
     db::query!("UPDATE users SET personal_organization_id = NULL").update().await?;
 
     delete(&app, &grace, "acme").await.assert_ok();
+    Ok(())
+}
+
+fn with_stripe() -> Application {
+    app::testing::configure().with_env("FLEETLAYER_STRIPE_SECRET_KEY", "sk_test_x").create()
+}
+
+/// sc-10828: an open Checkout is expired first, so nothing paid for before the delete finishes after it; a Stripe that
+/// can't be asked keeps the organization.
+#[laravel::test(app = with_stripe)]
+async fn open_checkouts_are_expired_first_and_stripe_down_keeps_it(app: Application) -> laravel::Result<()> {
+    let (id, grace, _) = acme().await?;
+    db::query!("UPDATE organizations SET stripe_customer_id = 'cus_1' WHERE id = {id}").update().await?;
+    let stripe = client::fake().with(
+        "api.stripe.com/v1/checkout/sessions*",
+        client::sequence()
+            .push(client::response().status(500).json(json!({ "error": { "message": "down" } })))
+            .push(json!({ "data": [ { "id": "cs_1" } ] }))
+            .push(json!({ "id": "cs_1", "status": "expired" })),
+    );
+    delete(&app, &grace, "acme").await.assert_status(503);
+    assert!(exists(id).await?);
+    delete(&app, &grace, "acme").await.assert_ok();
+    stripe.assert_sent(|r| {
+        r.method().as_str() == "GET" && r.url().contains("customer=cus_1") && r.url().contains("status=open")
+    });
+    stripe.assert_sent(|r| r.method().as_str() == "POST" && r.url().ends_with("/v1/checkout/sessions/cs_1/expire"));
+    assert!(!exists(id).await?);
     Ok(())
 }

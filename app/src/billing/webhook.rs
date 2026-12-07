@@ -50,6 +50,12 @@ pub async fn handle(
     let text = |v: &Value| v.as_str().map(str::to_string);
     let kind = event["type"].as_str().unwrap_or_default();
     let Some(org_id) = org_for(object).await? else {
+        // A subscription for an organization that was deleted: cancelled and refunded, never billed (sc-10828)
+        if let Some(subscription) = super::orphans::orphaned(kind, object).await? {
+            let key = stripe.secret_key.as_deref().filter(|k| !k.is_empty()).ok_or_else(|| laravel::abort(503))?;
+            super::orphans::cancel(key, &subscription).await?;
+            return Ok(Json(json!({ "cancelled": "its organization was deleted" })));
+        }
         return Ok(Json(json!({ "ignored": "not a Fleetlayer organization's" })));
     };
     let created = event["created"].as_i64().unwrap_or_default();
