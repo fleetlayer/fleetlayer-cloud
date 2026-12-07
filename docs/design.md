@@ -156,8 +156,10 @@ its admins "Set up your control plane", which opens `/<org>/start`: "Where shoul
   admin can choose hosted instead.
 
 `POST /api/ui/orgs/{org}/planes` (admins only, and only while the organization is in good standing: in its trial or
-paid up, else a 402) records the request in `planes` with state `requested`. A person's trial includes one plane:
-while an organization has no subscription, it can't ask for one when an organization its creator made, itself
+paid up, else a 402) records the request in `planes` with state `requested`. A person's trial includes one plane.
+Each organization records whose trial it shares when it's made (`organizations.trial_user_id`): its creator's, or,
+for a creator an organization's invitation admitted, their admitter's. Removing a membership doesn't change it. While
+an organization has no subscription, it can't ask for a plane when an organization sharing its trial, itself
 included, has one in its trial, counting planes deleted after they were sent (402, "Your trial includes one hosted
 plane, and … has it"). Paying lifts that for the organization. The organization's page shows the
 address with its state. One plane per organization for now.

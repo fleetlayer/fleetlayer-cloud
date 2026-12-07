@@ -221,6 +221,8 @@ pub async fn admitted(user_id: i64, admission: Admission, session: Option<&Sessi
         db::query!("SELECT lower(email) FROM users WHERE id = {user_id}").select_as::<String>().await?;
     if let Admission::OrgInvitation(sender) = admission {
         db::query!("UPDATE users SET admitted_by = {sender} WHERE id = {user_id}").update().await?;
+        // Their own organization was made with the account, before this: it shares the admitter's trial too
+        db::query!("UPDATE organizations SET trial_user_id = {sender} WHERE created_by = {user_id}").update().await?;
     }
     if let Admission::Invite(id) = admission {
         let email: Option<String> = db::query!(

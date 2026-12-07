@@ -35,7 +35,7 @@ pub async fn may_create(user: &User, name: &str) -> laravel::Result<Result<(), S
     }
     let user_id = user.id;
     let row = db::query!(
-        "SELECT (SELECT count(*) FROM memberships WHERE user_id = {user_id} AND source = 'created' \
+        "SELECT (SELECT count(*) FROM organizations WHERE created_by = {user_id} \
                    AND created_at > now() - interval '24 hours') AS today, \
                 (created_at > now() - interval '24 hours') AS new_account \
          FROM users WHERE id = {user_id}"
@@ -93,9 +93,10 @@ pub async fn create_org(user: &User, slug: &str, name: &str) -> laravel::Result<
     let created = db::transaction(async |tx| {
         let org: Option<i64> = db::query!(
             tx,
-            "INSERT INTO organizations (pid, slug, name, billing_owner_id, trial_ends_at, created_at, updated_at) \
-             VALUES (gen_random_uuid(), {slug}, {name}, {user_id}, \
-               (SELECT created_at FROM users WHERE id = {user_id}) + make_interval(days => {days}), now(), now()) \
+            "INSERT INTO organizations (pid, slug, name, billing_owner_id, created_by, trial_user_id, trial_ends_at, \
+               created_at, updated_at) \
+             SELECT gen_random_uuid(), {slug}, {name}, u.id, u.id, COALESCE(u.admitted_by, u.id), \
+               u.created_at + make_interval(days => {days}), now(), now() FROM users u WHERE u.id = {user_id} \
              ON CONFLICT (slug) DO NOTHING RETURNING id"
         )
         .scalar()

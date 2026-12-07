@@ -128,9 +128,10 @@ impl Organization {
                     .await?;
                 let days = crate::billing::TRIAL_DAYS;
                 laravel::db::query!(
-                    "UPDATE organizations SET billing_owner_id = {user_id}, trial_ends_at = \
-                       (SELECT created_at FROM users WHERE id = {user_id}) + make_interval(days => {days}) \
-                     WHERE id = {org_id}"
+                    "UPDATE organizations o SET billing_owner_id = u.id, created_by = u.id, \
+                       trial_user_id = COALESCE(u.admitted_by, u.id), \
+                       trial_ends_at = u.created_at + make_interval(days => {days}) \
+                     FROM users u WHERE o.id = {org_id} AND u.id = {user_id}"
                 )
                 .update()
                 .await?;

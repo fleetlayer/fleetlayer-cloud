@@ -595,3 +595,67 @@ async fn two_trial_organizations_asking_at_once_get_one_plane(app: Application) 
     assert_eq!(statuses, [200, 402], "{} / {}", a.text(), b.text());
     Ok(())
 }
+
+/// sc-10757: the trial is recorded on the organization, so an account an invitation admitted shares its admitter's
+/// trial plane, and removing the creator's membership doesn't give the organization a trial of its own.
+#[laravel::test(app = onboarding)]
+async fn a_trial_plane_is_shared_with_whoever_your_invitations_admit(app: Application) -> laravel::Result<()> {
+    let ada = user("Ada").await?;
+    let first = app::auth::orgs::create_org(&ada, "first", "First").await?;
+    let ask = |who: &User, org: &str, name: &str| {
+        app.post(format!("/api/ui/orgs/{org}/planes"))
+            .acting_as(who)
+            .header("sec-fetch-site", "same-origin")
+            .json(json!({ "name": name, "region": "eu" }))
+    };
+    ask(&ada, &first, "first-plane").await.assert_ok();
+
+    // Someone Ada's invitation admitted
+    let bob = user("Bob").await?;
+    let (ada_id, bob_id) = (ada.id, bob.id);
+    db::query!("UPDATE users SET admitted_by = {ada_id} WHERE id = {bob_id}").update().await?;
+    let bobs = app::auth::orgs::create_org(&bob, "bobs", "Bobs").await?;
+    let refused = ask(&bob, &bobs, "bobs-plane").await;
+    refused.assert_status(402);
+    assert!(refused.text().contains("and First has it"), "{}", refused.text());
+
+    // Ada hands a new organization to Bob and leaves it: still her trial
+    let second = app::auth::orgs::create_org(&ada, "second", "Second").await?;
+    let org: app::models::Organization = app::models::Organization::find_or_fail(
+        db::query!("SELECT id FROM organizations WHERE slug = {second}").scalar::<i64>().await?.expect("an id"),
+    )
+    .await?;
+    fixtures::member(&org, &bob, "admin").await?;
+    let org_id = org.id;
+    db::query!("DELETE FROM memberships WHERE organization_id = {org_id} AND user_id = {ada_id}").delete().await?;
+    ask(&bob, &second, "second-plane").await.assert_status(402);
+    Ok(())
+}
+
+/// sc-10757: the organization made with each account shares its trial too: a person whose own organization has the
+/// trial's plane gets none in another, and an account an invitation admitted gets none in its own.
+#[laravel::test(app = onboarding)]
+async fn personal_organizations_share_the_trial(app: Application) -> laravel::Result<()> {
+    // What signing up does (the listener on a new user)
+    let personal = |who: &User| {
+        let who = who.clone();
+        async move { app::models::Organization::create_personal(&who).await.map(|o| o.slug) }
+    };
+    let ask = |who: &User, org: &str, name: &str| {
+        app.post(format!("/api/ui/orgs/{org}/planes"))
+            .acting_as(who)
+            .header("sec-fetch-site", "same-origin")
+            .json(json!({ "name": name, "region": "eu" }))
+    };
+    let ada = user("Ada").await?;
+    ask(&ada, &personal(&ada).await?, "ada-plane").await.assert_ok();
+    let other = app::auth::orgs::create_org(&ada, "other", "Other").await?;
+    ask(&ada, &other, "other-plane").await.assert_status(402);
+
+    // Bob, admitted by Ada's invitation after his account (and its organization) was made
+    let bob = user("Bob").await?;
+    let bobs = personal(&bob).await?;
+    app::auth::beta::admitted(bob.id, app::auth::beta::Admission::OrgInvitation(ada.id), None).await?;
+    ask(&bob, &bobs, "bob-plane").await.assert_status(402);
+    Ok(())
+}
