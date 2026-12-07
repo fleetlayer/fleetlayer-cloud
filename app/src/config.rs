@@ -14,6 +14,7 @@ use envschema::{Group, Settings, Variable};
 
 pub use crate::heartbeat::Heartbeats;
 pub use crate::reporting::Reporting;
+pub use crate::retention::Retention;
 
 /// The prefix of every Fleetlayer setting.
 pub const PREFIX: &str = "FLEETLAYER_";
@@ -43,6 +44,8 @@ pub struct Config {
     pub cells: Cells,
     #[settings(nested)]
     pub reporting: Reporting,
+    #[settings(nested)]
+    pub retention: Retention,
 }
 
 /// Routing by hostname: one server answers for the app and the API, and each host serves only its own paths. Set all
@@ -276,6 +279,7 @@ pub fn install(config: &mut laravel::config::Config, env: &laravel::config::Env)
         .set(settings.stripe.clone())
         .set(settings.heartbeats.clone())
         .set(settings.onboarding.clone())
+        .set(settings.retention.clone())
         .set(settings);
 }
 

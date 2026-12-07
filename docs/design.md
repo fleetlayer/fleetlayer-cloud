@@ -219,6 +219,29 @@ for on /staff (`GET /api/ui/staff/planes`) and release a name the provisioner wa
 (`DELETE /api/ui/staff/planes/{id}`): the row goes, the release is written to `admin_audit`, and the organization can
 ask again. That's enough while sign-up is invite-only.
 
+## Retention
+
+How long each kind of personal record is kept. The privacy policy states the same periods: change both together. The
+hourly prune (`waitlist_prune` heartbeat) applies them: the features' own prunes, then `app/src/retention.rs`, whose
+periods are settings (`FLEETLAYER_RETAIN_*`).
+
+| Record | Kept |
+|---|---|
+| Unconfirmed waitlist entries | 7 days, with their emails |
+| Confirmed waitlist entries | until the person leaves (the row and its emails go at once) |
+| Waitlist rate-limit records (keyed hashes) | 1 day |
+| Sign-in links and tries (`email_logins`, `sign_in_link` emails) | 1 day |
+| Device codes (`device_logins`) | 1 day after they expire |
+| Beta and organization invitations nobody used | 7 days after they expire, with their emails |
+| The link in a sent `waitlist_confirm`, `beta_invite` or `sign_in_link` email | cleared after an hour |
+| Every other sent email's body and data (`welcome`, `invited`, `added_to_org`, `removed_from_org`, `device_sign_in`, `token_created`, `identity_linked`, `billing_owner_changed`, `new_signup`, the billing and plane notices, `org_deleted`) | cleared after 30 days; a failed one 30 days after staff dismiss it |
+| Outbox rows (kind, recipient, subject, time) | 1 year; a pending one stays until it's sent |
+| Staff actions (`admin_audit`) | 3 years, the security record |
+| Sign-in sessions | 30 days after their last request (they end after 120 idle minutes) |
+| Failed jobs | 30 days |
+| People, organizations, memberships, identities, tokens, planes, feedback | while the account exists (account deletion: sc-10770) |
+| Billing records | in Stripe; their period is still to be decided |
+
 ## Error reports
 
 With `FLEETLAYER_SENTRY_DSN` set, `app/src/reporting.rs` sends Sentry every `ERROR` log event and every panic.

@@ -121,6 +121,18 @@ Error reports to [Sentry](https://sentry.io): failed requests, failed jobs and t
 | --- | --- | --- | --- |
 | `FLEETLAYER_SENTRY_DSN` | string |  | Secret. The Sentry project's DSN. Unset, nothing is sent. |
 
+## Retention
+
+How long each kind of record is kept, in days. Each is also stated in the privacy policy.
+
+| Variable | Type | Default | Description |
+| --- | --- | --- | --- |
+| `FLEETLAYER_RETAIN_EMAIL_BODY_DAYS` | integer | `30` | Days after an email went before its body and data (links, names, amounts) are cleared. The row stays, with its kind, recipient, subject and time, as the record that it was sent. A failed email keeps its body until staff retry or dismiss it, then this long from its dismissal. |
+| `FLEETLAYER_RETAIN_EMAIL_DAYS` | integer | `365` | Days before the outbox's sent and failed rows are deleted. |
+| `FLEETLAYER_RETAIN_ADMIN_AUDIT_DAYS` | integer | `1095` | Days staff actions (`admin_audit`, the security record) are kept. |
+| `FLEETLAYER_RETAIN_SESSION_DAYS` | integer | `30` | Days after a sign-in session's last request before its row is deleted. Sessions end after `SESSION_LIFETIME` idle; Laravel collects them only on a share of requests. |
+| `FLEETLAYER_RETAIN_FAILED_JOB_DAYS` | integer | `30` | Days jobs that failed every retry are kept (their payloads can hold addresses). |
+
 ## Laravel Rust
 
 The framework reads these itself, under its own names.

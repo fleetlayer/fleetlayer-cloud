@@ -14,12 +14,16 @@ fn schedule(schedule: &mut Schedule) {
     schedule.call(prune_waitlist).name("waitlist-prune").hourly().without_overlapping().on_one_runner();
 }
 
-/// [`crate::waitlist::prune`], with its heartbeat (`FLEETLAYER_WAITLIST_PRUNE_HEARTBEAT_URL` and `_TOKEN`).
+/// [`crate::waitlist::prune`], then [`crate::retention::prune`], with one heartbeat
+/// (`FLEETLAYER_WAITLIST_PRUNE_HEARTBEAT_URL` and `_TOKEN`) that fails when either does.
 async fn prune_waitlist() -> laravel::Result<()> {
-    let outcome = crate::waitlist::prune().await;
+    let outcome = match crate::waitlist::prune().await {
+        Ok(pruned) => crate::retention::prune().await.map(|kept| (pruned, kept)),
+        Err(e) => Err(e),
+    };
     match &outcome {
-        Ok(pruned) => tracing::info!(?pruned, "waitlist pruned"),
-        Err(e) => tracing::error!(error = %e, "pruning the waitlist failed"),
+        Ok((pruned, kept)) => tracing::info!(?pruned, ?kept, "waitlist and old records pruned"),
+        Err(e) => tracing::error!(error = %e, "pruning the waitlist or old records failed"),
     }
     heartbeat::push(heartbeat::Heartbeat::WaitlistPrune, outcome.as_ref().map(|_| ()).map_err(ToString::to_string))
         .await;
