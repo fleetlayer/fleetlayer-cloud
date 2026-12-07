@@ -1,5 +1,6 @@
 //! Which account a Google or GitHub sign-in belongs to: the one its identity was linked to, else the one with an
-//! address the provider vouched for (linked now, and its owner told; never a staff account), else a new one.
+//! address the provider vouched for (linked now, and its owner told; a staff account only for its first), else a new
+//! one.
 
 use laravel::db;
 
@@ -42,8 +43,9 @@ pub(super) async fn user_for_sign_in(id: &Identity) -> laravel::Result<(User, bo
         return Ok((user, false));
     }
     let (user, created) = match user_by_email(id).await? {
-        // A staff account only ever signs in the ways it already has (sc-10760)
-        Some(u) if u.staff => {
+        // A staff account links its first sign-in by address (made with `user:create`, it has none), and after that
+        // only ever signs in the ways it already has (sc-10760)
+        Some(u) if u.staff && has_identity(u.id).await? => {
             return Err(laravel::abort_with(
                 403,
                 "this address belongs to a staff account, which signs in only the ways it already has",
@@ -68,4 +70,9 @@ pub(super) async fn user_for_sign_in(id: &Identity) -> laravel::Result<(User, bo
         crate::notify::queue(&kind, crate::notify::To::User(user_id), None, &key).await?;
     }
     Ok((user, created))
+}
+
+async fn has_identity(user_id: i64) -> laravel::Result<bool> {
+    let found: Option<i64> = db::query!("SELECT id FROM identities WHERE user_id = {user_id} LIMIT 1").scalar().await?;
+    Ok(found.is_some())
 }

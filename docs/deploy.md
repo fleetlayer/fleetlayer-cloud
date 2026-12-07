@@ -83,7 +83,9 @@ Every variable is in [environment-variables.md](environment-variables.md). For p
 Run in a web pod (`fleetlayer-cloud <command>`), each safe to run again (`app/src/console/staff.rs`):
 
 - `user:create --email <address> --name <name> [--staff]`: make a verified account while sign-ups are closed (staff
-  for the waitlist pages). They then sign in with GitHub, matched by their verified address.
+  for the waitlist pages). They then sign in with GitHub or Google, matched by their verified address. A staff
+  account is linked by address only for its first sign-in: after that, a sign-in through another GitHub or Google
+  account with the same address is refused (403), so link the one they'll use first, or sign in by emailed link.
 - `user:set-staff --email <address> --staff <true|false>`.
 - `org:add-member --org <slug> --user <email or GitHub login> [--role admin|member|read]`.
 - `org:set-plan --org <slug> --plan <staff|none>`: DocSpring's own organizations; the other plans come only from a
