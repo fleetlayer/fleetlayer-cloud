@@ -17,6 +17,7 @@ pub mod invitations;
 pub mod invitee;
 pub mod me;
 pub mod memberships;
+pub mod org_delete;
 pub mod orgs;
 pub mod sign_in;
 pub mod staff;
@@ -186,6 +187,7 @@ pub fn routes(route: &mut laravel::prelude::Router) {
     tokens::routes(route);
     invitations::routes(route);
     orgs::routes(route);
+    org_delete::routes(route);
     me::routes(route);
     device::routes(route);
     staff::routes(route);

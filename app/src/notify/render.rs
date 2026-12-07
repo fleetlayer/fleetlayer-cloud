@@ -68,6 +68,11 @@ pub enum Kind {
         provider: String,
         login: String,
     },
+    /// An admin, `by`, deleted organization `org` the person was a member of. Can't be turned off.
+    OrgDeleted {
+        org: String,
+        by: String,
+    },
     /// Staff made `new_owner` the organization's billing owner, after checking with its admins, for `reason`: to the
     /// one it was taken from. Can't be turned off.
     BillingOwnerChanged {
@@ -120,6 +125,7 @@ impl Kind {
             Self::TokenCreated { .. } => "token_created",
             Self::IdentityLinked { .. } => "identity_linked",
             Self::BillingOwnerChanged { .. } => "billing_owner_changed",
+            Self::OrgDeleted { .. } => "org_deleted",
             Self::WaitlistConfirm { .. } => "waitlist_confirm",
             Self::BetaInvite { .. } => "beta_invite",
             Self::SignInLink { .. } => "sign_in_link",
@@ -369,6 +375,14 @@ pub fn render(kind: &Kind, about: &About<'_>) -> Rendered {
                 "If that wasn't you, email support@fleetlayer.ai and we'll remove it.".to_string(),
             ],
             ("Account".into(), format!("{}/account", about.app_url)),
+        ),
+        Kind::OrgDeleted { org, by } => (
+            format!("{org} was deleted from Fleetlayer"),
+            vec![
+                format!("{by}, an admin of {org}, deleted it. You're no longer a member, and its invitations are gone."),
+                "If you didn't expect this, talk to them, or email support@fleetlayer.ai.".to_string(),
+            ],
+            ("Open Fleetlayer".into(), about.app_url.to_string()),
         ),
         Kind::BillingOwnerChanged { new_owner, reason } => (
             format!("{new_owner} is now the billing owner of {org}"),

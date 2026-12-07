@@ -139,5 +139,7 @@ pub async fn show(
         // Whether this person manages billing: an admin, or the billing owner
         "can_manage_billing": billing,
         "members": super::memberships::members_json(org_id, admin, user.id).await?, "invitations": invitations,
+        // For admins: why it can't be deleted, or null when it can (`super::org_delete`)
+        "delete_blocked": if admin { super::org_delete::why_not(org_id).await? } else { Some("only admins delete it") },
     })))
 }

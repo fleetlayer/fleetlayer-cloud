@@ -168,6 +168,15 @@ export function useRemoveMember(org: string) {
   })
 }
 
+/** Delete the organization (admins), with its slug typed again to confirm. */
+export function useDeleteOrg(org: string) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (confirm: string) => request('DELETE', orgPath(org), { confirm }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: keys.me }),
+  })
+}
+
 /** Leave the organization (not its billing owner or last admin). */
 export function useLeaveOrg(org: string) {
   const qc = useQueryClient()
