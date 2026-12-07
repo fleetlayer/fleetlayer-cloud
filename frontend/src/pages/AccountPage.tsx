@@ -7,7 +7,7 @@ import { errorMessage } from '../api/client'
 import type { Notifications, Token } from '../api/types'
 import { QueryState } from '../components/QueryState'
 import { DeleteAccount } from '../components/DeleteAccount'
-import { Button, CopyButton, Help } from '../components/ui'
+import { Button, CopyButton, Help, TableWrap } from '../components/ui'
 import { fullDate, timeAgo } from '../lib/format'
 
 /** The signed-in user's account: sign-in accounts, personal access tokens (`flc_…`) for the API and scripts, and
@@ -37,7 +37,7 @@ export function AccountPage() {
             {me.user.identities.length === 0 ? (
               <p className="muted">None linked. You signed in with {me.user.email}.</p>
             ) : (
-              <div className="table-wrap">
+              <TableWrap label="Sign-in accounts">
                 <table className="tbl">
                   <tbody>
                     {me.user.identities.map((i) => (
@@ -48,7 +48,7 @@ export function AccountPage() {
                     ))}
                   </tbody>
                 </table>
-              </div>
+              </TableWrap>
             )}
           </section>
         )}
@@ -119,7 +119,7 @@ function TokenTable({ tokens }: { tokens: Token[] }) {
   return tokens.length === 0 ? (
     <p className="muted">No tokens yet.</p>
   ) : (
-    <div className="table-wrap">
+    <TableWrap label="Personal tokens">
       <table className="tbl">
         <thead>
           <tr>
@@ -166,7 +166,7 @@ function TokenTable({ tokens }: { tokens: Token[] }) {
           ))}
         </tbody>
       </table>
-    </div>
+    </TableWrap>
   )
 }
 

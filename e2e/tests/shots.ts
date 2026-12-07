@@ -1,4 +1,5 @@
 import type { Locator, Page } from '@playwright/test'
+import { checkA11y } from './a11y'
 
 /** A full-page screenshot for VisualCI, named `<name>.png`, with animations stopped and the caret hidden. It waits for
  * the page's requests to finish first, so a section still loading (a skeleton) can't make two runs differ. `mask`
@@ -14,6 +15,8 @@ export async function shot(page: Page, name: string, mask: Locator[] = []) {
     if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
     await document.fonts.ready
   })
+  // Every page worth a screenshot is worth an accessibility check, before anything is masked
+  await checkA11y(page, name)
   // The masked elements are tagged first (a locator that filters on their text wouldn't find them once it's swapped).
   // Their own text nodes wait aside in the page and go back afterwards: the same objects, so React's references to
   // them still hold and the page goes on working.

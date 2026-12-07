@@ -203,3 +203,14 @@ export function Field({
     </div>
   )
 }
+
+/** A table that scrolls sideways when the screen is narrower than it: a named region the keyboard can reach, so
+ * someone without a pointer can scroll it too (WCAG 2.1.1). */
+export function TableWrap({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- a scrolling region must take focus to be scrolled by keyboard
+    <div className="table-wrap" role="region" aria-label={label} tabIndex={0}>
+      {children}
+    </div>
+  )
+}

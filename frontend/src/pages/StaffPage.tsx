@@ -9,7 +9,7 @@ import {
   useStaffSignups,
 } from '../api/hooks'
 import { QueryState } from '../components/QueryState'
-import { Button, Empty, Pill } from '../components/ui'
+import { Button, Empty, Pill, TableWrap } from '../components/ui'
 import { fullDate, timeAgo } from '../lib/format'
 
 /** Staff only: the newest sign-ups and how each heard about Fleetlayer, then every open organization invitation. */
@@ -36,7 +36,7 @@ export function StaffPage() {
       {list.length === 0 ? (
         <Empty title="No sign-ups yet" />
       ) : (
-        <div className="table-wrap">
+        <TableWrap label="Sign-ups">
           <table className="tbl">
             <thead>
               <tr>
@@ -59,7 +59,7 @@ export function StaffPage() {
               ))}
             </tbody>
           </table>
-        </div>
+        </TableWrap>
       )}
       <OpenInvitations />
       <PlaneNames />
@@ -82,7 +82,7 @@ function OpenInvitations() {
       ) : q.data.invitations.length === 0 ? (
         <Empty title="No open invitations" />
       ) : (
-        <div className="table-wrap">
+        <TableWrap label="Open invitations">
           <table className="tbl">
             <thead>
               <tr>
@@ -123,7 +123,7 @@ function OpenInvitations() {
               ))}
             </tbody>
           </table>
-        </div>
+        </TableWrap>
       )}
       {revoke.error && <p className="field-error">{errorMessage(revoke.error)}</p>}
     </section>
@@ -146,7 +146,7 @@ function PlaneNames() {
       ) : q.data.planes.length === 0 ? (
         <Empty title="No planes asked for yet" />
       ) : (
-        <div className="table-wrap">
+        <TableWrap label="Plane names">
           <table className="tbl">
             <thead>
               <tr>
@@ -193,7 +193,7 @@ function PlaneNames() {
               ))}
             </tbody>
           </table>
-        </div>
+        </TableWrap>
       )}
       {release.error && <p className="field-error">{errorMessage(release.error)}</p>}
     </section>
