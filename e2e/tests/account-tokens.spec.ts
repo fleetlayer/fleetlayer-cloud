@@ -61,8 +61,7 @@ test('a personal access token is shown once, acts as its owner, and stops when d
 })
 
 /** An agent's feedback with the token (`POST /api/v1/support/feedback`): a bad report is refused with what to send, a
- * good one is kept once even when sent twice, and staff read it. Emailing it to the team isn't covered: nothing sends
- * that email yet (sc-10884). */
+ * good one is kept once even when sent twice, the team gets one email they can reply to (sc-10884), and staff read it. */
 async function feedback(token: string) {
   const api = await request.newContext({
     baseURL: test.info().project.use.baseURL,
@@ -86,6 +85,14 @@ async function feedback(token: string) {
   expect(again).toMatchObject({ duplicate: true, feedback: { id: first.feedback.id } })
   await api.dispose()
 
+  const subject = `Fleetlayer bug: ${report.title}`
+  const email = await emailTo('support@fleetlayer.ai', subject)
+  expect(email.replyTo).toBe(owner)
+  expect(email.text).toContain(`From: tia <${owner}>`)
+  expect(email.text).toContain('Sent through: api, e2e-agent/1.0')
+  expect(email.text).toContain(report.description)
+  expect(await emailsTo('support@fleetlayer.ai', subject)).toHaveLength(1)
+
   const staff = await page.context().browser()!.newContext()
   const staffPage = await staff.newPage()
   await staffPage.request.post('/auth/dev-login', { data: { email: 'staff@e2e.test' } })
@@ -95,6 +102,7 @@ async function feedback(token: string) {
   await expect(item).toContainText(`tia <${owner}> · api (e2e-agent/1.0)`)
   await expect(item).toContainText('worked_around')
   await expect(item).toContainText('fleetlayer plane status')
+  await expect(item).not.toContainText('not emailed yet')
   await staff.close()
 }
 
