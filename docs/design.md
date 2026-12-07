@@ -109,8 +109,11 @@ Carried over from VisualCI and kept working, though only staff use them while th
   invitations by email or GitHub login.
 - Each organization has a **billing owner** (`app/src/auth/billing_owner.rs`): its creator to start with. They manage
   billing (plans, payment methods, invoices, the billing email) whatever their role, as admins do, and billing emails
-  go to them unless a billing email is set. Admins or the billing owner hand the role to another member; a named
-  billing owner can't be removed until someone else has it. With nobody named, the first admin is the billing owner.
+  go to them unless a billing email is set. Only the billing owner hands the role to another member; when they
+  can't, staff do it after checking with the admins (`org:set-billing-owner`, written to `admin_audit`, and the old
+  owner is emailed). Until someone else has it, a named billing owner can't be removed, have their role changed by
+  anyone else, or leave. Any other member leaves on their own (`POST /api/ui/orgs/{org}/leave`), except the last
+  admin (sc-10760). With nobody named, the first admin is the billing owner.
   It's the hook for hosted Fleetlayer's rule that the billing owner can stop future charges with their login alone
   (sc-9503).
 - Personal API tokens (`flc_…`, stored hashed) and device sign-in for a CLI.

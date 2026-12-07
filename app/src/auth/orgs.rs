@@ -138,6 +138,6 @@ pub async fn show(
         "billing_email": if billing { org.billing_email.clone() } else { None },
         // Whether this person manages billing: an admin, or the billing owner
         "can_manage_billing": billing,
-        "members": super::invitations::members_json(org_id, admin).await?, "invitations": invitations,
+        "members": super::memberships::members_json(org_id, admin, user.id).await?, "invitations": invitations,
     })))
 }

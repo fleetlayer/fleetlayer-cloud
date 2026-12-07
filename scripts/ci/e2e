@@ -52,6 +52,11 @@ unset FLEETLAYER_SITE_URL FLEETLAYER_APP_URL FLEETLAYER_API_URL
 "$app" migrate --force >"$out/migrate.log" 2>&1 || { cat "$out/migrate.log" >&2; fail "migrations failed"; }
 "$app" user:create --email staff@e2e.test --name Staff --staff >>"$out/migrate.log" 2>&1 ||
   { cat "$out/migrate.log" >&2; fail "user:create failed"; }
+# The members page's people: Grace's own organization `owner`, with Ada as a second admin.
+{ "$app" user:create --email owner@e2e.test --name "Grace Owner" &&
+  "$app" user:create --email member@e2e.test --name "Ada Member" &&
+  "$app" org:add-member --org owner --user member@e2e.test --role admin; } >>"$out/migrate.log" 2>&1 ||
+  { cat "$out/migrate.log" >&2; fail "seeding the members page failed"; }
 
 pids=()
 trap 'kill "${pids[@]}" 2>/dev/null || true' EXIT INT TERM

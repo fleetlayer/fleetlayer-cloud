@@ -191,6 +191,7 @@ pub fn routes(route: &mut laravel::prelude::Router) {
     staff::routes(route);
     beta::routes(route);
     billing_owner::routes(route);
+    memberships::routes(route);
     email_login::routes(route);
     crate::planes::routes(route);
     route.get("/auth/{forge}", sign_in::start);
