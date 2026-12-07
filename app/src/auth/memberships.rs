@@ -54,8 +54,17 @@ pub async fn leave(
     if super::billing_owner::of(org_id).await? == Some(user.id) {
         return Err(laravel::abort_with(422, "you're the billing owner: hand the billing on to someone else first"));
     }
-    if !super::invitations::change_member(org_id, user.id, None).await? {
-        return Err(laravel::abort_with(422, "you're its only admin: make someone else an admin first"));
+    match change_member(org_id, user.id, None, user.id).await? {
+        Changed::Done => {}
+        Changed::LastAdmin => {
+            return Err(laravel::abort_with(422, "you're its only admin: make someone else an admin first"));
+        }
+        Changed::BillingOwner => {
+            return Err(laravel::abort_with(
+                422,
+                "you're the billing owner: hand the billing on to someone else first",
+            ));
+        }
     }
     tracing::info!(org_id, user = user.id, "left an organization");
     Ok(Json(json!({ "ok": true })))
@@ -76,5 +85,90 @@ impl MembershipChanged {
     #[must_use]
     pub fn now(organization_id: i64, user_id: i64, role: Option<Role>) -> Self {
         Self { organization_id, user_id, role, changed_at: laravel::now().timestamp().as_millisecond() }
+    }
+}
+
+/// Change (`Some(role)`) or remove (`None`) a membership, unless that would leave the organization without an admin.
+/// Someone who stops being an admin loses the pending invitations they sent; someone removed, those sent to them.
+/// The organization's row is locked first, then its admin memberships: two admins demoting or removing each other at
+/// once can't both succeed, and neither can a hand-over of the billing racing its new owner's leaving (sc-10824).
+/// Refused when it would leave no admin, or would remove the named billing owner or change their role for them (`by`
+/// is who asks).
+pub(super) async fn change_member(org_id: i64, member: i64, role: Option<Role>, by: i64) -> laravel::Result<Changed> {
+    db::transaction(async |tx| {
+        let owner: Option<i64> = db::query!(
+            tx,
+            "SELECT o.billing_owner_id FROM organizations o WHERE o.id = {org_id} AND EXISTS (SELECT 1 FROM memberships \
+               m WHERE m.organization_id = o.id AND m.user_id = o.billing_owner_id) FOR UPDATE OF o"
+        )
+        .scalar::<Option<i64>>()
+        .await?
+        .flatten();
+        if owner == Some(member) && (role.is_none() || by != member) {
+            return Ok(Changed::BillingOwner);
+        }
+        let admins = db::query!(
+            tx,
+            "SELECT user_id FROM memberships WHERE organization_id = {org_id} AND role = 'admin' FOR UPDATE"
+        )
+        .select()
+        .await?;
+        let others = admins.iter().filter(|r| r.try_get::<i64>("user_id").is_ok_and(|id| id != member)).count();
+        if role != Some(Role::Admin) && others == 0 {
+            return Ok(Changed::LastAdmin);
+        }
+        if role != Some(Role::Admin) {
+            // No longer an admin: what they sent while they were goes with it, and on removal so does what was sent
+            // to them (sc-10758)
+            let removed = role.is_none();
+            db::query!(
+                tx,
+                "DELETE FROM invitations WHERE organization_id = {org_id} AND accepted_at IS NULL \
+                   AND (invited_by = {member} OR ({removed} AND for_user_id = {member}))"
+            )
+            .delete()
+            .await?;
+        }
+        match role {
+            Some(role) => {
+                let role_name = role.as_str();
+                db::query!(
+                    tx,
+                    "UPDATE memberships SET role = {role_name}, updated_at = now() \
+                     WHERE organization_id = {org_id} AND user_id = {member}"
+                )
+                .update()
+                .await?;
+            }
+            None => {
+                db::query!(tx, "DELETE FROM memberships WHERE organization_id = {org_id} AND user_id = {member}")
+                    .delete()
+                    .await?;
+            }
+        }
+        Ok(Changed::Done)
+    })
+    .await
+}
+
+/// What [`change_member`] did.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Changed {
+    Done,
+    /// It would have left no admin.
+    LastAdmin,
+    /// It would have removed the named billing owner, or changed their role for them.
+    BillingOwner,
+}
+
+/// [`Changed`] as the answer: 422 with what to do first unless it was done.
+///
+/// # Errors
+/// The refusal.
+pub(super) fn changed(outcome: Changed) -> laravel::Result<()> {
+    match outcome {
+        Changed::Done => Ok(()),
+        Changed::LastAdmin => Err(laravel::abort_with(422, "the organization needs another admin first")),
+        Changed::BillingOwner => Err(laravel::abort_with(422, "make someone else the billing owner first")),
     }
 }

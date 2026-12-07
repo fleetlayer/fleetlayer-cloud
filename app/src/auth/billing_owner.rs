@@ -83,19 +83,38 @@ pub async fn update(
     Valid(p): Valid<OwnerInput>,
 ) -> laravel::Result<Json<Value>> {
     let (org_id, _, role) = super::invitations::org_role(&user, &org).await?;
-    if of(org_id).await? != Some(user.id) {
-        return Err(laravel::abort_with(403, "only the billing owner hands the billing on"));
-    }
     let pid = laravel::str::Uuid::parse_str(&p.member).map(|u| u.to_string()).map_err(|_| laravel::abort(404))?;
-    let member: Option<i64> = db::query!(
-        "SELECT m.user_id FROM memberships m JOIN users u ON u.id = m.user_id \
-         WHERE m.organization_id = {org_id} AND u.pid = {pid}::uuid"
-    )
-    .scalar()
-    .await?;
-    let member = member.ok_or_else(|| laravel::abort_with(422, "the billing owner must be a member"))?;
-    db::query!("UPDATE organizations SET billing_owner_id = {member}, updated_at = now() WHERE id = {org_id}")
-        .update()
+    let user_id = user.id;
+    // The organization's row locked, as a leave or removal locks it (sc-10824): the owner and the member are judged as
+    // they are when the hand-over is written, never a member who left in between
+    let outcome = db::transaction(async |tx| {
+        let owner: Option<i64> = db::query!(
+            tx,
+            "SELECT COALESCE((SELECT bm.user_id FROM memberships bm WHERE bm.organization_id = o.id \
+               AND bm.user_id = o.billing_owner_id), (SELECT am.user_id FROM memberships am \
+               WHERE am.organization_id = o.id AND am.role = 'admin' ORDER BY am.id LIMIT 1)) \
+             FROM organizations o WHERE o.id = {org_id} FOR UPDATE OF o"
+        )
+        .scalar::<Option<i64>>()
+        .await?
+        .flatten();
+        if owner != Some(user_id) {
+            return Ok(Err((403, "only the billing owner hands the billing on")));
+        }
+        let member: Option<i64> = db::query!(
+            tx,
+            "SELECT m.user_id FROM memberships m JOIN users u ON u.id = m.user_id \
+             WHERE m.organization_id = {org_id} AND u.pid = {pid}::uuid"
+        )
+        .scalar()
         .await?;
+        let Some(member) = member else { return Ok(Err((422, "the billing owner must be a member"))) };
+        db::query!(tx, "UPDATE organizations SET billing_owner_id = {member}, updated_at = now() WHERE id = {org_id}")
+            .update()
+            .await?;
+        Ok(Ok(()))
+    })
+    .await?;
+    outcome.map_err(|(status, why)| laravel::abort_with(status, why))?;
     Ok(Json(json!({ "members": super::memberships::members_json(org_id, role == Role::Admin, user.id).await? })))
 }

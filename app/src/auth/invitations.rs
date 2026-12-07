@@ -11,7 +11,7 @@ use laravel::prelude::*;
 use serde_json::{Value, json};
 
 use super::Role;
-use super::memberships::MembershipChanged;
+use super::memberships::{MembershipChanged, change_member, changed};
 use crate::models::User;
 use crate::notify::{self, Kind, To};
 
@@ -454,56 +454,6 @@ async fn managed(user: &User, org: &str, pid: &str) -> laravel::Result<(i64, i64
     Ok((org_id, row.try_get("user_id")?))
 }
 
-/// Change (`Some(role)`) or remove (`None`) a membership, unless that would leave the organization without an admin.
-/// Someone who stops being an admin loses the pending invitations they sent; someone removed, those sent to them.
-/// The admin memberships are locked first, so two admins demoting or removing each other at once can't both succeed.
-/// `false` when it would leave no admin.
-pub(super) async fn change_member(org_id: i64, member: i64, role: Option<Role>) -> laravel::Result<bool> {
-    db::transaction(async |tx| {
-        let admins = db::query!(
-            tx,
-            "SELECT user_id FROM memberships WHERE organization_id = {org_id} AND role = 'admin' FOR UPDATE"
-        )
-        .select()
-        .await?;
-        let others = admins.iter().filter(|r| r.try_get::<i64>("user_id").is_ok_and(|id| id != member)).count();
-        if role != Some(Role::Admin) && others == 0 {
-            return Ok(false);
-        }
-        if role != Some(Role::Admin) {
-            // No longer an admin: what they sent while they were goes with it, and on removal so does what was sent
-            // to them (sc-10758)
-            let removed = role.is_none();
-            db::query!(
-                tx,
-                "DELETE FROM invitations WHERE organization_id = {org_id} AND accepted_at IS NULL \
-                   AND (invited_by = {member} OR ({removed} AND for_user_id = {member}))"
-            )
-            .delete()
-            .await?;
-        }
-        match role {
-            Some(role) => {
-                let role_name = role.as_str();
-                db::query!(
-                    tx,
-                    "UPDATE memberships SET role = {role_name}, updated_at = now() \
-                     WHERE organization_id = {org_id} AND user_id = {member}"
-                )
-                .update()
-                .await?;
-            }
-            None => {
-                db::query!(tx, "DELETE FROM memberships WHERE organization_id = {org_id} AND user_id = {member}")
-                    .delete()
-                    .await?;
-            }
-        }
-        Ok(true)
-    })
-    .await
-}
-
 #[laravel::input]
 #[validate(authenticated)]
 pub struct MemberInput {
@@ -526,9 +476,7 @@ pub async fn update_member(
             "the billing owner hands the billing on before anyone changes their role",
         ));
     }
-    if !change_member(org_id, member, Some(role)).await? {
-        return Err(laravel::abort_with(422, "the organization needs another admin first"));
-    }
+    changed(change_member(org_id, member, Some(role), user.id).await?)?;
     Ok(Json(json!({ "members": super::memberships::members_json(org_id, true, user.id).await? })))
 }
 
@@ -542,9 +490,7 @@ pub async fn remove_member(
     if super::billing_owner::named(org_id).await? == Some(member) {
         return Err(laravel::abort_with(422, "make someone else the billing owner first"));
     }
-    if !change_member(org_id, member, None).await? {
-        return Err(laravel::abort_with(422, "the organization needs another admin first"));
-    }
+    changed(change_member(org_id, member, None, user.id).await?)?;
     if member != user.id {
         MembershipChanged::now(org_id, member, None).dispatch().await?;
     }
