@@ -135,11 +135,11 @@ if [ -z "$old_gone" ]; then
 elif [ -n "$failed_over" ] && [ "$old_gone" -gt "$failed_over" ]; then
   broke "sc-10875: $cell failed over $((old_gone - failed_over))s before the ingress stopped sending to the cut-off copy"
 fi
-if [ -z "$failed_over" ]; then
-  broke "sc-10818: $cell wasn't failed over within ${watch_secs}s of the cut"
-  note "every cell at the cut (name, node, healthy, annotations):"
-  cut -c1-300 "$w/partition-cells-at-cut.txt" | sed 's/^/     /'
-fi
+[ -z "$failed_over" ] && broke "sc-10818: $cell wasn't failed over within ${watch_secs}s of the cut"
+# Always shown: the run's work folder goes at teardown, and r12's question (the hourly cap) needed it.
+note "every cell at the cut (name, node, healthy, annotations):"
+cut -c1-300 "$w/partition-cells-at-cut.txt" | sed 's/^/     /'
+
 # Where each cell that was on the cut-off node is now, and what the manager wrote on it.
 note "the cells that were on $victim, now:"
 k get cells -o json | jq -r --arg v "$victim" --argjson was "$(jq -nc --arg s "$was_on" '$s | split(" ")')" \
@@ -147,6 +147,7 @@ k get cells -o json | jq -r --arg v "$victim" --argjson was "$(jq -nc --arg s "$
   cut -c1-300
 # What the manager made of it: its failover decisions and guards, for the timings above.
 note "the cell manager's log about lost nodes and failovers:"
+# The whole hour, the load step's failovers included: the hourly cap counts them (r12 cut the first pass off at 25 lines).
 k logs -n fleetlayer-cells deploy/manager --since=60m 2>&1 | grep -iE 'lost|failing over|failover|watcher|not failed over|guard' |
-  grep -v 'deleting a pod' | tail -25 | cut -c1-300 | sed 's/^/     /'
+  grep -v 'deleting a pod' | tail -200 | cut -c1-300 | sed 's/^/     /'
 step "partition done"
