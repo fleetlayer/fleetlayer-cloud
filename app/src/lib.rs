@@ -48,6 +48,7 @@ pub fn configure() -> ApplicationBuilder {
             http::security::check(config, production)?;
             config.section::<config::DevLogin>().check(&config.app.env)?;
             config.section::<config::Postmark>().check(&config.app.env)?;
+            config.section::<config::Terms>().check()?;
             Ok(())
         })
         // Errors to Sentry, when FLEETLAYER_SENTRY_DSN is set (reporting.rs)

@@ -118,6 +118,11 @@ Carried over from VisualCI and kept working, though only staff use them while th
   pid, no name, address or answers; sign-ins, tokens, sessions and invitations to them go) and deleted 30 days later
   (`purge_at`) by the hourly prune. `admin_audit` keeps `account.delete` with the old pid, to delete it again after a
   restore. The address it had is emailed.
+- **Terms** (`app/src/auth/terms.rs`, sc-10775): with `FLEETLAYER_TERMS_VERSION` set (and the terms, privacy policy
+  and DPA addresses), the app asks a signed-in person who hasn't accepted that version to before anything else, saying
+  what changed when they accepted an earlier one. `terms_acceptances` keeps a row per person and version, and one per
+  organization they're an admin of. The development sign-in accepts unless posted `terms: false`. Unset, nothing is
+  asked.
 - Each organization has a **billing owner** (`app/src/auth/billing_owner.rs`): its creator to start with. They manage
   billing (plans, payment methods, invoices, the billing email) whatever their role, as admins do, and billing emails
   go to them unless a billing email is set. Only the billing owner hands the role to another member; when they
@@ -245,7 +250,7 @@ periods are settings (`FLEETLAYER_RETAIN_*`).
 | Staff actions (`admin_audit`) | 3 years, the security record. It also holds each account deletion, to apply again after a restore, so it must outlive the oldest backup |
 | Sign-in sessions | 30 days after their last request (they end after 120 idle minutes) |
 | Failed jobs | 30 days |
-| People, organizations, memberships, identities, tokens, planes, feedback | while the account exists; a deleted account is emptied at once and its row goes 30 days later |
+| People, organizations, memberships, identities, tokens, planes, feedback, terms acceptances | while the account exists; a deleted account is emptied at once and its row goes 30 days later |
 | Billing records | in Stripe; their period is still to be decided |
 
 ## Error reports

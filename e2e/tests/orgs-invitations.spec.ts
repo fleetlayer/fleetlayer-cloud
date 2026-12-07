@@ -7,7 +7,7 @@
 // staff beta invitation, as the owner does here (sc-10757).
 import { type Browser, type Page, expect, test } from '@playwright/test'
 import { emailTo, emailsTo, linkTo } from './mail'
-import { expireInvitations } from './seed'
+import { acceptTerms, expireInvitations } from './seed'
 import { shot } from './shots'
 
 const owner = 'olive@e2e.test'
@@ -70,6 +70,7 @@ test('staff invite someone from the waitlist into the beta, and they join by the
   await page.getByRole('button', { name: 'Email me a sign-in link' }).click()
   await page.goto(linkTo(await emailTo(owner, 'Your Fleetlayer sign-in link'), '/auth/email/sign-in'))
   await page.getByRole('button', { name: 'Sign in' }).click()
+  await acceptTerms(page)
   await expect(page).toHaveURL(/\/olive$/)
 
   // Used once, the invitation's link is gone
@@ -130,6 +131,7 @@ test('someone without an account is invited, signs in by the emailed link, and a
   await invitee.getByRole('button', { name: 'Email me a sign-in link' }).click()
   await invitee.goto(linkTo(await emailTo(pat, 'Your Fleetlayer sign-in link'), '/auth/email/sign-in'))
   await invitee.getByRole('button', { name: 'Sign in' }).click()
+  await acceptTerms(invitee)
 
   const banner = invitee.getByRole('region', { name: 'Invitations' })
   await expect(banner).toContainText(`olive invited you to join ${org.name} as a member.`)

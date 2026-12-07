@@ -150,6 +150,8 @@ pub async fn me(
         },
         // What stops this person deleting their account (empty when nothing does).
         "delete_blocked": crate::auth::account_delete::why_not(user.id).await?,
+        // The terms to accept before using the app (null when none are set).
+        "terms": crate::auth::terms::for_me(user.id).await?,
     })))
 }
 

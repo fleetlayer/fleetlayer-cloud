@@ -1,6 +1,7 @@
 // Rows no screen makes, written straight to the database the e2e server uses (scripts/ci/e2e's DATABASE_URL): an
 // invitation or a sign-in link that has expired, an organization's billing state. Only for what a test can't reach
 // through the app; everything else goes through the pages, as a customer would.
+import type { Page } from '@playwright/test'
 import pg from 'pg'
 
 let client: pg.Client | undefined
@@ -40,4 +41,9 @@ export async function paymentFailing(slug: string) {
       "payment_failing_since = now() - interval '13 days' WHERE slug = $1",
     [slug],
   )
+}
+
+/** A new account accepts the terms (scripts/ci/e2e sets a version) on the page it lands on. */
+export async function acceptTerms(page: Page) {
+  await page.getByRole('button', { name: 'Accept and continue' }).click()
 }

@@ -42,6 +42,10 @@ export APP_ENV=local APP_BASE_PATH=$run APP_URL=http://127.0.0.1:$port SERVER_HO
 key=$(head -c 32 /dev/urandom | base64)
 export APP_KEY=base64:$key LOG_CHANNEL=stderr
 export FLEETLAYER_DEV_LOGIN=true FLEETLAYER_WAITLIST=true
+# Terms to accept (sc-10775): the development sign-in accepts them unless asked not to
+export FLEETLAYER_TERMS_VERSION=2026-12-07 FLEETLAYER_TERMS_URL=https://fleetlayer.test/terms \
+  FLEETLAYER_PRIVACY_URL=https://fleetlayer.test/privacy FLEETLAYER_DPA_URL=https://fleetlayer.test/dpa \
+  FLEETLAYER_TERMS_CHANGES_URL=https://fleetlayer.test/changelog
 # Emails go to the fake Postmark (a development-only setting: anywhere else the app won't start with it).
 export FLEETLAYER_POSTMARK_SERVER_TOKEN=e2e-postmark-token
 export FLEETLAYER_POSTMARK_API_URL=http://127.0.0.1:$fakes_port/postmark

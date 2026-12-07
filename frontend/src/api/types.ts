@@ -107,6 +107,20 @@ export type Me = {
   notifications: Notifications
   /** What stops this person deleting their account, one line each; empty when nothing does. */
   delete_blocked?: string[]
+  /** The terms to accept before using the app; null when none are set. */
+  terms?: Terms | null
+}
+
+/** The published terms, privacy policy and DPA, and whether the person accepted this version (sc-10775). */
+export type Terms = {
+  version: string
+  terms_url: string | null
+  privacy_url: string | null
+  dpa_url: string | null
+  changes_url: string | null
+  accepted: boolean
+  /** The newest earlier version they accepted: the terms changed since. */
+  accepted_before: string | null
 }
 
 /** An invitation to an organization, waiting for the signed-in person's answer. */

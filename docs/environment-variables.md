@@ -133,6 +133,18 @@ How long each kind of record is kept, in days. Each is also stated in the privac
 | `FLEETLAYER_RETAIN_SESSION_DAYS` | integer | `30` | Days after a sign-in session's last request before its row is deleted. Sessions end after `SESSION_LIFETIME` idle; Laravel collects them only on a share of requests. |
 | `FLEETLAYER_RETAIN_FAILED_JOB_DAYS` | integer | `30` | Days jobs that failed every retry are kept (their payloads can hold addresses). |
 
+## Terms
+
+The published texts and their version.
+
+| Variable | Type | Default | Description |
+| --- | --- | --- | --- |
+| `FLEETLAYER_TERMS_VERSION` | string |  | The version people accept: a date (`2026-12-07`) or another label that changes whenever any of the three texts does. Unset, nobody is asked. Set it with the three addresses. Example: `2026-12-07`. |
+| `FLEETLAYER_TERMS_URL` | string |  | The terms of service. Example: `https://fleetlayer.ai/terms`. |
+| `FLEETLAYER_PRIVACY_URL` | string |  | The privacy policy. Example: `https://fleetlayer.ai/privacy`. |
+| `FLEETLAYER_DPA_URL` | string |  | The data processing agreement. Example: `https://fleetlayer.ai/dpa`. |
+| `FLEETLAYER_TERMS_CHANGES_URL` | string |  | What changed since earlier versions, shown to someone who accepted one. Example: `https://fleetlayer.ai/changelog`. |
+
 ## Laravel Rust
 
 The framework reads these itself, under its own names.
