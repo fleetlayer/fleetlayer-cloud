@@ -22,6 +22,11 @@ pub enum Kind {
     },
     /// The trial is over and the organization has no plan.
     TrialEnded,
+    /// The plane's cell failed (the provisioner says `failed`): the team is alerted by the cells heartbeat. To its
+    /// admins, once per failure; can't be turned off.
+    PlaneFailed {
+        address: String,
+    },
     /// The organization lapsed (no plan, or a payment that kept failing): its hosted plane at `address` is suspended
     /// on `on` ("14 December 2026") unless it chooses a plan. To its admins; can't be turned off.
     PlaneLapsing {
@@ -103,6 +108,7 @@ impl Kind {
             Self::PaymentStopped => "payment_stopped",
             Self::TrialEnding { .. } => "trial_ending",
             Self::TrialEnded => "trial_ended",
+            Self::PlaneFailed { .. } => "plane_failed",
             Self::PlaneLapsing { .. } => "plane_lapsing",
             Self::PlaneSuspended { .. } => "plane_suspended",
             Self::PlaneDeletionSoon { .. } => "plane_deletion_soon",
@@ -272,6 +278,14 @@ pub fn render(kind: &Kind, about: &About<'_>) -> Rendered {
             ],
             ("Choose a plan".into(), billing),
         ),
+        Kind::PlaneFailed { address } => (
+            format!("{org}'s hosted plane has a problem"),
+            vec![
+                format!("{org}'s hosted plane at {address} failed on our side. Our team has been alerted and is looking into it."),
+                "You don't need to do anything. Write to support@fleetlayer.ai with any questions.".to_string(),
+            ],
+            (format!("Open {org}"), format!("{}/{}", about.app_url, about.org_slug)),
+        ),
         Kind::PlaneLapsing { address, on } => (
             format!("{org}'s hosted plane stops on {on}"),
             vec![
@@ -417,61 +431,7 @@ fn article(role: &str) -> String {
     }
 }
 
-/// Every template with sample data, for the staff preview page and the snapshot tests.
-#[must_use]
-pub fn samples() -> Vec<(&'static str, Kind)> {
-    vec![
-        ("Plan changed", Kind::PlanChanged { from: "Solo".into(), to: "Team".into() }),
-        ("Subscription ended", Kind::SubscriptionEnded),
-        ("Payment stopped", Kind::PaymentStopped),
-        ("Trial ending", Kind::TrialEnding { days: 3, ends: "21 December 2026".into() }),
-        ("Trial over", Kind::TrialEnded),
-        (
-            "Plane stops soon",
-            Kind::PlaneLapsing { address: "acme.fleetlayer.cloud".into(), on: "14 December 2026".into() },
-        ),
-        (
-            "Plane suspended",
-            Kind::PlaneSuspended {
-                address: "acme.fleetlayer.cloud".into(),
-                deleted_on: Some("13 January 2027".into()),
-            },
-        ),
-        (
-            "Plane deleted soon",
-            Kind::PlaneDeletionSoon { address: "acme.fleetlayer.cloud".into(), deleted_on: "13 January 2027".into() },
-        ),
-        ("Welcome", Kind::Welcome { name: "Ada".into() }),
-        ("Invitation", Kind::Invited { inviter: "Grace Hopper".into(), role: "member".into() }),
-        ("Added to an organization", Kind::AddedToOrg { role: "admin".into() }),
-        ("Removed from an organization", Kind::RemovedFromOrg),
-        (
-            "CLI signed in",
-            Kind::DeviceSignIn {
-                client: "fleetlayer CLI on ada-laptop".into(),
-                at: "1 December 2026, 09:41 UTC".into(),
-            },
-        ),
-        ("Personal token created", Kind::TokenCreated { name: "Claude Code".into() }),
-        ("Sign-in added", Kind::IdentityLinked { provider: "GitHub".into(), login: "ada".into() }),
-        (
-            "Billing owner changed by staff",
-            Kind::BillingOwnerChanged {
-                new_owner: "Grace Hopper".into(),
-                reason: "Ada left the company; the admins asked for Grace.".into(),
-            },
-        ),
-        (
-            "Waitlist confirmation",
-            Kind::WaitlistConfirm {
-                confirm_url: "https://app.fleetlayer.ai/waitlist/confirm?t=sample".into(),
-                leave_url: "https://app.fleetlayer.ai/waitlist/leave?t=sample".into(),
-            },
-        ),
-        ("Beta invitation", Kind::BetaInvite { join_url: "https://app.fleetlayer.ai/join/sample".into(), days: 14 }),
-        ("Sign-in link", Kind::SignInLink { url: "https://app.fleetlayer.ai/auth/email/sample".into(), minutes: 15 }),
-    ]
-}
+pub use super::samples::samples;
 
 #[cfg(test)]
 mod tests {

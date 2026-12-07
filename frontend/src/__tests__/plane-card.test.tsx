@@ -152,4 +152,16 @@ describe('the plane card', () => {
     expect(done.container.textContent).toContain('Its data is kept until 13 January 2027, then deleted.')
     expect(done.container.textContent).not.toContain('support@')
   })
+
+  it('says when something is wrong on our side, and a failed plane only once', () => {
+    const slow = render(<PlaneCard plane={{ ...plane('creating'), problem: 'slow' }} org="acme" />)
+    expect(slow.getByRole('status').textContent).toContain('taking longer than it should to start')
+    cleanup()
+    const lost = render(<PlaneCard plane={{ ...plane('ready'), problem: 'lost' }} org="acme" />)
+    expect(lost.getByRole('status').textContent).toContain('a problem on our side')
+    cleanup()
+    const failed = render(<PlaneCard plane={{ ...plane('failed'), problem: 'slow' }} org="acme" />)
+    expect(failed.queryByRole('status')).toBeNull()
+    expect(failed.container.textContent).toContain('Our team has been alerted')
+  })
 })

@@ -1,0 +1,60 @@
+//! Every email with sample data, for staff's preview page (/staff/emails) and the snapshot tests.
+
+use super::Kind;
+
+/// Every template with sample data, for the staff preview page and the snapshot tests.
+#[must_use]
+pub fn samples() -> Vec<(&'static str, Kind)> {
+    vec![
+        ("Plan changed", Kind::PlanChanged { from: "Solo".into(), to: "Team".into() }),
+        ("Subscription ended", Kind::SubscriptionEnded),
+        ("Payment stopped", Kind::PaymentStopped),
+        ("Trial ending", Kind::TrialEnding { days: 3, ends: "21 December 2026".into() }),
+        ("Trial over", Kind::TrialEnded),
+        (
+            "Plane stops soon",
+            Kind::PlaneLapsing { address: "acme.fleetlayer.cloud".into(), on: "14 December 2026".into() },
+        ),
+        (
+            "Plane suspended",
+            Kind::PlaneSuspended {
+                address: "acme.fleetlayer.cloud".into(),
+                deleted_on: Some("13 January 2027".into()),
+            },
+        ),
+        ("Plane failed", Kind::PlaneFailed { address: "acme.fleetlayer.cloud".into() }),
+        (
+            "Plane deleted soon",
+            Kind::PlaneDeletionSoon { address: "acme.fleetlayer.cloud".into(), deleted_on: "13 January 2027".into() },
+        ),
+        ("Welcome", Kind::Welcome { name: "Ada".into() }),
+        ("Invitation", Kind::Invited { inviter: "Grace Hopper".into(), role: "member".into() }),
+        ("Added to an organization", Kind::AddedToOrg { role: "admin".into() }),
+        ("Removed from an organization", Kind::RemovedFromOrg),
+        (
+            "CLI signed in",
+            Kind::DeviceSignIn {
+                client: "fleetlayer CLI on ada-laptop".into(),
+                at: "1 December 2026, 09:41 UTC".into(),
+            },
+        ),
+        ("Personal token created", Kind::TokenCreated { name: "Claude Code".into() }),
+        ("Sign-in added", Kind::IdentityLinked { provider: "GitHub".into(), login: "ada".into() }),
+        (
+            "Billing owner changed by staff",
+            Kind::BillingOwnerChanged {
+                new_owner: "Grace Hopper".into(),
+                reason: "Ada left the company; the admins asked for Grace.".into(),
+            },
+        ),
+        (
+            "Waitlist confirmation",
+            Kind::WaitlistConfirm {
+                confirm_url: "https://app.fleetlayer.ai/waitlist/confirm?t=sample".into(),
+                leave_url: "https://app.fleetlayer.ai/waitlist/leave?t=sample".into(),
+            },
+        ),
+        ("Beta invitation", Kind::BetaInvite { join_url: "https://app.fleetlayer.ai/join/sample".into(), days: 14 }),
+        ("Sign-in link", Kind::SignInLink { url: "https://app.fleetlayer.ai/auth/email/sample".into(), minutes: 15 }),
+    ]
+}

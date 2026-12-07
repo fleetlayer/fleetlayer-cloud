@@ -186,7 +186,9 @@ the `cells` job asks the provisioner for each `requested` plane (`POST /v1/cells
 for the same plane) and follows the others (`GET /v1/cells/{name}`), recording the state (`creating`, `ready`,
 `failed`, `suspended`) and the cell's address in the cluster (checked: the cell asked about, a bounded host and
 port). A cell lost while starting is asked for again; one lost after it ran is an alert, never made again, since a new
-cell would be a new, empty plane. Requests are signed with the app's Ed25519 key (`Fleetlayer-Signature:
+cell would be a new, empty plane. The card shows what's wrong on our side (`planes.problem`: `slow` past the time
+limits, `lost` for a running cell gone), and a cell that turns `failed` emails the organization's admins once
+(`PlaneFailed`); the job's heartbeat alerts the team either way. Requests are signed with the app's Ed25519 key (`Fleetlayer-Signature:
 keyid=…,t=…,n=…,sig=…` over the time, a nonce, the method, the host, the path and the body's SHA-256); the provisioner
 holds only the public key, refuses a time more than 300 seconds off and a nonce it has already seen. Unset, planes stay `requested`.
 

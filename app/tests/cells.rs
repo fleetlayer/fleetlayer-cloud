@@ -180,6 +180,19 @@ async fn problems_fail_the_heartbeat_and_a_lost_cell_is_asked_for_again(app: App
     );
     assert_eq!(state("broken").await?.0, "failed");
     assert_eq!(state("refused").await?.0, "requested");
+    // The card's problem line: slow while making or starting takes too long, lost once a running cell is gone
+    let problems: Vec<(String, Option<String>)> = db::query!("SELECT name, problem FROM planes ORDER BY name")
+        .select()
+        .await?
+        .iter()
+        .map(|r| Ok((r.try_get("name")?, r.try_get("problem")?)))
+        .collect::<laravel::Result<_>>()?;
+    let problem = |name: &str| problems.iter().find(|(n, _)| n == name).and_then(|(_, p)| p.clone());
+    assert_eq!(problem("slow").as_deref(), Some("slow"));
+    assert_eq!(problem("refused").as_deref(), Some("slow"));
+    assert_eq!(problem("gone").as_deref(), Some("lost"));
+    assert_eq!(problem("broken"), None, "failed says so itself");
+    assert_eq!(problem("lost"), None, "asked for again while it started");
     fake.assert_sent(|r| {
         r.method().as_str() == "POST" && String::from_utf8_lossy(r.body()).contains(r#""name":"lost""#)
     });
@@ -319,6 +332,47 @@ async fn the_cells_settings_are_read_from_the_whole_config(app: Application) -> 
     // panicked
     let config = laravel::config();
     assert!(config.section::<app::config::Config>().cells.url.is_none());
+    let _ = app;
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_failed_cell_tells_the_admins_once_and_a_slow_one_clears(app: Application) -> laravel::Result<()> {
+    plane("acme").await?;
+    let ada = laravel::model::create!(app::models::User {
+        pid: laravel::str::uuid7(),
+        name: "Ada",
+        email: "ada@example.com",
+        staff: false
+    })
+    .await?;
+    let acme = app::models::Organization::first_where(app::models::Organization::slug.eq("acme")).await?.unwrap();
+    fixtures::member(&acme, &ada, "admin").await?;
+    db::query!("UPDATE planes SET state = 'creating', updated_at = now() - interval '45 minutes'").update().await?;
+    let _fake = client::fake().with(
+        "provisioner.test:7701/v1/cells/acme",
+        client::sequence()
+            .push(json!({ "name": "acme", "state": "creating" }))
+            .push(json!({ "name": "acme", "state": "failed" }))
+            .push(json!({ "name": "acme", "state": "failed" })),
+    );
+    let p = provisioner();
+    let problem = async || -> laravel::Result<Option<String>> {
+        Ok(db::query!("SELECT problem FROM planes WHERE name = 'acme'").scalar::<Option<String>>().await?.flatten())
+    };
+    let told = async || -> laravel::Result<Option<i64>> {
+        db::query!("SELECT count(*) FROM emails WHERE kind = 'plane_failed' AND recipient = 'ada@example.com'")
+            .scalar()
+            .await
+    };
+    sync(&p).await?;
+    assert_eq!(problem().await?.as_deref(), Some("slow"));
+    assert_eq!(told().await?, Some(0));
+    sync(&p).await?;
+    assert_eq!(problem().await?, None, "failed: the card says so itself");
+    assert_eq!(told().await?, Some(1));
+    sync(&p).await?;
+    assert_eq!(told().await?, Some(1), "once per failure");
     let _ = app;
     Ok(())
 }
