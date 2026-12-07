@@ -44,6 +44,7 @@ use sha2::{Digest as _, Sha256};
 
 use crate::config::Cells;
 use crate::heartbeat;
+use crate::notify::{self, Kind, To};
 
 /// The signature's header.
 pub const SIGNATURE_HEADER: &str = "Fleetlayer-Signature";
@@ -362,8 +363,8 @@ pub fn summary(problems: &[String]) -> String {
 /// On a database error.
 pub async fn sync(provisioner: &Provisioner) -> laravel::Result<Vec<String>> {
     let rows = db::query!(
-        "SELECT id, pid::text AS pid, name, region, state, address, plane_id, waiting_for_owner, has_root, \
-           hooks_url, dashboard_url, \
+        "SELECT id, pid::text AS pid, organization_id, name, region, state, address, plane_id, waiting_for_owner, \
+           has_root, hooks_url, dashboard_url, problem, \
            extract(epoch FROM now() - updated_at)::bigint / 60 AS minutes \
          FROM planes WHERE deleted_at IS NULL ORDER BY id"
     )
@@ -378,6 +379,7 @@ pub async fn sync(provisioner: &Provisioner) -> laravel::Result<Vec<String>> {
             (row.try_get("plane_id")?, row.try_get("waiting_for_owner")?, row.try_get("has_root")?);
         let urls: (Option<String>, Option<String>) = (row.try_get("hooks_url")?, row.try_get("dashboard_url")?);
         let minutes: i64 = row.try_get::<Option<i64>>("minutes")?.unwrap_or(0);
+        let recorded: Option<String> = row.try_get("problem")?;
         let cell = if state == "requested" {
             // Recorded before the request goes, so the name stays held whatever happens to the answer; a plane
             // deleted or released meanwhile isn't asked for
@@ -395,7 +397,7 @@ pub async fn sync(provisioner: &Provisioner) -> laravel::Result<Vec<String>> {
                 // Lost while it started: ask again, which is safe for the same plane
                 Ok(None) if state == "creating" => provisioner.create(&name, &region, &pid).await.map(Some),
                 // Lost after it ran: a new cell would be a new, empty plane, so a person decides
-                Ok(None) => Err(laravel::Error::msg(format!("the provisioner has lost the cell (it was {state})"))),
+                Ok(None) => Err(laravel::Error::msg(format!("{LOST} (it was {state})"))),
                 other => other,
             }
         };
@@ -403,9 +405,15 @@ pub async fn sync(provisioner: &Provisioner) -> laravel::Result<Vec<String>> {
             Ok(Some(cell)) => cell,
             Ok(None) => continue,
             Err(e) => {
+                let lost = e.to_string().contains(LOST);
                 problems.push(format!("plane {name}: {e}"));
-                if state == "requested" && minutes >= REQUESTED_LIMIT_MINUTES {
+                let slow = state == "requested" && minutes >= REQUESTED_LIMIT_MINUTES;
+                if slow {
                     problems.push(format!("plane {name} has waited {minutes} minutes for its cell"));
+                }
+                // An unreachable provisioner says nothing new about the plane: what was recorded stays
+                if lost || slow {
+                    record_problem(id, recorded.as_deref(), Some(if lost { "lost" } else { "slow" })).await?;
                 }
                 continue;
             }
@@ -447,13 +455,32 @@ pub async fn sync(provisioner: &Provisioner) -> laravel::Result<Vec<String>> {
             .update()
             .await?;
             tracing::info!(plane = %pid, name, from = state, to = new_state, "plane's cell changed");
+            if cell.state == "failed" {
+                // Its admins hear once per failure; the heartbeat below alerts the team
+                let kind = Kind::PlaneFailed { address: format!("{name}.{}", crate::planes::DOMAIN) };
+                let key = format!("plane_failed:{id}:{}", laravel::now().timestamp().as_second());
+                notify::queue(&kind, To::Admins(row.try_get("organization_id")?), None, &key).await?;
+            }
         }
         let minutes = if cell.state == state { minutes } else { 0 };
+        let slow = cell.state == "creating" && minutes >= CREATING_LIMIT_MINUTES;
         if cell.state == "failed" {
             problems.push(format!("plane {name}'s cell failed"));
-        } else if cell.state == "creating" && minutes >= CREATING_LIMIT_MINUTES {
+        } else if slow {
             problems.push(format!("plane {name}'s cell has been starting for {minutes} minutes"));
         }
+        record_problem(id, recorded.as_deref(), slow.then_some("slow")).await?;
     }
     Ok(problems)
+}
+
+/// How a lost cell's problem starts: the plane ran, and the provisioner no longer has its cell.
+const LOST: &str = "the provisioner has lost the cell";
+
+/// Record plane `id`'s problem for its card, when it changed from `recorded`.
+async fn record_problem(id: i64, recorded: Option<&str>, problem: Option<&str>) -> laravel::Result<()> {
+    if recorded != problem {
+        db::query!("UPDATE planes SET problem = {problem} WHERE id = {id}").update().await?;
+    }
+    Ok(())
 }

@@ -148,7 +148,7 @@ pub(crate) async fn planes_json(org_id: i64, pid: Option<&str>, viewer: i64) -> 
         "SELECT p.pid::text AS id, p.name, p.region, p.state, p.plane_id, p.waiting_for_owner, p.has_root, \
            p.hooks_url, p.dashboard_url, c.name AS codes_by, c.id = {viewer} AS codes_yours, \
            to_char(p.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS created_at, \
-           p.unpaid_suspended_at IS NOT NULL AS unpaid, \
+           p.unpaid_suspended_at IS NOT NULL AS unpaid, p.problem, \
            to_char(p.purge_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS purge_at, \
            to_char((o.lapsed_at + make_interval(days => {suspend_days}::int)) AT TIME ZONE 'UTC', \
              'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS stops_at \
@@ -172,6 +172,8 @@ pub(crate) async fn planes_json(org_id: i64, pid: Option<&str>, viewer: i64) -> 
             "created_at": r.try_get::<String>("created_at")?,
             "hooks_url": r.try_get::<Option<String>>("hooks_url")?,
             "dashboard_url": r.try_get::<Option<String>>("dashboard_url")?,
+            // What the cells sync last saw wrong: `slow` or `lost` (`crate::cells::sync`); null when nothing is
+            "problem": r.try_get::<Option<String>>("problem")?,
             "setup": {
                 "plane_id": r.try_get::<Option<String>>("plane_id")?,
                 "waiting_for_owner": r.try_get::<bool>("waiting_for_owner")?,

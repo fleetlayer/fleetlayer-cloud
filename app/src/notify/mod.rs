@@ -9,6 +9,7 @@
 pub mod outbox;
 pub mod postmark;
 pub mod render;
+pub mod samples;
 
 pub use outbox::{DeliverEmails, To, queue};
 pub use render::{About, Kind, Preference, Rendered, render};

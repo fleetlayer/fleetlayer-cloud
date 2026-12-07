@@ -252,6 +252,9 @@ export interface Plane {
   }
   /** Its organization lapsed: when it stops (`stops_at`), or that it's stopped for payment and when its data is
    * deleted (`purge_at`). Absent or null otherwise. */
+  /** What's wrong on our side, as the last check saw it: `slow` (taking too long to start) or `lost` (its cell is
+   * gone). The team is alerted either way. */
+  problem?: 'slow' | 'lost' | null
   lapse?: { suspended: boolean; stops_at?: string; purge_at?: string | null } | null
 }
 

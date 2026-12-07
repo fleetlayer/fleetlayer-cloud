@@ -45,6 +45,26 @@ test.describe('the billing emails, as staff review them', () => {
     }
   })
 
+  // A plane that failed on our side, and staff handing the billing on (sc-10760): what happened and that support knows
+  test('a failed plane and a billing owner changed by staff say what happened', async ({ page }) => {
+    await page.goto('/staff/emails')
+    for (const e of [
+      { label: 'Plane failed', subject: "Acme's hosted plane has a problem", text: /team has been alerted/, name: 'email-plane-failed' },
+      {
+        label: 'Billing owner changed by staff',
+        subject: 'Grace Hopper is now the billing owner of Acme',
+        text: /support@fleetlayer\.ai/,
+        name: 'email-billing-owner-changed',
+      },
+    ]) {
+      const preview = page.locator('section.email-preview').filter({ has: page.getByText(e.label, { exact: true }) })
+      await expect(preview.getByText(`Subject: ${e.subject}`)).toBeVisible()
+      await expect(preview.getByText('can be turned off')).toHaveCount(0)
+      await expect(preview.frameLocator('iframe').getByText(e.text).first()).toBeVisible()
+      await shotOf(preview, e.name)
+    }
+  })
+
   // sc-10760: a sign-in linked to an account by its address tells the owner, in case it wasn't them
   test('a new sign-in linked to an account tells its owner', async ({ page }) => {
     await page.goto('/staff/emails')

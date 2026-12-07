@@ -20,13 +20,19 @@ const STATES: Record<PlaneState, { label: string; tone: Tone; text: string }> = 
   failed: {
     label: 'Failed',
     tone: 'removed',
-    text: 'It didn’t start. Write to support@fleetlayer.ai and we’ll look into it.',
+    text: 'It failed on our side. Our team has been alerted and is looking into it; write to support@fleetlayer.ai with any questions.',
   },
   suspended: {
     label: 'Stopped',
     tone: 'removed',
     text: 'It’s stopped, with its data kept. Write to support@fleetlayer.ai to start it again.',
   },
+}
+
+// Problems on our side that the cells sync noticed (it alerts the team too); a failed plane's own text says so already
+const PROBLEMS: Record<NonNullable<Plane['problem']>, string> = {
+  slow: 'It’s taking longer than it should to start. Our team has been alerted and is looking into it.',
+  lost: 'It isn’t answering because of a problem on our side. Our team has been alerted and is looking into it.',
 }
 
 export function PlaneCard({ plane, org, isAdmin = false }: { plane: Plane; org?: string; isAdmin?: boolean }) {
@@ -42,6 +48,10 @@ export function PlaneCard({ plane, org, isAdmin = false }: { plane: Plane; org?:
       <p className="mono plane-host">{plane.address}</p>
       {plane.lapse ? (
         <Lapse lapse={plane.lapse} org={org} />
+      ) : plane.problem && plane.state !== 'failed' ? (
+        <p className="notice" role="status">
+          {PROBLEMS[plane.problem]}
+        </p>
       ) : waiting ? (
         <SetUp plane={plane} org={org} isAdmin={isAdmin} />
       ) : (
