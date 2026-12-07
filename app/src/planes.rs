@@ -58,10 +58,12 @@ pub const MIN_NAME: usize = 3;
 pub const MAX_NAME: usize = 40;
 
 /// Names no plane can take: ours, and ones that would read as ours, or that mail clients and servers look up (a plane
-/// at `mta-sts` could set the domain's mail policy).
+/// at `mta-sts` could set the domain's mail policy). The provisioner keeps the same list (fleetlayer-cells'
+/// `RESERVED`, hosted ingress): a name added here goes there too.
 pub const RESERVED_NAMES: &[&str] = &[
     "abuse",
     "account",
+    "accounts",
     "admin",
     "api",
     "app",
@@ -71,9 +73,11 @@ pub const RESERVED_NAMES: &[&str] = &[
     "autodiscover",
     "billing",
     "bimi",
+    "blog",
     "cdn",
     "cloud",
     "console",
+    "control",
     // dash and hooks: the wildcard records *.dash and *.hooks make each name exist in DNS, so the plain wildcard no
     // longer covers dash.fleetlayer.cloud or hooks.fleetlayer.cloud (RFC 4592): a plane by either name would never resolve.
     "dash",
@@ -82,10 +86,12 @@ pub const RESERVED_NAMES: &[&str] = &[
     "dev",
     "dns",
     "docs",
+    "email",
     "fleetlayer",
     "ftp",
     "help",
     "hooks",
+    "hostmaster",
     "imap",
     "internal",
     "login",
@@ -103,6 +109,7 @@ pub const RESERVED_NAMES: &[&str] = &[
     "root",
     "security",
     "signin",
+    "signup",
     "smtp",
     "staff",
     "staging",
@@ -111,6 +118,7 @@ pub const RESERVED_NAMES: &[&str] = &[
     "support",
     "test",
     "webmail",
+    "webmaster",
     "www",
 ];
 
