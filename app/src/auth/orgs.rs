@@ -13,7 +13,6 @@ use crate::models::{Organization, User};
 pub fn routes(route: &mut Router) {
     route.post("/api/ui/orgs", create);
     route.get("/api/ui/orgs/{org}", show);
-    route.get("/api/ui/org-exists/{slug}", exists);
 }
 
 /// Organizations someone may create in a day.
@@ -117,12 +116,6 @@ pub async fn create_org(user: &User, slug: &str, name: &str) -> laravel::Result<
         return Err(laravel::abort_with(409, "that slug is taken"));
     }
     Ok(slug)
-}
-
-/// `GET /api/ui/org-exists/{slug}`: whether an organization has the slug, for the new-organization form.
-pub async fn exists(Params(slug): Params<String>) -> laravel::Result<Json<Value>> {
-    let found: Option<i64> = db::query!("SELECT id FROM organizations WHERE slug = {slug}").scalar().await?;
-    Ok(Json(json!({ "exists": found.is_some() })))
 }
 
 /// `GET /api/ui/orgs/{org}`: the organization's page for a member: its plan and standing (`crate::billing::summary`),

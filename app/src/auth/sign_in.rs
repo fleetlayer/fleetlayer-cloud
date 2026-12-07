@@ -188,14 +188,14 @@ pub async fn callback(
     };
 
     let mut admission = None;
-    if sign_ups.closed() && is_new_person(&sign_in.identity).await? {
+    if sign_ups.closed() && super::identities::is_new_person(&sign_in.identity).await? {
         // Claimed before the account is made, so one invitation makes one account
         admission = super::beta::claim(super::beta::admits(&sign_in.identity, &session).await?).await?;
         if admission.is_none() {
             return super::beta::to_waitlist(&sign_in.identity, &session).await;
         }
     }
-    let (user, created) = match user_for_sign_in(&sign_in.identity).await {
+    let (user, created) = match super::identities::user_for_sign_in(&sign_in.identity).await {
         Ok(found) => found,
         Err(e) => {
             super::beta::release(admission).await?;
@@ -407,57 +407,7 @@ impl SignUps {
     }
 }
 
-/// The user who owns this forge identity, if anyone.
-async fn identity_owner(id: &Identity) -> laravel::Result<Option<i64>> {
-    let (forge, site, forge_id) = (id.forge.as_str(), id.site.as_str(), id.id.as_str());
-    db::query!("SELECT user_id FROM identities WHERE forge = {forge} AND site = {site} AND forge_user_id = {forge_id}")
-        .scalar::<i64>()
-        .await
-}
-
-async fn user_by_email(id: &Identity) -> laravel::Result<Option<User>> {
-    for address in id.trusted_emails() {
-        if let Some(user) = User::query().filter(db::raw!("lower(email) = {address}")).first().await? {
-            return Ok(Some(user));
-        }
-    }
-    Ok(None)
-}
-
-/// Whether this sign-in would make a new account.
-async fn is_new_person(id: &Identity) -> laravel::Result<bool> {
-    Ok(identity_owner(id).await?.is_none() && user_by_email(id).await?.is_none())
-}
-
-/// The user a sign-in belongs to, and whether it was made just now.
-async fn user_for_sign_in(id: &Identity) -> laravel::Result<(User, bool)> {
-    if let Some(owner) = identity_owner(id).await? {
-        let user = User::find(owner).await?.ok_or_else(|| laravel::abort(404))?;
-        let (login, forge, site, forge_id) = (id.login.as_str(), id.forge.as_str(), id.site.as_str(), id.id.as_str());
-        db::query!(
-            "UPDATE identities SET login = {login}, updated_at = now() \
-             WHERE forge = {forge} AND site = {site} AND forge_user_id = {forge_id}"
-        )
-        .update()
-        .await?;
-        return Ok((user, false));
-    }
-    let (user, created) = match user_by_email(id).await? {
-        Some(u) => (u, false),
-        None => (new_user(id).await?, true),
-    };
-    let (user_id, forge, site, forge_id, login) =
-        (user.id, id.forge.as_str(), id.site.as_str(), id.id.as_str(), id.login.as_str());
-    db::query!(
-        "INSERT INTO identities (user_id, forge, site, forge_user_id, login, created_at, updated_at) \
-         VALUES ({user_id}, {forge}, {site}, {forge_id}, {login}, now(), now())"
-    )
-    .insert()
-    .await?;
-    Ok((user, created))
-}
-
-async fn new_user(id: &Identity) -> laravel::Result<User> {
+pub(super) async fn new_user(id: &Identity) -> laravel::Result<User> {
     // An account with no trusted address gets a placeholder unique to the forge account
     let email = id
         .trusted_emails()

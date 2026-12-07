@@ -41,6 +41,12 @@ pub enum Kind {
     TokenCreated {
         name: String,
     },
+    /// A sign-in with `provider` ("GitHub") as `login` was linked to the account because the provider vouched for one
+    /// of its addresses. Can't be turned off.
+    IdentityLinked {
+        provider: String,
+        login: String,
+    },
     /// Someone joined the waitlist: the link that confirms the address (double opt-in), and the one that takes them
     /// off it. To an address, not an account.
     WaitlistConfirm {
@@ -81,6 +87,7 @@ impl Kind {
             Self::RemovedFromOrg => "removed_from_org",
             Self::DeviceSignIn { .. } => "device_sign_in",
             Self::TokenCreated { .. } => "token_created",
+            Self::IdentityLinked { .. } => "identity_linked",
             Self::WaitlistConfirm { .. } => "waitlist_confirm",
             Self::BetaInvite { .. } => "beta_invite",
             Self::SignInLink { .. } => "sign_in_link",
@@ -282,6 +289,17 @@ pub fn render(kind: &Kind, about: &About<'_>) -> Rendered {
             ],
             ("Account".into(), format!("{}/account", about.app_url)),
         ),
+        Kind::IdentityLinked { provider, login } => (
+            format!("{provider} sign-in added to your Fleetlayer account"),
+            vec![
+                format!(
+                    "Signing in with {provider} as {login} now opens your Fleetlayer account, because {provider} \
+                     confirmed it holds your address."
+                ),
+                "If that wasn't you, email support@fleetlayer.ai and we'll remove it.".to_string(),
+            ],
+            ("Account".into(), format!("{}/account", about.app_url)),
+        ),
         Kind::WaitlistConfirm { confirm_url, leave_url } => (
             "Confirm your place on the Fleetlayer waitlist".to_string(),
             vec![
@@ -348,6 +366,7 @@ pub fn samples() -> Vec<(&'static str, Kind)> {
             },
         ),
         ("Personal token created", Kind::TokenCreated { name: "Claude Code".into() }),
+        ("Sign-in added", Kind::IdentityLinked { provider: "GitHub".into(), login: "ada".into() }),
         (
             "Waitlist confirmation",
             Kind::WaitlistConfirm {

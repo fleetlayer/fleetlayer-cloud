@@ -18,6 +18,26 @@ async function askForLink(page: Page, email: string) {
   await page.getByRole('button', { name: 'Email me a sign-in link' }).click()
 }
 
+// sc-10760: someone else's link, sent to trick a person into the sender's account, warns before it signs in
+test('a link opened in another browser than the one that asked for it warns first', async ({ page, request, browser }) => {
+  const grace = 'other-browser@e2e.test'
+  await account(request, grace)
+  await askForLink(page, grace)
+  const link = linkTo(await emailTo(grace, 'Your Fleetlayer sign-in link'), '/auth/email/sign-in')
+
+  const other = await browser.newContext({ baseURL: test.info().project.use.baseURL })
+  try {
+    const elsewhere = await other.newPage()
+    await elsewhere.goto(link)
+    await expect(elsewhere.getByRole('alert')).toContainText(
+      `This link was asked for in another browser. Only sign in if you asked for it, for ${grace}`,
+    )
+    await shot(elsewhere, 'email-sign-in-link-other-browser')
+  } finally {
+    await other.close()
+  }
+})
+
 test('someone with an account signs in with a link by email, once', async ({ page, request }) => {
   const ada = 'ada@e2e.test'
   await account(request, ada)
@@ -37,6 +57,8 @@ test('someone with an account signs in with a link by email, once', async ({ pag
   await page.goto(link)
   await expect(page.getByRole('heading', { name: 'Sign in to Fleetlayer' })).toBeVisible()
   await expect(page.getByText(`Sign in as ${ada}.`)).toBeVisible()
+  // This browser asked for it, so no warning
+  await expect(page.getByText('asked for in another browser')).toHaveCount(0)
   await shot(page, 'email-sign-in-link')
   const signedOut = await page.request.get('/api/ui/me', { headers: { accept: 'application/json' } })
   expect(signedOut.status()).toBe(401)
