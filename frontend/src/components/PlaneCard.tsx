@@ -37,7 +37,7 @@ const PROBLEMS: Record<NonNullable<Plane['problem']>, string> = {
 }
 
 // A kept name on a server where hosted planes start (sc-10922): the cells sync asks for it within a minute
-const STARTING_SOON = 'Yours starts at this address within a few minutes.'
+const STARTING = 'We’re starting it now. This page updates when it’s running.'
 
 export function PlaneCard({
   plane,
@@ -52,7 +52,7 @@ export function PlaneCard({
   open?: boolean
 }) {
   const s = STATES[plane.state]
-  const text = plane.state === 'requested' && open ? STARTING_SOON : s.text
+  const text = plane.state === 'requested' && open ? STARTING : s.text
   const setUp = plane.setup?.plane_id != null || plane.setup?.has_root
   const waiting = plane.state === 'ready' && !setUp && plane.setup?.waiting_for_owner
   return (

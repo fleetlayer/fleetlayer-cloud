@@ -290,7 +290,7 @@ export interface Planes {
   can_create: boolean
   /** An admin said the organization runs its own plane: the app stops offering a hosted one. */
   self_hosted: boolean
-  /** Hosted planes start on this server (a provisioner is set): a kept name starts within minutes. */
+  /** Hosted planes start on this server (a provisioner is set): a kept name is asked for at the next sync. */
   hosted_open: boolean
   domain: string
   regions: { key: string; label: string }[]

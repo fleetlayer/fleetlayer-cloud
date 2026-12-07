@@ -203,7 +203,7 @@ function HostedForm({ org, planes }: { org: string; planes: Planes }) {
       )}
       <div className="notice">
         {planes.hosted_open
-          ? 'This keeps the name for your organization, and your plane starts at that address within a few minutes.'
+          ? 'This keeps the name for your organization, and we start your plane at that address.'
           : 'Hosted planes aren’t running yet. This keeps the name for your organization, and your plane starts at that address when they open.'}
       </div>
       {create.error != null && (

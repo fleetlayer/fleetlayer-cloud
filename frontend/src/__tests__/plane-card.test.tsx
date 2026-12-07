@@ -44,12 +44,12 @@ describe('the plane card', () => {
     }
   })
 
-  it('says a kept name starts soon only where hosted planes start (sc-10922)', () => {
+  it('says a kept name is being started only where hosted planes start (sc-10922)', () => {
     const closed = render(<PlaneCard plane={plane('requested')} />)
     expect(closed.container.textContent).toContain('Hosted planes aren’t running yet.')
     cleanup()
     const open = render(<PlaneCard plane={plane('requested')} open />)
-    expect(open.container.textContent).toContain('Yours starts at this address within a few minutes.')
+    expect(open.container.textContent).toContain('We’re starting it now. This page updates when it’s running.')
     expect(open.container.textContent).not.toContain('aren’t running yet')
   })
 

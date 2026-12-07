@@ -416,7 +416,7 @@ async fn an_admin_gets_a_setup_code_for_a_running_plane_until_its_set_up(app: Ap
             .acting_as(who)
             .header("sec-fetch-site", "same-origin")
     };
-    // With a provisioner, hosted planes are open: the page says a kept name starts within minutes (sc-10922)
+    // With a provisioner, hosted planes are open: the page says a kept name is being started (sc-10922)
     app.get("/api/ui/orgs/acme/planes").acting_as(&ada).await.assert_ok().assert_json_path("hosted_open", true);
 
     // Not running yet
