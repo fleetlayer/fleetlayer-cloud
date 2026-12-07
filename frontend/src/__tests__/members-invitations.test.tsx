@@ -1,17 +1,22 @@
-import { describe, expect, it, vi } from 'vitest'
-import { fireEvent, render, within } from '@testing-library/react'
-import type { Invitation } from '../api/types'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { cleanup, fireEvent, render, within } from '@testing-library/react'
+import type { Invitation, Member } from '../api/types'
 
 const resend = vi.fn()
+const leave = vi.fn()
+vi.mock('@tanstack/react-router', () => ({ useNavigate: () => vi.fn() }))
 const idle = { mutate: vi.fn(), isPending: false, error: null, variables: undefined }
 vi.mock('../api/hooks', () => ({
   useInvite: () => idle,
+  useLeaveOrg: () => ({ ...idle, mutate: leave }),
   useRemoveMember: () => idle,
   useSetBillingOwner: () => idle,
   useUpdateMember: () => idle,
   useWithdrawInvitation: () => idle,
   useResendInvitation: () => ({ ...idle, mutate: resend }),
 }))
+
+afterEach(cleanup)
 
 const { Members } = await import('../components/Members')
 
@@ -57,5 +62,46 @@ describe('pending invitations on the members list', () => {
   it('shows members no buttons', () => {
     const { container } = render(<Members org="acme" members={[]} invitations={invitations} isAdmin={false} />)
     expect(within(container).queryByText('Resend')).toBeNull()
+  })
+})
+
+const person = (id: string, over: Partial<Member>): Member => ({
+  id,
+  name: id,
+  email: null,
+  avatar_url: null,
+  login: id,
+  identities: [],
+  role: 'member',
+  source: 'invite',
+  since: '2026-12-01T09:00:00Z',
+  ...over,
+})
+
+describe('the billing owner and leaving (sc-10760)', () => {
+  it('only the billing owner hands the billing on, and they cannot leave', () => {
+    const members = [
+      person('grace', { role: 'admin', billing_owner: true, you: true }),
+      person('ada', { role: 'admin' }),
+    ]
+    const { getByRole, queryByRole } = render(<Members org="acme" members={members} invitations={[]} isAdmin />)
+    expect(getByRole('button', { name: 'Make billing owner' })).toBeTruthy()
+    expect(queryByRole('button', { name: 'Leave' })).toBeNull()
+  })
+
+  it('an admin who is not the owner cannot hand it on or change the owner, and leaves after confirming', () => {
+    const members = [
+      person('grace', { role: 'admin', billing_owner: true }),
+      person('ada', { role: 'admin', you: true }),
+    ]
+    const { getByRole, queryByRole, queryByLabelText } = render(
+      <Members org="acme" members={members} invitations={[]} isAdmin />,
+    )
+    expect(queryByRole('button', { name: 'Make billing owner' })).toBeNull()
+    expect(queryByLabelText('Role for grace')).toBeNull()
+    expect(queryByLabelText('Role for ada')).toBeTruthy()
+    fireEvent.click(getByRole('button', { name: 'Leave' }))
+    fireEvent.click(getByRole('button', { name: 'Leave' }))
+    expect(leave).toHaveBeenCalledOnce()
   })
 })

@@ -25,6 +25,8 @@ export type Member = {
   since: string
   /** The member who looks after the bill. */
   billing_owner?: boolean
+  /** The member is the person looking. */
+  you?: boolean
 }
 
 /** A pending invitation, for its organization's admins. It lasts 7 days from when it was last sent. */

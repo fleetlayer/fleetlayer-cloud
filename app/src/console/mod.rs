@@ -6,6 +6,7 @@ use laravel::schedule::{self, Schedule};
 
 // The heartbeat every scheduled task pushes to (`crate::heartbeat`).
 pub use crate::heartbeat;
+pub mod billing_owner;
 pub mod staff;
 
 #[schedule::tasks]

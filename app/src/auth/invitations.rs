@@ -133,29 +133,6 @@ pub(super) fn uuid(s: &str) -> laravel::Result<String> {
     laravel::str::Uuid::parse_str(s).map(|u| u.to_string()).map_err(|_| laravel::abort(404))
 }
 
-/// An organization's members, admins first then by name, with their GitHub logins (a Google identity's login is its
-/// address, so it's left out), and which one is the billing owner; emails only for its admins.
-///
-/// # Errors
-/// On a database error.
-pub async fn members_json(org_id: i64, with_emails: bool) -> laravel::Result<Vec<Value>> {
-    let owner = super::billing_owner::of(org_id).await?;
-    let rows = db::query!(
-        "SELECT json_build_object('id', u.pid, 'name', u.name, 'billing_owner', u.id = {owner}, \
-           'email', CASE WHEN {with_emails} THEN u.email END, 'avatar_url', u.avatar_url, \
-           'login', (SELECT login FROM identities WHERE user_id = u.id AND forge = 'github' ORDER BY id LIMIT 1), \
-           'identities', COALESCE((SELECT json_agg(json_build_object('forge', forge, 'login', login) ORDER BY id) \
-              FROM identities WHERE user_id = u.id AND forge = 'github'), '[]'::json), \
-           'role', m.role, 'source', m.source, \
-           'since', to_char(m.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'))::text AS j \
-         FROM memberships m JOIN users u ON u.id = m.user_id WHERE m.organization_id = {org_id} \
-         ORDER BY CASE m.role WHEN 'admin' THEN 0 WHEN 'member' THEN 1 ELSE 2 END, u.name"
-    )
-    .select()
-    .await?;
-    rows.iter().map(|r| json_of(&r.try_get::<String>("j")?)).collect()
-}
-
 /// `GET /api/ui/orgs/{org}/members`: its members, and its pending invitations for its admins.
 pub async fn members(
     Authenticated(user): Authenticated<User>,
@@ -164,7 +141,9 @@ pub async fn members(
     let (org_id, _, role) = org_role(&user, &org).await?;
     let admin = role == Role::Admin;
     let invitations = if admin { super::invitation_admin::pending(org_id).await? } else { Vec::new() };
-    Ok(Json(json!({ "members": members_json(org_id, admin).await?, "invitations": invitations })))
+    Ok(Json(
+        json!({ "members": super::memberships::members_json(org_id, admin, user.id).await?, "invitations": invitations }),
+    ))
 }
 
 /// The pending, unexpired invitations for a person: recorded for them, or (when it names no account) to their verified
@@ -479,7 +458,7 @@ async fn managed(user: &User, org: &str, pid: &str) -> laravel::Result<(i64, i64
 /// Someone who stops being an admin loses the pending invitations they sent; someone removed, those sent to them.
 /// The admin memberships are locked first, so two admins demoting or removing each other at once can't both succeed.
 /// `false` when it would leave no admin.
-async fn change_member(org_id: i64, member: i64, role: Option<Role>) -> laravel::Result<bool> {
+pub(super) async fn change_member(org_id: i64, member: i64, role: Option<Role>) -> laravel::Result<bool> {
     db::transaction(async |tx| {
         let admins = db::query!(
             tx,
@@ -540,10 +519,17 @@ pub async fn update_member(
 ) -> laravel::Result<Json<Value>> {
     let role = Role::parse(&p.role).ok_or_else(|| laravel::abort_with(422, "role is admin, member or read"))?;
     let (org_id, member) = managed(&user, &org, &id).await?;
+    // The billing owner's role is theirs to change until they hand the billing on (sc-10760)
+    if member != user.id && super::billing_owner::named(org_id).await? == Some(member) {
+        return Err(laravel::abort_with(
+            422,
+            "the billing owner hands the billing on before anyone changes their role",
+        ));
+    }
     if !change_member(org_id, member, Some(role)).await? {
         return Err(laravel::abort_with(422, "the organization needs another admin first"));
     }
-    Ok(Json(json!({ "members": members_json(org_id, true).await? })))
+    Ok(Json(json!({ "members": super::memberships::members_json(org_id, true, user.id).await? })))
 }
 
 /// `DELETE /api/ui/orgs/{org}/members/{id}` (admins): remove a member, who's told unless they removed themselves.
@@ -562,7 +548,7 @@ pub async fn remove_member(
     if member != user.id {
         MembershipChanged::now(org_id, member, None).dispatch().await?;
     }
-    Ok(Json(json!({ "members": members_json(org_id, true).await? })))
+    Ok(Json(json!({ "members": super::memberships::members_json(org_id, true, user.id).await? })))
 }
 
 #[cfg(test)]

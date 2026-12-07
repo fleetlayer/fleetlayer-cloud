@@ -12,16 +12,32 @@ use crate::auth::memberships::MembershipChanged;
 use crate::billing::stripe::{self, Method};
 use crate::models::{Organization, User};
 
-fn refuse(message: impl Into<String>) -> laravel::Error {
+pub(super) fn refuse(message: impl Into<String>) -> laravel::Error {
     laravel::Error::msg(message.into())
 }
 
-async fn organization(slug: &str) -> laravel::Result<Organization> {
+pub(super) async fn organization(slug: &str) -> laravel::Result<Organization> {
     Organization::query()
         .filter(Organization::slug.eq(slug))
         .first()
         .await?
         .ok_or_else(|| refuse(format!("no organization {slug}")))
+}
+
+/// The user with this email address or forge login (`octocat` or `@octocat`).
+pub(super) async fn user_by(who: &str) -> laravel::Result<User> {
+    let login = who.trim_start_matches('@').to_lowercase();
+    let email = who.to_lowercase();
+    let user: Option<Option<i64>> = db::query!(
+        "SELECT COALESCE((SELECT user_id FROM identities WHERE lower(login) = {login} ORDER BY id LIMIT 1), \
+           (SELECT id FROM users WHERE lower(email) = {email} LIMIT 1))"
+    )
+    .scalar()
+    .await?;
+    match user.flatten() {
+        Some(id) => User::find_or_fail(id).await,
+        None => Err(refuse(format!("no user with the email or forge login {who}"))),
+    }
 }
 
 /// The configured Stripe key, or why there's none.
@@ -133,18 +149,7 @@ impl OrgAddMember {
     async fn handle(self, console: &mut Console) -> laravel::Result<()> {
         let role = Role::parse(&self.role).ok_or_else(|| refuse("role must be admin, member or read"))?;
         let org = organization(&self.org).await?;
-        let login = self.user.trim_start_matches('@').to_lowercase();
-        let email = self.user.to_lowercase();
-        let user: Option<Option<i64>> = db::query!(
-            "SELECT COALESCE((SELECT user_id FROM identities WHERE lower(login) = {login} ORDER BY id LIMIT 1), \
-               (SELECT id FROM users WHERE lower(email) = {email} LIMIT 1))"
-        )
-        .scalar()
-        .await?;
-        let user = match user.flatten() {
-            Some(id) => User::find_or_fail(id).await?,
-            None => return Err(refuse(format!("no user with the email or forge login {}", self.user))),
-        };
+        let user = user_by(&self.user).await?;
         let (org_id, user_id, role_name) = (org.id, user.id, role.as_str());
         let added: Option<i64> = db::query!(
             "INSERT INTO memberships (organization_id, user_id, role, source, created_at, updated_at) \

@@ -168,7 +168,16 @@ export function useRemoveMember(org: string) {
   })
 }
 
-/** Hand the billing owner's role to another member (admins and the billing owner). */
+/** Leave the organization (not its billing owner or last admin). */
+export function useLeaveOrg(org: string) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: () => post(`${orgPath(org)}/leave`, {}),
+    onSuccess: () => qc.invalidateQueries({ queryKey: keys.me }),
+  })
+}
+
+/** Hand the billing owner's role to another member (the billing owner). */
 export function useSetBillingOwner(org: string) {
   const qc = useQueryClient()
   return useMutation({

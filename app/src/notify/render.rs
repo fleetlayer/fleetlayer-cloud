@@ -63,6 +63,12 @@ pub enum Kind {
         provider: String,
         login: String,
     },
+    /// Staff made `new_owner` the organization's billing owner, after checking with its admins, for `reason`: to the
+    /// one it was taken from. Can't be turned off.
+    BillingOwnerChanged {
+        new_owner: String,
+        reason: String,
+    },
     /// Someone joined the waitlist: the link that confirms the address (double opt-in), and the one that takes them
     /// off it. To an address, not an account.
     WaitlistConfirm {
@@ -107,6 +113,7 @@ impl Kind {
             Self::DeviceSignIn { .. } => "device_sign_in",
             Self::TokenCreated { .. } => "token_created",
             Self::IdentityLinked { .. } => "identity_linked",
+            Self::BillingOwnerChanged { .. } => "billing_owner_changed",
             Self::WaitlistConfirm { .. } => "waitlist_confirm",
             Self::BetaInvite { .. } => "beta_invite",
             Self::SignInLink { .. } => "sign_in_link",
@@ -349,6 +356,17 @@ pub fn render(kind: &Kind, about: &About<'_>) -> Rendered {
             ],
             ("Account".into(), format!("{}/account", about.app_url)),
         ),
+        Kind::BillingOwnerChanged { new_owner, reason } => (
+            format!("{new_owner} is now the billing owner of {org}"),
+            vec![
+                format!(
+                    "Fleetlayer support made {new_owner} the billing owner of {org} on Fleetlayer, after checking with \
+                     its admins. The reason given: {reason}"
+                ),
+                "If you didn't expect this, email support@fleetlayer.ai.".to_string(),
+            ],
+            (format!("Open {org}"), format!("{}/{}", about.app_url, about.org_slug)),
+        ),
         Kind::WaitlistConfirm { confirm_url, leave_url } => (
             "Confirm your place on the Fleetlayer waitlist".to_string(),
             vec![
@@ -436,6 +454,13 @@ pub fn samples() -> Vec<(&'static str, Kind)> {
         ),
         ("Personal token created", Kind::TokenCreated { name: "Claude Code".into() }),
         ("Sign-in added", Kind::IdentityLinked { provider: "GitHub".into(), login: "ada".into() }),
+        (
+            "Billing owner changed by staff",
+            Kind::BillingOwnerChanged {
+                new_owner: "Grace Hopper".into(),
+                reason: "Ada left the company; the admins asked for Grace.".into(),
+            },
+        ),
         (
             "Waitlist confirmation",
             Kind::WaitlistConfirm {

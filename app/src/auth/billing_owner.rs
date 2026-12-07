@@ -2,9 +2,11 @@
 //! payment methods, invoices, the billing email) whatever their role, and billing emails go to them unless the
 //! organization set a billing email. Admins also manage billing, as before.
 //!
-//! The organization's creator starts as its billing owner. An admin or the billing owner hands the role to another
-//! member (`PUT /api/ui/orgs/{org}/billing-owner`). A named billing owner can't be removed, or leave, until someone
-//! else has it, so an organization always has someone answerable for its bill. With nobody named (the owner's account
+//! The organization's creator starts as its billing owner. Only the billing owner hands the role to another member
+//! (`PUT /api/ui/orgs/{org}/billing-owner`); when they can't (they've gone quiet, left the company), staff hand it on
+//! after checking with the admins (`org:set-billing-owner`, written to `admin_audit`, and the old owner is emailed).
+//! A named billing owner can't be removed, demoted by someone else, or leave, until someone else has it, so an
+//! organization always has someone answerable for its bill (sc-10760). With nobody named (the owner's account
 //! went, or an organization from before the role), its first admin is the billing owner.
 //!
 //! Hosted Fleetlayer's later rules hang on this role: the billing owner can stop future charges with their login
@@ -74,15 +76,15 @@ pub struct OwnerInput {
     member: String,
 }
 
-/// `PUT /api/ui/orgs/{org}/billing-owner` (admins and the billing owner): hand the role to another member.
+/// `PUT /api/ui/orgs/{org}/billing-owner` (the billing owner): hand the role to another member.
 pub async fn update(
     Authenticated(user): Authenticated<User>,
     Params(org): Params<String>,
     Valid(p): Valid<OwnerInput>,
 ) -> laravel::Result<Json<Value>> {
     let (org_id, _, role) = super::invitations::org_role(&user, &org).await?;
-    if !may_manage(user.id, Some(role), org_id).await? {
-        return Err(laravel::abort_with(403, "only admins and the billing owner can change the billing owner"));
+    if of(org_id).await? != Some(user.id) {
+        return Err(laravel::abort_with(403, "only the billing owner hands the billing on"));
     }
     let pid = laravel::str::Uuid::parse_str(&p.member).map(|u| u.to_string()).map_err(|_| laravel::abort(404))?;
     let member: Option<i64> = db::query!(
@@ -95,5 +97,5 @@ pub async fn update(
     db::query!("UPDATE organizations SET billing_owner_id = {member}, updated_at = now() WHERE id = {org_id}")
         .update()
         .await?;
-    Ok(Json(json!({ "members": super::invitations::members_json(org_id, role == Role::Admin).await? })))
+    Ok(Json(json!({ "members": super::memberships::members_json(org_id, role == Role::Admin, user.id).await? })))
 }
