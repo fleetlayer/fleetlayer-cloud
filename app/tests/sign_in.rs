@@ -80,6 +80,36 @@ async fn an_existing_account_is_found_by_a_verified_email(app: Application) -> l
     app.get("/auth/github/callback").await.assert_redirect_to("/");
     assert_eq!(User::query().count().await?, 1, "no second account");
     assert_eq!(identities_of(existing.id).await?, 1, "the GitHub account is linked to it");
+    // Its owner hears, once (sc-10760)
+    let eid = existing.id;
+    let emails: Vec<String> = db::query!("SELECT kind FROM emails WHERE user_id = {eid}").select_as().await?;
+    assert_eq!(emails, ["identity_linked"]);
+    app.get("/auth/github/callback").await.assert_redirect_to("/");
+    let emails: Vec<String> = db::query!("SELECT kind FROM emails WHERE user_id = {eid}").select_as().await?;
+    assert_eq!(emails.len(), 1, "signing in again links nothing new");
+    Ok(())
+}
+
+/// sc-10760: a staff account links its first sign-in by address (`user:create` makes it with none), and no other.
+#[laravel::test]
+async fn a_staff_account_is_linked_by_its_address_only_once(app: Application) -> laravel::Result<()> {
+    let _github = github();
+    let staff =
+        create!(User { pid: laravel::str::uuid7(), name: "Ada", email: "ada@example.com", staff: true }).await?;
+    {
+        let _social = social::fake().with(Provider::GITHUB, ada());
+        app.get("/auth/github/callback").await.assert_redirect_to("/");
+    }
+    assert_eq!(identities_of(staff.id).await?, 1, "its first sign-in is linked");
+
+    // Another GitHub account vouching for the same address isn't
+    let _social = social::fake().with(
+        Provider::GITHUB,
+        social::User::fake("gh-2").name("Mallory").raw(json!({ "login": "mallory" })).verified_email("ada@example.com"),
+    );
+    app.get("/auth/github/callback").await.assert_status(403);
+    assert_eq!(identities_of(staff.id).await?, 1);
+    assert_eq!(User::query().count().await?, 1, "no second account either");
     Ok(())
 }
 

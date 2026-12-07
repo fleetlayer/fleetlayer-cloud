@@ -36,6 +36,16 @@ test.describe('the billing emails, as staff review them', () => {
       await shotOf(preview, e.name)
     }
   })
+
+  // sc-10760: a sign-in linked to an account by its address tells the owner, in case it wasn't them
+  test('a new sign-in linked to an account tells its owner', async ({ page }) => {
+    await page.goto('/staff/emails')
+    const preview = page.locator('section.email-preview').filter({ has: page.getByText('Sign-in added', { exact: true }) })
+    await expect(preview.getByText('Subject: GitHub sign-in added to your Fleetlayer account')).toBeVisible()
+    await expect(preview.getByText('can be turned off')).toHaveCount(0)
+    await expect(preview.frameLocator('iframe').getByText(/support@fleetlayer\.ai/)).toBeVisible()
+    await shotOf(preview, 'email-identity-linked')
+  })
 })
 
 test.describe('inviting someone who is already in the organization', () => {

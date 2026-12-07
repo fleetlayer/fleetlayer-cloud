@@ -152,6 +152,11 @@ pub async fn request_link(
             .scalar()
             .await?
             .ok_or_else(|| laravel::Error::msg("no email login id"))?;
+            // This browser asked for it: its link page needn't warn (sc-10760)
+            let mut asked: Vec<i64> = session.get(ASKED_KEY).unwrap_or_default();
+            asked.push(id);
+            let keep = asked.len().saturating_sub(10);
+            session.put(ASKED_KEY, asked.split_off(keep));
             let base = laravel::config().section::<HostUrls>().app_url().to_string();
             let kind = Kind::SignInLink { url: format!("{base}/auth/email/sign-in?t={token}"), minutes: LINK_MINUTES };
             notify::queue(&kind, To::Address(email.clone()), None, &format!("sign_in_link:{id}")).await?;
@@ -194,12 +199,18 @@ fn sign_in_again(
     )
 }
 
-/// The link `token` names, when it can still be used: its address.
-async fn live_link(token: &str) -> laravel::Result<Option<String>> {
+/// The session key listing the links this browser asked for (the newest ten), by ID.
+const ASKED_KEY: &str = "email_login.asked";
+
+/// The link `token` names, when it can still be used: its ID and address.
+async fn live_link(token: &str) -> laravel::Result<Option<(i64, String)>> {
     let hash = token_hash(token.trim());
-    db::query!("SELECT email FROM email_logins WHERE token_hash = {hash} AND used_at IS NULL AND expires_at > now()")
-        .scalar()
-        .await
+    let row = db::query!(
+        "SELECT id, email FROM email_logins WHERE token_hash = {hash} AND used_at IS NULL AND expires_at > now()"
+    )
+    .select_one()
+    .await?;
+    row.map(|r| Ok((r.try_get("id")?, r.try_get("email")?))).transpose()
 }
 
 fn expired() -> laravel::http::Response {
@@ -224,17 +235,29 @@ pub struct UseInput {
     t: Option<String>,
 }
 
-/// `GET /auth/email/sign-in?t=…`: the button that signs in.
+/// `GET /auth/email/sign-in?t=…`: the button that signs in. Opened in another browser than the one that asked for the
+/// link (a phone's mail app, or someone else's link sent to trick them into their account), it warns first
+/// (sc-10760).
 pub async fn link_page(Query(q): Query<LinkQuery>, session: Session) -> laravel::Result<laravel::http::Response> {
     let token = q.t.unwrap_or_default();
     if token.is_empty() || token.len() > 100 {
         return Ok(expired());
     }
-    let Some(email) = live_link(&token).await? else { return Ok(expired()) };
+    let Some((id, email)) = live_link(&token).await? else { return Ok(expired()) };
+    let asked_here = session.get::<Vec<i64>>(ASKED_KEY).unwrap_or_default().contains(&id);
+    let warning = if asked_here {
+        String::new()
+    } else {
+        format!(
+            "<p class=\"error\" role=\"alert\">This link was asked for in another browser. Only sign in if you asked for it, for \
+             {}: someone may have sent you a link to their own account.</p>",
+            escape(&email)
+        )
+    };
     Ok(html_page(
         "Sign in to Fleetlayer",
         &format!(
-            "<h1>Sign in to Fleetlayer</h1><p>Sign in as {}.</p><form method=\"post\" action=\"/auth/email/sign-in\">\
+            "<h1>Sign in to Fleetlayer</h1><p>Sign in as {}.</p>{warning}<form method=\"post\" action=\"/auth/email/sign-in\">\
              <input type=\"hidden\" name=\"t\" value=\"{}\"><input type=\"hidden\" name=\"_token\" value=\"{}\">\
              <button type=\"submit\" class=\"btn\">Sign in</button></form>",
             escape(&email),

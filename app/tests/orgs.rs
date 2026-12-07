@@ -36,7 +36,7 @@ async fn the_creator_is_the_admin_and_creations_are_limited(app: Application) ->
 }
 
 /// An organization's page: its projects with their newest build, usage, members, and for admins the billing email and
-/// invitations; a 404 for anyone outside it. `org-exists` says whether a slug is taken.
+/// invitations; a 404 for anyone outside it.
 #[laravel::test]
 async fn members_see_the_organizations_page(app: Application) -> laravel::Result<()> {
     use app::testing::fixtures;
@@ -61,7 +61,7 @@ async fn members_see_the_organizations_page(app: Application) -> laravel::Result
     as_member.assert_ok().assert_json_path("role", "member").assert_json_path("billing_email", json!(null));
     app.get("/api/ui/orgs/acme").acting_as(&eve).await.assert_status(404);
 
-    app.get("/api/ui/org-exists/acme").acting_as(&eve).await.assert_ok().assert_json_path("exists", true);
-    app.get("/api/ui/org-exists/nobody").acting_as(&eve).await.assert_ok().assert_json_path("exists", false);
+    // No route says whether a slug is taken (sc-10760): creating one answers 409 instead
+    app.get("/api/ui/org-exists/acme").acting_as(&eve).await.assert_status(404);
     Ok(())
 }
