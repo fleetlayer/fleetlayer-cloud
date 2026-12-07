@@ -90,3 +90,9 @@ Run in a web pod (`fleetlayer-cloud <command>`), each safe to run again (`app/sr
   Stripe subscription.
 - `org:delete --org <slug>`: an organization with no subscription or invoices.
 - `stripe:setup`: the Stripe products, each plan's monthly price and the portal, once Stripe is configured.
+
+## Runbooks
+
+- [Incidents](runbooks/incidents.md): what counts, who leads, containing it, telling customers.
+- [Support access](runbooks/support-access.md): what staff and agents may see, and when.
+- [Deleting customers' data](runbooks/data-deletion.md): what a customer can delete, and the steps.
