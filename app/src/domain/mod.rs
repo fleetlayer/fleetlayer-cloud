@@ -2,3 +2,4 @@
 //! testing and the credit ledger are gone).
 
 pub mod feedback;
+pub mod feedback_email;

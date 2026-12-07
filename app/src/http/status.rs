@@ -30,6 +30,7 @@ pub async fn status() -> axum::response::Response {
 }
 
 async fn numbers() -> laravel::Result<Json<Value>> {
+    let stale = crate::domain::feedback_email::STALE_MINUTES;
     let row = db::query!(
         "SELECT \
            (SELECT COUNT(*) FROM jobs WHERE reserved_at IS NULL)::BIGINT AS jobs_waiting, \
@@ -43,7 +44,9 @@ async fn numbers() -> laravel::Result<Json<Value>> {
            (SELECT COUNT(*) FROM waitlist)::BIGINT AS waitlist, \
            (SELECT COUNT(*) FROM waitlist WHERE confirmed_at IS NOT NULL)::BIGINT AS waitlist_confirmed, \
            COALESCE((SELECT EXTRACT(EPOCH FROM now() - MIN(created_at)) FROM waitlist WHERE confirmed_at IS NULL), 0)::BIGINT \
-             AS oldest_unconfirmed_seconds"
+             AS oldest_unconfirmed_seconds, \
+           (SELECT COUNT(*) FROM feedback WHERE notified_at IS NULL \
+             AND created_at < now() - make_interval(mins => {stale}::int))::BIGINT AS feedback_unemailed"
     )
     .select_one()
     .await?
@@ -68,6 +71,8 @@ async fn numbers() -> laravel::Result<Json<Value>> {
         // The hourly prune deletes unconfirmed addresses after a week, so past eight days it has stopped.
         "oldest_unconfirmed_seconds": get("oldest_unconfirmed_seconds")?,
         // Days until /.well-known/security.txt expires: under 30, set a new Expires date (`security_txt.rs`).
+        // Feedback the team hasn't been emailed about after half an hour (`feedback_email.rs`): always 0.
+        "feedback_unemailed": get("feedback_unemailed")?,
         "security_txt_days_left": super::security_txt::days_left(laravel::time::Timestamp::now()),
     })))
 }

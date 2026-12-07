@@ -67,5 +67,24 @@ pub fn samples() -> Vec<(&'static str, Kind)> {
         ),
         ("Beta invitation", Kind::BetaInvite { join_url: "https://app.fleetlayer.ai/join/sample".into(), days: 14 }),
         ("Sign-in link", Kind::SignInLink { url: "https://app.fleetlayer.ai/auth/email/sample".into(), minutes: 15 }),
+        ("Feedback, to the team", feedback()),
     ]
+}
+
+/// The team's email about feedback, as `crate::domain::feedback_email` writes it.
+fn feedback() -> Kind {
+    use crate::domain::feedback_email::{Item, email};
+    let item = Item {
+        kind: "request".into(),
+        title: "Buildkite with Cypress".into(),
+        description: "We run Cypress on Buildkite and want the agents to see the failed specs.".into(),
+        from: Some("Ada <ada@example.com>".into()),
+        account: "user:1".into(),
+        channel: "web".into(),
+        client: None,
+        source: "user".into(),
+        details: vec![],
+    };
+    let (subject, text) = email(&item, "https://app.fleetlayer.ai");
+    Kind::Feedback { subject, text, reply_to: Some("ada@example.com".into()) }
 }
