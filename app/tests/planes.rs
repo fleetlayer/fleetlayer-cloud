@@ -6,6 +6,7 @@ use app::testing::fixtures;
 use laravel::db;
 use laravel::http::client;
 use laravel::model::create;
+use laravel::testing::TestResponse;
 use laravel::testing::prelude::*;
 
 fn onboarding() -> Application {
@@ -418,7 +419,7 @@ async fn an_admin_gets_a_setup_code_for_a_running_plane_until_its_set_up(app: Ap
     let page = app.get("/api/ui/orgs/acme/planes").acting_as(&bob).await;
     assert_eq!(
         page.json()["planes"][0]["setup"],
-        json!({ "plane_id": null, "waiting_for_owner": true, "has_root": false })
+        json!({ "plane_id": null, "waiting_for_owner": true, "has_root": false, "codes_by": null })
     );
     assert_eq!(page.json()["planes"][0]["hooks_url"], serde_json::Value::Null);
     assert_eq!(page.json()["planes"][0]["dashboard_url"], serde_json::Value::Null);
@@ -458,6 +459,56 @@ async fn an_admin_gets_a_setup_code_for_a_running_plane_until_its_set_up(app: Ap
     let sent = fake.sent().len();
     ask(&ada).await.assert_status(409);
     assert_eq!(fake.sent().len(), sent);
+    Ok(())
+}
+
+/// sc-10760: only the admin who asked for a plane gets its setup codes while they're an admin, so another admin can't
+/// set up its root first or keep replacing their code; once they aren't, any admin can.
+#[laravel::test(app = with_cells)]
+async fn only_whoever_asked_for_the_plane_gets_its_setup_codes(app: Application) -> laravel::Result<()> {
+    let ada = user("Ada").await?;
+    let cara = user("Cara").await?;
+    let acme = fixtures::organization("acme").await?;
+    fixtures::member(&acme, &ada, "admin").await?;
+    fixtures::member(&acme, &cara, "admin").await?;
+    let (org_id, ada_id) = (acme.id, ada.id);
+    let pid: String = db::query!(
+        "INSERT INTO planes (pid, organization_id, name, region, state, waiting_for_owner, created_by) \
+         VALUES (gen_random_uuid(), {org_id}, 'acme', 'eu', 'ready', true, {ada_id}) RETURNING pid::text"
+    )
+    .scalar()
+    .await?
+    .expect("a plane");
+    let fake = client::fake().with(
+        "provisioner.test:7701/v1/cells/acme/setup-code",
+        json!({ "setup_code": format!("frs_{}", "q".repeat(32)) }),
+    );
+    let ask = |who: &User| {
+        app.post(format!("/api/ui/orgs/acme/planes/{pid}/setup-code"))
+            .acting_as(who)
+            .header("sec-fetch-site", "same-origin")
+    };
+    let holder = |page: TestResponse| page.json()["planes"][0]["setup"]["codes_by"].clone();
+    assert_eq!(
+        holder(app.get("/api/ui/orgs/acme/planes").acting_as(&cara).await),
+        json!({ "name": "Ada", "you": false })
+    );
+    assert_eq!(
+        holder(app.get("/api/ui/orgs/acme/planes").acting_as(&ada).await),
+        json!({ "name": "Ada", "you": true })
+    );
+
+    let refused = ask(&cara).await;
+    refused.assert_status(403);
+    assert!(refused.text().contains("only Ada, who asked for this plane"), "{}", refused.text());
+    assert!(fake.sent().is_empty(), "the refusal never reached the provisioner");
+    ask(&ada).await.assert_ok();
+
+    // Ada is no longer an admin: any admin can
+    db::query!("UPDATE memberships SET role = 'member' WHERE user_id = {ada_id}").update().await?;
+    db::query!("UPDATE planes SET setup_code_at = NULL").update().await?;
+    assert_eq!(holder(app.get("/api/ui/orgs/acme/planes").acting_as(&cara).await), serde_json::Value::Null);
+    ask(&cara).await.assert_ok();
     Ok(())
 }
 

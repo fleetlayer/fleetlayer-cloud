@@ -21,7 +21,8 @@ pub const SETUP_CODE_EVERY_SECS: i64 = 20;
 
 /// `POST /api/ui/orgs/{org}/planes/{id}/setup-code`: `{setup_code, usable_at}`, a new setup code for the plane,
 /// replacing the one before, which the cell takes by `usable_at`. Shown once: the app neither stores nor logs it. 403
-/// for a member who isn't an admin; 409 while the plane isn't running, or once it's set up; 429 within
+/// for a member who isn't an admin, and for any admin but the one who asked for the plane while that one is still an
+/// admin; 409 while the plane isn't running, or once it's set up; 429 within
 /// [`SETUP_CODE_EVERY_SECS`] of the last one; 503 when the provisioner isn't configured or can't be reached.
 pub async fn setup_code(
     Authenticated(user): Authenticated<User>,
@@ -34,8 +35,11 @@ pub async fn setup_code(
     let (org_id, _, role) = crate::auth::invitations::org_role(&user, &org).await?;
     let pid = laravel::str::Uuid::parse_str(&id).map_err(|_| laravel::abort(404))?.to_string();
     let row = db::query!(
-        "SELECT name, state, plane_id IS NOT NULL OR has_root AS set_up FROM planes \
-         WHERE organization_id = {org_id} AND pid::text = {pid} AND deleted_at IS NULL"
+        "SELECT p.name, p.state, p.plane_id IS NOT NULL OR p.has_root AS set_up, c.id AS holder, c.name AS holder_name \
+         FROM planes p LEFT JOIN LATERAL (SELECT u.id, u.name FROM users u \
+             JOIN memberships m ON m.user_id = u.id AND m.organization_id = p.organization_id AND m.role = 'admin' \
+             WHERE u.id = p.created_by) c ON true \
+         WHERE p.organization_id = {org_id} AND p.pid::text = {pid} AND p.deleted_at IS NULL"
     )
     .select_one()
     .await?
@@ -45,6 +49,17 @@ pub async fn setup_code(
     }
     let (name, state, set_up): (String, String, bool) =
         (row.try_get("name")?, row.try_get("state")?, row.try_get("set_up")?);
+    // Whoever asked for the plane, while they're an admin, so another admin can't set up its root first or keep
+    // replacing their code (sc-10760)
+    if let Some(holder) = row.try_get::<Option<i64>>("holder")?
+        && holder != user.id
+    {
+        let holder_name: String = row.try_get("holder_name")?;
+        return Err(laravel::abort_with(
+            403,
+            format!("only {holder_name}, who asked for this plane, can get its setup code"),
+        ));
+    }
     if set_up {
         return Err(laravel::abort_with(409, "the plane is set up already"));
     }

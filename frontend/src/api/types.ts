@@ -242,6 +242,9 @@ export interface Plane {
     waiting_for_owner: boolean
     /** The owner has made the plane's root. */
     has_root: boolean
+    /** Who may get its setup codes: the admin who asked for it, while they're an admin (`you`: the person asking);
+     * null when any admin may. */
+    codes_by?: { name: string; you: boolean } | null
   }
 }
 

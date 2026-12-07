@@ -53,7 +53,7 @@ pub async fn list(
         async {
             let user = user(principal)?;
             let (org_id, _) = membership(&user, &org, &onboarding).await?;
-            Ok(json!({ "planes": planes::planes_json(org_id, None).await? }))
+            Ok(json!({ "planes": planes::planes_json(org_id, None, user.id).await? }))
         }
         .await,
     )
@@ -109,7 +109,7 @@ async fn plane(
     let user = user(principal)?;
     let (org_id, _) = membership(&user, org, onboarding).await?;
     let pid = laravel::str::Uuid::parse_str(id).map_err(|_| ApiError::not_found())?.to_string();
-    planes::planes_json(org_id, Some(&pid)).await?.into_iter().next().ok_or_else(ApiError::not_found)
+    planes::planes_json(org_id, Some(&pid), user.id).await?.into_iter().next().ok_or_else(ApiError::not_found)
 }
 
 /// `GET /api/v1/orgs/{org}/planes/{id}`: `{plane}`.

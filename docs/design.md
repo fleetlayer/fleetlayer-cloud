@@ -184,8 +184,8 @@ owner's Fleetlayer phone app (Settings, then Plane root) sets it up around the o
 that has gone from each `GET` (`planes.plane_id`, `waiting_for_owner`, `has_root`; a plane ID is checked for shape,
 and another one than recorded is an alert, never written, since it would be another plane at the same address). The
 plane's card shows the ID, for the owner to compare with the one the app shows. The setup code is never stored: the one
-`POST /v1/cells` returns comes while nobody is there to see it, so the app drops it, and an admin who wants one gets a
-fresh code (`POST /api/ui/orgs/{org}/planes/{id}/setup-code` → the provisioner's `POST /v1/cells/{name}/setup-code`),
+`POST /v1/cells` returns comes while nobody is there to see it, so the app drops it, and the admin who asked for the
+plane (any admin, once they aren't one; sc-10760) gets a fresh code (`POST /api/ui/orgs/{org}/planes/{id}/setup-code` → the provisioner's `POST /v1/cells/{name}/setup-code`),
 shown once, replacing the one before, usable within about a minute. A plane that's set up (its ID or root recorded,
 or the provisioner's 409) gets no new code: its root takes only the code that made its keys.
 

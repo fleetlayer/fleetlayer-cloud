@@ -122,4 +122,18 @@ describe('the plane card', () => {
     expect(container.textContent).toContain(id)
     expect(queryByRole('button', { name: /setup code/ })).toBeNull()
   })
+
+  it('offers the setup code only to the admin who asked for the plane', () => {
+    const waiting = { waiting_for_owner: true }
+    const { container, queryByRole } = render(
+      <PlaneCard plane={plane('ready', { ...waiting, codes_by: { name: 'Ada', you: false } })} org="acme" isAdmin />,
+    )
+    expect(container.textContent).toContain('waits for Ada, who asked for it')
+    expect(queryByRole('button', { name: /setup code/ })).toBeNull()
+    cleanup()
+    const mine = render(
+      <PlaneCard plane={plane('ready', { ...waiting, codes_by: { name: 'Ada', you: true } })} org="acme" isAdmin />,
+    )
+    expect(mine.getByRole('button', { name: 'Get a setup code' })).toBeTruthy()
+  })
 })
