@@ -119,6 +119,10 @@ fn names_are_dns_labels() {
     for bad in ["", "ab", "-ab", "ab-", "a--b", "Ab", "ab.c", "ab c", "app", "dash", "hooks"] {
         assert!(name_problem(bad).is_some(), "{bad}");
     }
+    // The provisioner's own reserved names are the app's too (hosted ingress), and names that read as IDNs (xn--) are refused
+    for reserved in ["accounts", "blog", "control", "email", "hostmaster", "signup", "webmaster", "xn--80ak6aa92e"] {
+        assert!(name_problem(reserved).is_some(), "{reserved}");
+    }
 }
 
 /// An admin who runs their own plane says so, and the app stops offering a hosted one until they change their mind.
