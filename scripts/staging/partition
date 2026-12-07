@@ -35,12 +35,6 @@ cell_ingress "$cell"
 answers() { [ "$(curl -s -o /dev/null -w '%{http_code}' --cacert "$w/tls/ca.crt" --resolve "$host:443:$srv_ip" "https://$host/.well-known/fleetlayer-plane")" = 503 ]; }
 wait_until "https://$host answers through the ingress (waiting for its owner)" 90 answers || { broke "partition: $host doesn't answer"; exit 1; }
 
-# Whether a comma-separated list of IPs names this one exactly (10.42.1.5 isn't 10.42.1.50).
-has_ip() { case ",$1," in *",$2,"*) return 0 ;; *) return 1 ;; esac; }
-# The probe's last whole line: the one it's writing may be half there (r9 read a half line as "no endpoints" at once).
-last_line() { awk 'NF == 4' "$w/partition-probe.log" | tail -1; }
-last_eps() { last_line | cut -d' ' -f4; }
-last_by() { last_line | cut -d' ' -f3; }
 # Each second: what the ingress answered for the cell (a plane's JSON, or the ingress's own error), and which control
 # pod IPs the cell's endpoints list as ready.
 probe() {
@@ -80,27 +74,29 @@ tp=$((SECONDS - t0))
 note "cut off at ${tp}s"
 
 notready=""
-old_gone=""
 failed_over=""
-new_serving=""
+# First probe second, at or after $1, whose line is whole and matches: the old pod gone from the ready endpoints, or
+# the cell answering from a new pod. Read from the log, never from its last line while it's being written (r9 and r10
+# read a half line, or none, and got both wrong).
+gone_at() { awk -v t="$1" -v ip="$old_ip" 'NF == 4 && $1 >= t && !index("," $4 ",", "," ip ",") {print $1; exit}' "$w/partition-probe.log"; }
+serving_at() { awk -v t="$1" -v ip="$old_ip" 'NF == 4 && $1 >= t && $3 == "plane" && $4 != "-" && !index("," $4 ",", "," ip ",") {print $1; exit}' "$w/partition-probe.log"; }
 while [ $((SECONDS - t0)) -lt "$watch_secs" ]; do
   now=$((SECONDS - t0))
-  if [ -z "$notready" ] && k get node "$victim" --no-headers 2>/dev/null | grep -q NotReady; then
+  if [ -z "$notready" ] && k get node "$victim" --no-headers 2>/dev/null </dev/null | grep -q NotReady; then
     notready=$now && note "${now}s: $victim NotReady"
   fi
-  if [ -z "$old_gone" ] && [ -n "$(last_line)" ] && ! has_ip "$(last_eps)" "$old_ip"; then
-    old_gone=$now && note "${now}s: the old control pod left the cell's ready endpoints"
-  fi
-  node_now=$(k get cell "$cell" -o jsonpath='{.status.node}' 2>/dev/null)
+  node_now=$(k get cell "$cell" -o jsonpath='{.status.node}' 2>/dev/null </dev/null)
   if [ -z "$failed_over" ] && [ -n "$node_now" ] && [ "$node_now" != "$victim" ]; then
     failed_over=$now && note "${now}s: $cell failed over to $node_now"
   fi
-  if [ -n "$failed_over" ] && [ -z "$new_serving" ] && [ "$(last_by)" = plane ] && [ "$(last_eps)" != - ] && ! has_ip "$(last_eps)" "$old_ip"; then
-    new_serving=$now && note "${now}s: the cell answers through the ingress from $node_now"
-    break
-  fi
+  [ -n "$failed_over" ] && [ -n "$(serving_at "$failed_over")" ] && break
   sleep 2
 done
+old_gone=$(gone_at "$tp")
+[ -n "$old_gone" ] && note "${old_gone}s: the old control pod left the cell's ready endpoints (from the probe's log)"
+new_serving=""
+[ -n "$failed_over" ] && new_serving=$(serving_at "$failed_over")
+[ -n "$new_serving" ] && note "${new_serving}s: the cell answers through the ingress from its new pod"
 
 step "partition: healed; the old copy must not come back into the endpoints"
 nsenter -t "$pid" -n nft delete table inet fl_partition
