@@ -136,7 +136,7 @@ impl Principal {
         )
         .update()
         .await?;
-        let Some(user) = User::find(t.user_id).await? else { return Ok(None) };
+        let Some(user) = User::find(t.user_id).await?.filter(|u| u.deleted_at.is_none()) else { return Ok(None) };
         Ok(Some(Self::User { user: Box::new(user), via: Via::Token { token_id: t.id, name: t.name } }))
     }
 }

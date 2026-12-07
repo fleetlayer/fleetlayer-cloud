@@ -4,7 +4,7 @@
 //! while they're the billing owner or the only admin of an organization with other members, saying what to do first.
 //!
 //! The row is emptied at once: a new pid (so no session or token finds it), no name, address, avatar or answers; its
-//! sign-ins, tokens and sessions go. It's deleted at `purge_at` ([`PURGE_DAYS`] later) by the hourly prune
+//! sign-ins, tokens, CLI sign-ins and sessions go. It's deleted at `purge_at` ([`PURGE_DAYS`] later) by the hourly prune
 //! (`crate::retention`), taking its outbox rows; `admin_audit` keeps the deletion (the old pid) to apply it again after
 //! a restore. The address it had gets an email saying so.
 
@@ -122,6 +122,8 @@ pub async fn delete(
         db::query!(tx, "DELETE FROM memberships WHERE user_id = {user_id}").delete().await?;
         db::query!(tx, "DELETE FROM identities WHERE user_id = {user_id}").delete().await?;
         db::query!(tx, "DELETE FROM user_tokens WHERE user_id = {user_id}").delete().await?;
+        // A CLI sign-in approved before the delete would otherwise still collect a token (sc-10846)
+        db::query!(tx, "DELETE FROM device_logins WHERE user_id = {user_id}").delete().await?;
         db::query!(tx, "DELETE FROM sessions WHERE user_id = {pid}").delete().await?;
         db::query!(tx, "DELETE FROM invitations WHERE for_user_id = {user_id} AND accepted_at IS NULL")
             .delete()

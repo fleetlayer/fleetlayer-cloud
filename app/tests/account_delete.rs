@@ -109,3 +109,41 @@ async fn the_billing_owner_or_only_admin_hands_on_first(app: Application) -> lar
     assert!(org_exists("acme").await?);
     Ok(())
 }
+
+#[laravel::test]
+async fn a_cli_sign_in_approved_before_the_delete_gets_no_token(app: Application) -> laravel::Result<()> {
+    let ada = person("Ada", "ada@example.com").await?;
+    let pair = app.post("/api/v1/device/code").json(json!({ "name": "fleetlayer CLI on ada-laptop" })).await;
+    let device = pair.json()["device_code"].as_str().unwrap_or_default().to_string();
+    let user_code = pair.json()["user_code"].as_str().unwrap_or_default().to_string();
+    app.post(format!("/api/ui/device/{user_code}"))
+        .acting_as(&ada)
+        .header("sec-fetch-site", "same-origin")
+        .json(json!({ "approve": true }))
+        .await
+        .assert_ok();
+    // A token made before the delete stops working too
+    let id = ada.id;
+    db::query!(
+        "INSERT INTO user_tokens (user_id, name, token_hash, token_prefix, created_at, updated_at) \
+         VALUES ({id}, 'old', 'h', 'flc_x', now(), now())"
+    )
+    .insert()
+    .await?;
+    delete(&app, &ada, "ada@example.com").await.assert_ok();
+
+    let poll = app.post("/api/v1/device/token").json(json!({ "device_code": device })).await;
+    assert!(poll.json()["token"].is_null(), "{}", poll.json());
+    let tokens: Option<i64> = db::query!("SELECT count(*) FROM user_tokens").scalar().await?;
+    assert_eq!(tokens, Some(0));
+    // Defence in depth: a row that still names the account finds nobody
+    let hash = app::models::token_hash("flc_late");
+    db::query!(
+        "INSERT INTO user_tokens (user_id, name, token_hash, token_prefix, created_at, updated_at) \
+         VALUES ({id}, 'late', {hash}, 'flc_y', now(), now())"
+    )
+    .insert()
+    .await?;
+    assert!(app::auth::Principal::from_token("flc_late").await?.is_none());
+    Ok(())
+}

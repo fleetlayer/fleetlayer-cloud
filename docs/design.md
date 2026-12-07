@@ -242,7 +242,7 @@ periods are settings (`FLEETLAYER_RETAIN_*`).
 | The link in a sent `waitlist_confirm`, `beta_invite` or `sign_in_link` email | cleared after an hour |
 | Every other sent email's body and data (`welcome`, `invited`, `added_to_org`, `removed_from_org`, `device_sign_in`, `token_created`, `identity_linked`, `billing_owner_changed`, `new_signup`, the billing and plane notices, `org_deleted`, `account_deleted`) | cleared after 30 days; a failed one 30 days after staff dismiss it |
 | Outbox rows (kind, recipient, subject, time) | 1 year; a pending one stays until it's sent |
-| Staff actions (`admin_audit`) | 3 years, the security record |
+| Staff actions (`admin_audit`) | 3 years, the security record. It also holds each account deletion, to apply again after a restore, so it must outlive the oldest backup |
 | Sign-in sessions | 30 days after their last request (they end after 120 idle minutes) |
 | Failed jobs | 30 days |
 | People, organizations, memberships, identities, tokens, planes, feedback | while the account exists; a deleted account is emptied at once and its row goes 30 days later |
