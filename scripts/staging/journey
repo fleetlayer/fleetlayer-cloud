@@ -53,20 +53,7 @@ note "the card names the plane $(plane address), but nothing publishes that name
 
 step "3. the plane's three addresses through the ingress"
 by_hand sc-10767 "the operator made the cell's routes (Ingress) and its certificate (the run's wildcard, ended at Traefik, not in the cell)"
-k apply -f - >/dev/null <<YAML
-apiVersion: networking.k8s.io/v1
-kind: Ingress
-metadata: {name: public, namespace: cell-$cell}
-spec:
-  tls: [{hosts: [$host, hooks-$cell.cells.test, $cell.dash.cells.test]}]
-  rules:
-    - host: $host
-      http: {paths: [{path: /, pathType: Prefix, backend: {service: {name: control, port: {number: 7600}}}}]}
-    - host: hooks-$cell.cells.test
-      http: {paths: [{path: /, pathType: Prefix, backend: {service: {name: control, port: {number: 7601}}}}]}
-    - host: $cell.dash.cells.test
-      http: {paths: [{path: /, pathType: Prefix, backend: {service: {name: dashboard, port: {number: 7690}}}}]}
-YAML
+cell_ingress "$cell"
 waiting() { [ "$(status_of "$(cell_https "$host" "https://$host/.well-known/fleetlayer-plane")")" = 503 ]; }
 wait_until "https://$host answers: waiting for its owner (503)" 90 waiting || broke "the plane's address doesn't answer through the ingress: $(cell_https "$host" "https://$host/.well-known/fleetlayer-plane")"
 r=$(cell_https "$cell.dash.cells.test" "https://$cell.dash.cells.test/_/browser")
