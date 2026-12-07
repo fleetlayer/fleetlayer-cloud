@@ -96,6 +96,31 @@ test('a subscription lifts the rule for its organization', async () => {
   await expect(page.getByText('Name kept')).toBeVisible()
 })
 
+test('staff release a name nothing runs behind, after confirming, and anyone can take it again', async ({ browser }) => {
+  const staff = await signedIn(browser, 'staff@e2e.test')
+  await staff.goto('/staff')
+  const row = (address: string) => staff.getByRole('row').filter({ hasText: address })
+  // Sent to the provisioner (then deleted), so not for staff to release
+  await expect(row('orla-team.fleetlayer.cloud')).toHaveCount(1)
+  await expect(row('orla-team.fleetlayer.cloud').getByRole('button', { name: 'Release' })).toHaveCount(0)
+  await expect(row('orla-two.fleetlayer.cloud').getByRole('button', { name: 'Release' })).toBeVisible()
+
+  staff.once('dialog', (d) => void d.dismiss())
+  await row('orla-two.fleetlayer.cloud').getByRole('button', { name: 'Release' }).click()
+  await expect(row('orla-two.fleetlayer.cloud')).toHaveCount(1)
+  staff.once('dialog', (d) => {
+    expect(d.message()).toBe('Release orla-two.fleetlayer.cloud? Orla Two loses the name and anyone can take it.')
+    void d.accept()
+  })
+  await row('orla-two.fleetlayer.cloud').getByRole('button', { name: 'Release' }).click()
+  await expect(row('orla-two.fleetlayer.cloud')).toHaveCount(0)
+
+  const res = await page.request.get('/api/ui/plane-names/orla-two', { headers: { accept: 'application/json' } })
+  expect((await res.json()).available).toBe(true)
+  await page.goto(`/${second.slug}`)
+  await expect(page.getByRole('link', { name: 'Get started' })).toBeVisible()
+})
+
 test('self-hosted stops the offer, and hosted can be chosen again', async ({ browser }) => {
   page = await signedIn(browser, 'sela@e2e.test')
   await start('sela')
