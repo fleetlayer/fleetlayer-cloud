@@ -340,9 +340,14 @@ pub fn render(kind: &Kind, about: &About<'_>) -> Rendered {
     Rendered { text: text(&paragraphs, button, footer), html: html(&paragraphs, button, footer), subject }
 }
 
+/// A role as the emails name it, with its article: "an admin", "a member", "a read-only member" (as the app's
+/// invitations banner says it).
 fn article(role: &str) -> String {
-    let role = role.to_lowercase();
-    if role.starts_with(['a', 'e', 'i', 'o', 'u']) { format!("an {role}") } else { format!("a {role}") }
+    match role.to_lowercase().as_str() {
+        "read" => "a read-only member".to_string(),
+        r if r.starts_with(['a', 'e', 'i', 'o', 'u']) => format!("an {r}"),
+        r => format!("a {r}"),
+    }
 }
 
 /// Every template with sample data, for the staff preview page and the snapshot tests.
@@ -377,4 +382,26 @@ pub fn samples() -> Vec<(&'static str, Kind)> {
         ("Beta invitation", Kind::BetaInvite { join_url: "https://app.fleetlayer.ai/join/sample".into(), days: 14 }),
         ("Sign-in link", Kind::SignInLink { url: "https://app.fleetlayer.ai/auth/email/sample".into(), minutes: 15 }),
     ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An invitation names the role as the app's banner does: the Read role is "a read-only member", never "a read".
+    #[test]
+    fn invitations_name_each_role() {
+        let about = About { org_name: "Acme", org_slug: "acme", app_url: "https://app.fleetlayer.test" };
+        for (role, words) in [("admin", "as an admin."), ("member", "as a member."), ("read", "as a read-only member.")]
+        {
+            let invited = render(&Kind::Invited { inviter: "Ada".into(), role: role.into() }, &about);
+            assert!(invited.text.contains(words), "{role}: {}", invited.text);
+            let added = render(&Kind::AddedToOrg { role: role.into() }, &about);
+            assert!(
+                added.text.contains(&words.replace("as ", "You're now ").replace('.', " of Acme")),
+                "{}",
+                added.text
+            );
+        }
+    }
 }
