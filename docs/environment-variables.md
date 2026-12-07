@@ -92,6 +92,8 @@ Each scheduled job pushes its result to a [Gatus](https://gatus.io) external end
 | `FLEETLAYER_CELLS_HEARTBEAT_TOKEN` | string |  | Secret. The cells job's token. |
 | `FLEETLAYER_TRIAL_NOTICES_HEARTBEAT_URL` | string |  | The trial's emails (hourly): that it ends in three days, and that it's over. It fails when one that's due wasn't queued. |
 | `FLEETLAYER_TRIAL_NOTICES_HEARTBEAT_TOKEN` | string |  | Secret. The trial emails' token. |
+| `FLEETLAYER_PLANE_LAPSES_HEARTBEAT_URL` | string |  | Lapsed organizations' planes (hourly): the emails, suspending and resuming. It fails when a step that's due didn't happen (the provisioner refused or couldn't be reached, or an email wasn't queued). |
+| `FLEETLAYER_PLANE_LAPSES_HEARTBEAT_TOKEN` | string |  | Secret. The plane lapses job's token. |
 
 ## Hosted planes
 

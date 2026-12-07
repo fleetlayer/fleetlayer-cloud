@@ -22,6 +22,22 @@ pub enum Kind {
     },
     /// The trial is over and the organization has no plan.
     TrialEnded,
+    /// The organization lapsed (no plan, or a payment that kept failing): its hosted plane at `address` is suspended
+    /// on `on` ("14 December 2026") unless it chooses a plan. To its admins; can't be turned off.
+    PlaneLapsing {
+        address: String,
+        on: String,
+    },
+    /// The plane was suspended; its data is deleted on `deleted_on`.
+    PlaneSuspended {
+        address: String,
+        deleted_on: String,
+    },
+    /// A week before a suspended plane's data is deleted, on `deleted_on`.
+    PlaneDeletionSoon {
+        address: String,
+        deleted_on: String,
+    },
     Welcome {
         name: String,
     },
@@ -81,6 +97,9 @@ impl Kind {
             Self::PaymentStopped => "payment_stopped",
             Self::TrialEnding { .. } => "trial_ending",
             Self::TrialEnded => "trial_ended",
+            Self::PlaneLapsing { .. } => "plane_lapsing",
+            Self::PlaneSuspended { .. } => "plane_suspended",
+            Self::PlaneDeletionSoon { .. } => "plane_deletion_soon",
             Self::Welcome { .. } => "welcome",
             Self::Invited { .. } => "invited",
             Self::AddedToOrg { .. } => "added_to_org",
@@ -246,6 +265,34 @@ pub fn render(kind: &Kind, about: &About<'_>) -> Rendered {
             ],
             ("Choose a plan".into(), billing),
         ),
+        Kind::PlaneLapsing { address, on } => (
+            format!("{org}'s hosted plane stops on {on}"),
+            vec![
+                format!("{org} has no paid plan now, so its hosted plane at {address} will be suspended on {on}."),
+                "Choose a plan before then and it keeps running. A suspended plane keeps its data for 30 days, and \
+                 choosing a plan in that time starts it again."
+                    .to_string(),
+            ],
+            ("Choose a plan".into(), billing),
+        ),
+        Kind::PlaneSuspended { address, deleted_on } => (
+            format!("{org}'s hosted plane is suspended"),
+            vec![
+                format!("{org}'s hosted plane at {address} is suspended because {org} has no paid plan."),
+                format!(
+                    "Its data is kept until {deleted_on}, then deleted. Choose a plan before then and it starts again."
+                ),
+            ],
+            ("Choose a plan".into(), billing),
+        ),
+        Kind::PlaneDeletionSoon { address, deleted_on } => (
+            format!("{org}'s hosted plane will be deleted on {deleted_on}"),
+            vec![
+                format!("{org}'s hosted plane at {address} has been suspended for a while. Its data will be deleted on {deleted_on}, and that can't be undone."),
+                "Choose a plan before then and it starts again with everything in it.".to_string(),
+            ],
+            ("Choose a plan".into(), billing),
+        ),
         Kind::Welcome { name } => (
             "Welcome to Fleetlayer".to_string(),
             vec![format!("Hi {name}, you're signed in to Fleetlayer.")],
@@ -354,6 +401,18 @@ pub fn samples() -> Vec<(&'static str, Kind)> {
         ("Payment stopped", Kind::PaymentStopped),
         ("Trial ending", Kind::TrialEnding { days: 3, ends: "21 December 2026".into() }),
         ("Trial over", Kind::TrialEnded),
+        (
+            "Plane stops soon",
+            Kind::PlaneLapsing { address: "acme.fleetlayer.cloud".into(), on: "14 December 2026".into() },
+        ),
+        (
+            "Plane suspended",
+            Kind::PlaneSuspended { address: "acme.fleetlayer.cloud".into(), deleted_on: "13 January 2027".into() },
+        ),
+        (
+            "Plane deleted soon",
+            Kind::PlaneDeletionSoon { address: "acme.fleetlayer.cloud".into(), deleted_on: "13 January 2027".into() },
+        ),
         ("Welcome", Kind::Welcome { name: "Ada".into() }),
         ("Invitation", Kind::Invited { inviter: "Grace Hopper".into(), role: "member".into() }),
         ("Added to an organization", Kind::AddedToOrg { role: "admin".into() }),

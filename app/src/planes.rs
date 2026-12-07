@@ -43,8 +43,8 @@ pub fn routes(route: &mut Router) {
     route.post("/api/ui/orgs/{org}/planes/{id}/setup-code", crate::plane_setup::setup_code);
     route.get("/api/ui/plane-names/{name}", name_check);
     route.put("/api/ui/orgs/{org}/plane-choice", choose);
-    route.get("/api/ui/staff/planes", staff_list);
-    route.delete("/api/ui/staff/planes/{id}", staff_release);
+    route.get("/api/ui/staff/planes", crate::plane_staff::staff_list);
+    route.delete("/api/ui/staff/planes/{id}", crate::plane_staff::staff_release);
 }
 
 /// The domain planes live under.
@@ -132,18 +132,23 @@ pub fn name_problem(name: &str) -> Option<String> {
     None
 }
 
-fn enabled(onboarding: &Onboarding) -> laravel::Result<()> {
+pub(crate) fn enabled(onboarding: &Onboarding) -> laravel::Result<()> {
     if onboarding.enabled { Ok(()) } else { Err(laravel::abort(404)) }
 }
 
 /// The organization's planes that aren't deleted, oldest first; with `pid`, only that one. `viewer` is the person
 /// asking, for `setup.codes_by.you`.
 pub(crate) async fn planes_json(org_id: i64, pid: Option<&str>, viewer: i64) -> laravel::Result<Vec<Value>> {
+    let suspend_days = crate::billing::lapse::SUSPEND_DAYS;
     db::query!(
         "SELECT p.pid::text AS id, p.name, p.region, p.state, p.plane_id, p.waiting_for_owner, p.has_root, \
            p.hooks_url, p.dashboard_url, c.name AS codes_by, c.id = {viewer} AS codes_yours, \
-           to_char(p.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS created_at \
-         FROM planes p LEFT JOIN LATERAL (SELECT u.id, u.name FROM users u \
+           to_char(p.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS created_at, \
+           p.unpaid_suspended_at IS NOT NULL AS unpaid, \
+           to_char(p.purge_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS purge_at, \
+           to_char((o.lapsed_at + make_interval(days => {suspend_days}::int)) AT TIME ZONE 'UTC', \
+             'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS stops_at \
+         FROM planes p JOIN organizations o ON o.id = p.organization_id LEFT JOIN LATERAL (SELECT u.id, u.name FROM users u \
              JOIN memberships m ON m.user_id = u.id AND m.organization_id = p.organization_id AND m.role = 'admin' \
              WHERE u.id = p.created_by) c ON true \
          WHERE p.organization_id = {org_id} AND p.deleted_at IS NULL \
@@ -171,6 +176,14 @@ pub(crate) async fn planes_json(org_id: i64, pid: Option<&str>, viewer: i64) -> 
                 "codes_by": r.try_get::<Option<String>>("codes_by")?.map(|name| -> laravel::Result<Value> {
                     Ok(json!({ "name": name, "you": r.try_get::<Option<bool>>("codes_yours")?.unwrap_or(false) }))
                 }).transpose()?,
+            },
+            // Its organization lapsed (`crate::billing::lapse`): when it stops, or that it's stopped for payment and
+            // when its data goes; null otherwise
+            "lapse": if r.try_get::<bool>("unpaid")? {
+                json!({ "suspended": true, "purge_at": r.try_get::<Option<String>>("purge_at")? })
+            } else {
+                r.try_get::<Option<String>>("stops_at")?
+                    .map_or(Value::Null, |stops_at| json!({ "suspended": false, "stops_at": stops_at }))
             },
         }))
     })
@@ -400,100 +413,4 @@ pub async fn choose(
     .update()
     .await?;
     Ok(Json(json!({ "self_hosted": self_hosted })))
-}
-
-fn staff_only(user: &User) -> laravel::Result<()> {
-    if user.staff { Ok(()) } else { Err(laravel::abort(404)) }
-}
-
-/// `GET /api/ui/staff/planes` (staff): the newest 500 planes asked for, with their organization and who asked.
-pub async fn staff_list(
-    Authenticated(user): Authenticated<User>,
-    onboarding: Section<Onboarding>,
-) -> laravel::Result<Json<Value>> {
-    enabled(&onboarding)?;
-    staff_only(&user)?;
-    let list = db::query!(
-        "SELECT p.pid::text AS id, p.name, p.state, o.slug AS org_slug, o.name AS org_name, u.name AS created_by, \
-           to_char(p.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS created_at, \
-           to_char(p.deleted_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS deleted_at, \
-           p.sent_at IS NOT NULL AS sent \
-         FROM planes p JOIN organizations o ON o.id = p.organization_id LEFT JOIN users u ON u.id = p.created_by \
-         ORDER BY p.id DESC LIMIT 500"
-    )
-    .select()
-    .await?
-    .iter()
-    .map(|r| {
-        let name: String = r.try_get("name")?;
-        let state: String = r.try_get("state")?;
-        let deleted_at: Option<String> = r.try_get("deleted_at")?;
-        Ok(json!({
-            "id": r.try_get::<String>("id")?,
-            "address": format!("{name}.{DOMAIN}"),
-            "name": name,
-            "releasable": deleted_at.is_none() && releasable(&state, r.try_get::<bool>("sent")?),
-            "deleted_at": deleted_at,
-            "state": state,
-            "organization": { "slug": r.try_get::<String>("org_slug")?, "name": r.try_get::<String>("org_name")? },
-            "created_by": r.try_get::<Option<String>>("created_by")?,
-            "created_at": r.try_get::<String>("created_at")?,
-        }))
-    })
-    .collect::<laravel::Result<Vec<_>>>()?;
-    Ok(Json(json!({ "planes": list })))
-}
-
-/// A name can be released while the provisioner was never asked for its cell: once asked, it holds the name for that
-/// plane, and the cell has to be deleted there first (which comes with deleting planes).
-fn releasable(state: &str, sent: bool) -> bool {
-    state == "requested" && !sent
-}
-
-/// `DELETE /api/ui/staff/planes/{id}` (staff): release a held name: the plane's row goes, so its organization can ask
-/// again and anyone can take the name. 409 for a plane that's starting or running.
-pub async fn staff_release(
-    Authenticated(user): Authenticated<User>,
-    onboarding: Section<Onboarding>,
-    Params(id): Params<String>,
-) -> laravel::Result<Json<Value>> {
-    enabled(&onboarding)?;
-    staff_only(&user)?;
-    let pid = laravel::str::Uuid::parse_str(&id).map_err(|_| laravel::abort(404))?.to_string();
-    let staff_id = user.id;
-    let released = db::transaction(async |tx| {
-        let row = db::query!(
-            tx,
-            "SELECT p.id, p.name, p.state, p.sent_at IS NOT NULL AS sent, o.slug \
-             FROM planes p JOIN organizations o ON o.id = p.organization_id \
-             WHERE p.pid = {pid}::uuid AND p.deleted_at IS NULL FOR UPDATE OF p"
-        )
-        .select_one()
-        .await?;
-        let Some(row) = row else { return Ok(Err(404)) };
-        let (plane_id, name, state, org): (i64, String, String, String) =
-            (row.try_get("id")?, row.try_get("name")?, row.try_get("state")?, row.try_get("slug")?);
-        if !releasable(&state, row.try_get("sent")?) {
-            return Ok(Err(409));
-        }
-        db::query!(tx, "DELETE FROM planes WHERE id = {plane_id}").delete().await?;
-        let arguments = json!({ "plane": pid, "name": name, "organization": org, "state": state }).to_string();
-        db::query!(
-            tx,
-            "INSERT INTO admin_audit (user_id, client, tool, arguments, ok) \
-             VALUES ({staff_id}, 'web', 'planes.release_name', {arguments}::jsonb, true)"
-        )
-        .insert()
-        .await?;
-        Ok(Ok(()))
-    })
-    .await?;
-    match released {
-        Ok(()) => Ok(Json(json!({ "ok": true }))),
-        Err(409) => Err(laravel::abort_with(
-            409,
-            "its cell was asked for: only a name the provisioner was never asked about can be released",
-        )),
-        Err(code) => Err(laravel::abort(code)),
-    }
 }

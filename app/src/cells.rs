@@ -15,6 +15,9 @@
 //!   published; the app records them and the plane card shows the webhook one (sc-9997).
 //! - `POST /v1/cells`'s answer carries `setup_code` once (in the answer that made the cell's secrets). The app drops it
 //!   unread: the sync runs with nobody to show it to, and a code nobody holds can't set the plane up.
+//! - `POST /v1/cells/{name}/suspend` and `/resume` `{reason}` (sc-10756): suspensions are kept per reason and the
+//!   cell runs when none is left; both idempotent, answering the cell with `suspended_reasons` and `purge_at`
+//!   ([`Provisioner::suspension`]). The app only ever uses the reason `unpaid` (`crate::billing::lapse`).
 //! - `POST /v1/cells/{name}/setup-code`: 200 `{setup_code}`, a new code replacing the one before, usable within about
 //!   a minute; 409 once the plane is set up ([`Provisioner::setup_code`]).
 //! - Every request is signed with the app's Ed25519 key ([`Provisioner::signature`]), over the time, a nonce, the
@@ -85,6 +88,15 @@ pub struct Cell {
     pub hooks_url: Option<String>,
     /// The cell's view-only dashboard, publicly (`https://…`).
     pub dashboard_url: Option<String>,
+}
+
+/// A cell's suspensions, as the provisioner answered a suspend or resume.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Suspension {
+    /// Why it's suspended, sorted; empty when it runs.
+    pub reasons: Vec<String>,
+    /// When the provisioner may delete its data (RFC 3339), while it's suspended.
+    pub purge_at: Option<String>,
 }
 
 /// What the provisioner said to a request for a new setup code.
@@ -256,6 +268,29 @@ impl Provisioner {
             _ => {
                 Err(laravel::Error::msg(format!("the provisioner refused a setup code for cell {name}: HTTP {status}")))
             }
+        }
+    }
+
+    /// Suspend cell `name` for `reason` (`unpaid`), or lift that suspension (`resume`): the cell runs again once no
+    /// reason is left. Idempotent. Returns its `purge_at` (RFC 3339) when it has one, or `None` for a cell the
+    /// provisioner doesn't know (404).
+    ///
+    /// # Errors
+    /// When the provisioner can't be reached or answers with another error (409 once it's purging).
+    pub async fn suspension(&self, name: &str, suspend: bool, reason: &str) -> laravel::Result<Option<Suspension>> {
+        let verb = if suspend { "suspend" } else { "resume" };
+        let (status, body) =
+            self.send("POST", &format!("/v1/cells/{name}/{verb}"), Some(&json!({ "reason": reason }))).await?;
+        match status {
+            404 => Ok(None),
+            200..300 => Ok(Some(Suspension {
+                reasons: body["suspended_reasons"]
+                    .as_array()
+                    .map(|a| a.iter().filter_map(|r| r.as_str().map(str::to_string)).collect())
+                    .unwrap_or_default(),
+                purge_at: body["purge_at"].as_str().map(str::to_string),
+            })),
+            _ => Err(laravel::Error::msg(format!("the provisioner refused to {verb} cell {name}: HTTP {status}"))),
         }
     }
 

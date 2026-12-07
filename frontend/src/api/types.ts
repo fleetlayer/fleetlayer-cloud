@@ -246,6 +246,9 @@ export interface Plane {
      * null when any admin may. */
     codes_by?: { name: string; you: boolean } | null
   }
+  /** Its organization lapsed: when it stops (`stops_at`), or that it's stopped for payment and when its data is
+   * deleted (`purge_at`). Absent or null otherwise. */
+  lapse?: { suspended: boolean; stops_at?: string; purge_at?: string | null } | null
 }
 
 /** A new setup code, shown once: the app doesn't keep it. */
