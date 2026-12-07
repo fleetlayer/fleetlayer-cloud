@@ -183,10 +183,15 @@ function HostedForm({ org, planes }: { org: string; planes: Planes }) {
           <span className="mono muted">.{planes.domain}</span>
         </div>
         {!problem && (
-          <div className="hint" id="plane-name-hint" aria-live="polite">
+          <div className="hint" aria-live="polite">
             {current?.available ? 'Available.' : 'Its address. Lowercase letters, digits and dashes.'}
           </div>
         )}
+        {/* sc-10760: a certificate for each address goes into public certificate transparency logs */}
+        <div className="hint" id="plane-name-hint">
+          The name is public: every address gets a certificate, and certificates are listed in public logs. Don’t put
+          anything private in it.
+        </div>
       </Field>
       {region && (
         <div className="field">
