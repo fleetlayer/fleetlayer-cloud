@@ -38,19 +38,16 @@ fn schedule(schedule: &mut Schedule) {
     schedule.call(scheduled).name("plane-lapses").hourly().without_overlapping().on_one_runner();
 }
 
-/// The scheduled run: [`run`] while the plans can be bought, and its heartbeat either way.
+/// The scheduled run and its heartbeat. Lapses are acted on only while the plans can be bought; resuming a plane
+/// whose organization is in good standing again happens either way.
 ///
 /// # Errors
 /// On a database error.
 pub async fn scheduled() -> laravel::Result<()> {
     let config = laravel::config();
     let settings = config.section::<crate::config::Config>();
-    let outcome = if settings.stripe.can_sell() {
-        let provisioner = Provisioner::from_settings(&settings.cells).ok().flatten();
-        run(provisioner.as_ref()).await
-    } else {
-        Ok(Vec::new())
-    };
+    let provisioner = Provisioner::from_settings(&settings.cells).ok().flatten();
+    let outcome = run(provisioner.as_ref(), settings.stripe.can_sell()).await;
     let health = match &outcome {
         Ok(problems) if problems.is_empty() => Ok(()),
         Ok(problems) => Err(problems.join("; ")),
@@ -85,12 +82,12 @@ impl Plane {
     }
 }
 
-/// One run over every organization with a plane sent to the provisioner, or a lapse recorded. Returns what went
-/// wrong: steps that were due and didn't happen.
+/// One run over every organization with a plane sent to the provisioner, or a lapse recorded: lapsed ones only when
+/// `sellable`, those in good standing always. Returns what went wrong: steps that were due and didn't happen.
 ///
 /// # Errors
 /// On a database error.
-pub async fn run(provisioner: Option<&Provisioner>) -> laravel::Result<Vec<String>> {
+pub async fn run(provisioner: Option<&Provisioner>, sellable: bool) -> laravel::Result<Vec<String>> {
     let orgs: Vec<i64> = db::query!(
         "SELECT id FROM organizations WHERE lapsed_at IS NOT NULL OR id IN \
            (SELECT organization_id FROM planes WHERE deleted_at IS NULL AND sent_at IS NOT NULL) ORDER BY id"
@@ -102,7 +99,9 @@ pub async fn run(provisioner: Option<&Provisioner>) -> laravel::Result<Vec<Strin
         let Some(org) = Organization::find(org_id).await? else { continue };
         let planes = planes_of(org_id).await?;
         if standing(&org, laravel::now().timestamp()) == Standing::Lapsed {
-            lapsed(&org, &planes, provisioner, &mut problems).await?;
+            if sellable {
+                lapsed(&org, &planes, provisioner, &mut problems).await?;
+            }
         } else {
             in_good_standing(&org, &planes, provisioner, &mut problems).await?;
         }
@@ -132,9 +131,10 @@ async fn planes_of(org_id: i64) -> laravel::Result<Vec<Plane>> {
 /// Queue an email to the organization's admins once (by `key`), and say so when it isn't in the outbox afterwards.
 async fn tell(org_id: i64, kind: &Kind, key: &str, problems: &mut Vec<String>) -> laravel::Result<()> {
     notify::queue(kind, To::Admins(org_id), None, key).await?;
-    let prefix = format!("{key}:%");
+    // Each recipient's row is `<key>:<recipient>`
+    let prefix = format!("{key}:");
     let queued: Option<i64> =
-        db::query!("SELECT id FROM emails WHERE dedupe_key LIKE {prefix} LIMIT 1").scalar().await?;
+        db::query!("SELECT id FROM emails WHERE starts_with(dedupe_key, {prefix}) LIMIT 1").scalar().await?;
     if queued.is_none() {
         problems.push(format!("organization {org_id}: {} not queued", kind.name()));
     }
@@ -169,9 +169,9 @@ async fn lapsed(
             (None, _) if now < suspend_on => continue,
             (None, _) => match suspend(plane, provisioner, problems).await? {
                 Some(purge_at) => {
-                    let kind = Kind::PlaneSuspended { address: plane.address(), deleted_on: date(purge_at) };
+                    let kind = Kind::PlaneSuspended { address: plane.address(), deleted_on: purge_at.map(date) };
                     tell(org_id, &kind, &format!("plane_suspended:{}:{lapse}", plane.id), problems).await?;
-                    Some(purge_at)
+                    purge_at
                 }
                 None => continue,
             },
@@ -187,12 +187,13 @@ async fn lapsed(
     Ok(())
 }
 
-/// Suspend the plane's cell for [`REASON`]: its `purge_at`, recorded, or `None` when it didn't happen (a problem).
+/// Suspend the plane's cell for [`REASON`] and record it: `Some` with its `purge_at` (null until the provisioner
+/// deletes, sc-10772), or `None` when it didn't happen (a problem). Any 2xx is recorded, whatever its body.
 async fn suspend(
     plane: &Plane,
     provisioner: Option<&Provisioner>,
     problems: &mut Vec<String>,
-) -> laravel::Result<Option<Timestamp>> {
+) -> laravel::Result<Option<Option<Timestamp>>> {
     let Some(provisioner) = provisioner else {
         problems.push(format!("plane {}: due to be suspended, and the provisioner isn't configured", plane.name));
         return Ok(None);
@@ -208,26 +209,29 @@ async fn suspend(
             return Ok(None);
         }
     };
-    let Some(purge_at) = answer.purge_at.as_deref().and_then(|t| t.parse::<Timestamp>().ok()) else {
-        problems.push(format!("plane {}: suspended, but the provisioner gave no purge_at", plane.name));
-        return Ok(None);
-    };
-    let (id, purge) = (plane.id, purge_at.to_string());
+    let purge_at = answer.purge_at.as_deref().and_then(|t| t.parse::<Timestamp>().ok());
+    let (id, purge) = (plane.id, purge_at.map(|t| t.to_string()));
     db::query!("UPDATE planes SET unpaid_suspended_at = now(), purge_at = {purge}::timestamptz WHERE id = {id}")
         .update()
         .await?;
-    tracing::info!(plane = plane.name, %purge_at, "suspended a lapsed organization's plane");
+    tracing::info!(plane = plane.name, purge_at = purge, "suspended a lapsed organization's plane");
     Ok(Some(purge_at))
 }
 
-/// Paid up again: lift each plane's `unpaid` suspension, and forget the lapse.
+/// Paid up again: lift the `unpaid` suspension of every plane, when the organization lapsed or a plane is recorded
+/// suspended (resuming is idempotent, so a suspension the app didn't get to record is lifted too), and forget the
+/// lapse once every resume worked.
 async fn in_good_standing(
     org: &Organization,
     planes: &[Plane],
     provisioner: Option<&Provisioner>,
     problems: &mut Vec<String>,
 ) -> laravel::Result<()> {
-    for plane in planes.iter().filter(|p| p.suspended_at.is_some()) {
+    if org.lapsed_at.is_none() && planes.iter().all(|p| p.suspended_at.is_none()) {
+        return Ok(());
+    }
+    let mut all_resumed = true;
+    for plane in planes {
         let resumed = match provisioner {
             None => Err("the provisioner isn't configured".to_string()),
             Some(p) => match p.suspension(&plane.name, false, REASON).await {
@@ -244,10 +248,13 @@ async fn in_good_standing(
                     .await?;
                 tracing::info!(plane = plane.name, "resumed a plane: its organization paid");
             }
-            Err(e) => problems.push(format!("plane {}: due to resume: {e}", plane.name)),
+            Err(e) => {
+                all_resumed = false;
+                problems.push(format!("plane {}: due to resume: {e}", plane.name));
+            }
         }
     }
-    if org.lapsed_at.is_some() {
+    if all_resumed && org.lapsed_at.is_some() {
         let org_id = org.id;
         db::query!("UPDATE organizations SET lapsed_at = NULL WHERE id = {org_id}").update().await?;
     }

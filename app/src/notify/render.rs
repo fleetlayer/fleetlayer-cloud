@@ -28,10 +28,10 @@ pub enum Kind {
         address: String,
         on: String,
     },
-    /// The plane was suspended; its data is deleted on `deleted_on`.
+    /// The plane was suspended; its data is deleted on `deleted_on`, when the provisioner has set a date.
     PlaneSuspended {
         address: String,
-        deleted_on: String,
+        deleted_on: Option<String>,
     },
     /// A week before a suspended plane's data is deleted, on `deleted_on`.
     PlaneDeletionSoon {
@@ -279,9 +279,11 @@ pub fn render(kind: &Kind, about: &About<'_>) -> Rendered {
             format!("{org}'s hosted plane is suspended"),
             vec![
                 format!("{org}'s hosted plane at {address} is suspended because {org} has no paid plan."),
-                format!(
-                    "Its data is kept until {deleted_on}, then deleted. Choose a plan before then and it starts again."
-                ),
+                match deleted_on {
+                    Some(on) => format!("Its data is kept until {on}, then deleted. Choose a plan before then and it starts again."),
+                    None => "Its data is kept for 30 days, then deleted. Choose a plan before then and it starts again."
+                        .to_string(),
+                },
             ],
             ("Choose a plan".into(), billing),
         ),
@@ -407,7 +409,10 @@ pub fn samples() -> Vec<(&'static str, Kind)> {
         ),
         (
             "Plane suspended",
-            Kind::PlaneSuspended { address: "acme.fleetlayer.cloud".into(), deleted_on: "13 January 2027".into() },
+            Kind::PlaneSuspended {
+                address: "acme.fleetlayer.cloud".into(),
+                deleted_on: Some("13 January 2027".into()),
+            },
         ),
         (
             "Plane deleted soon",
