@@ -3264,3 +3264,21 @@ a.stat-cell:hover {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* The CLI sign-in's details (sc-10759): the code, when, where from, and the name the request chose. */
+.device-facts {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: var(--space-1) var(--space-4);
+  margin: 0;
+  font-size: var(--text-sm);
+}
+
+.device-facts dt {
+  color: var(--color-muted);
+}
+
+.device-facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
