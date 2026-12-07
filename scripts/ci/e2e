@@ -39,9 +39,7 @@ mkdir -p "$out/screenshots" "$run/storage/app" "$run/storage/framework" "$run/st
 ln -sfn "$root/frontend/dist" "$run/public"
 
 # A fresh database every run.
-db=${DATABASE_URL##*/}
-psql "${DATABASE_URL%/*}/postgres" -qc "DROP DATABASE IF EXISTS $db WITH (FORCE)"
-psql "${DATABASE_URL%/*}/postgres" -qc "CREATE DATABASE $db"
+node "$root/e2e/fresh-database.mjs" || fail "couldn't drop and create the database DATABASE_URL names"
 
 export APP_ENV=local APP_BASE_PATH=$run APP_URL=http://127.0.0.1:$port SERVER_HOST=127.0.0.1 SERVER_PORT=$port
 key=$(head -c 32 /dev/urandom | base64)
