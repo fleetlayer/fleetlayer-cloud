@@ -263,6 +263,7 @@ async fn subscription_event(org_id: i64, created: i64, sub: Option<&str>, change
                        stripe_subscription_id = COALESCE({sub}, stripe_subscription_id), \
                        billing_problem = CASE WHEN {problem} THEN {PAYMENT_FAILED} \
                          WHEN {settled} AND billing_problem = {PAYMENT_FAILED} THEN NULL ELSE billing_problem END, \
+                       payment_failing_since = CASE WHEN {problem} THEN COALESCE(payment_failing_since, now()) END, \
                        updated_at = now() WHERE id = {org_id}"
                 )
                 .update()
@@ -276,6 +277,7 @@ async fn subscription_event(org_id: i64, created: i64, sub: Option<&str>, change
                     "UPDATE organizations SET plan = CASE WHEN plan = 'staff' THEN plan ELSE 'none' END, \
                        subscription_status = 'canceled', stripe_subscription_id = COALESCE({sub}, stripe_subscription_id), \
                        cancel_at_period_end = false, current_period_end = NULL, storage_packs = 0, \
+                       payment_failing_since = NULL, \
                        billing_problem = CASE WHEN billing_problem IN ({TWO_SUBSCRIPTIONS}, {PAYMENT_FAILED}) THEN NULL \
                          ELSE billing_problem END, \
                        updated_at = now() WHERE id = {org_id}"

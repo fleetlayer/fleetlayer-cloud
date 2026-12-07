@@ -129,6 +129,12 @@ impl Standing {
     }
 }
 
+/// Whether `org`'s payment has been failing for longer than `FLEETLAYER_PAST_DUE_DAYS` at `now`.
+fn past_due_too_long(org: &Organization, now: Timestamp) -> bool {
+    let days = laravel::config().section::<crate::config::Stripe>().past_due_days;
+    org.payment_failing_since.is_some_and(|since| since + laravel::time::SignedDuration::from_hours(24 * days) <= now)
+}
+
 /// Organization `org`'s standing at `now`.
 #[must_use]
 pub fn standing(org: &Organization, now: Timestamp) -> Standing {
@@ -137,7 +143,8 @@ pub fn standing(org: &Organization, now: Timestamp) -> Standing {
     }
     match org.subscription_status.as_deref() {
         Some("active" | "trialing") if org.stripe_subscription_id.is_some() => Standing::Active,
-        Some("past_due") if org.stripe_subscription_id.is_some() => Standing::PastDue,
+        // Paid up while Stripe retries, for `FLEETLAYER_PAST_DUE_DAYS` from the first failure (sc-10760)
+        Some("past_due") if org.stripe_subscription_id.is_some() && !past_due_too_long(org, now) => Standing::PastDue,
         _ if org.trial_ends_at > now => Standing::Trial,
         _ => Standing::Lapsed,
     }
