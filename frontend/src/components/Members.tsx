@@ -166,6 +166,12 @@ export function Members({
                 <td>
                   <span className="mono">{i.invitee}</span>{' '}
                   <span className="muted">invited {timeAgo(i.created_at)}</span>
+                  {i.waits_for_staff && (
+                    <p className="muted invite-waits">
+                      New to Fleetlayer, so they wait on the waitlist until we let them in: hosted Fleetlayer is
+                      invite-only for now.
+                    </p>
+                  )}
                 </td>
                 <td>
                   <Pill>{i.role}</Pill>

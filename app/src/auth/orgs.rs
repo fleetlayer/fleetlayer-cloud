@@ -129,7 +129,7 @@ pub async fn show(
     let org = Organization::find_or_fail(org_id).await?;
     let admin = role == Role::Admin;
     let billing = super::billing_owner::may_manage(user.id, Some(role), org_id).await?;
-    let invitations = if admin { super::invitations::pending(org_id).await? } else { Vec::new() };
+    let invitations = if admin { super::invitation_admin::pending(org_id).await? } else { Vec::new() };
     Ok(Json(json!({
         "slug": org.slug, "name": org.name, "role": role.as_str(),
         "billing": crate::billing::summary(&org),

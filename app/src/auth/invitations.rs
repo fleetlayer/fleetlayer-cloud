@@ -133,26 +133,6 @@ pub(super) fn uuid(s: &str) -> laravel::Result<String> {
     laravel::str::Uuid::parse_str(s).map(|u| u.to_string()).map_err(|_| laravel::abort(404))
 }
 
-/// An organization's pending invitations, newest first, expired ones included (its admins can send them again).
-///
-/// # Errors
-/// On a database error.
-pub async fn pending(org_id: i64) -> laravel::Result<Vec<Value>> {
-    let rows = db::query!(
-        "SELECT json_build_object('id', i.pid, \
-           'invitee', COALESCE(i.email, '@' || i.login || CASE i.forge WHEN 'github' THEN ' (GitHub)' \
-             WHEN 'gitlab' THEN ' (GitLab)' ELSE '' END), \
-           'email', i.email, 'forge', i.forge, 'login', i.login, 'role', i.role, \
-           'created_at', to_char(i.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), \
-           'expires_at', to_char(i.expires_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), \
-           'expired', i.expires_at <= now())::text AS j \
-         FROM invitations i WHERE i.organization_id = {org_id} AND i.accepted_at IS NULL ORDER BY i.id DESC"
-    )
-    .select()
-    .await?;
-    rows.iter().map(|r| json_of(&r.try_get::<String>("j")?)).collect()
-}
-
 /// An organization's members, admins first then by name, with their GitHub logins (a Google identity's login is its
 /// address, so it's left out), and which one is the billing owner; emails only for its admins.
 ///
@@ -183,7 +163,7 @@ pub async fn members(
 ) -> laravel::Result<Json<Value>> {
     let (org_id, _, role) = org_role(&user, &org).await?;
     let admin = role == Role::Admin;
-    let invitations = if admin { pending(org_id).await? } else { Vec::new() };
+    let invitations = if admin { super::invitation_admin::pending(org_id).await? } else { Vec::new() };
     Ok(Json(json!({ "members": members_json(org_id, admin).await?, "invitations": invitations })))
 }
 

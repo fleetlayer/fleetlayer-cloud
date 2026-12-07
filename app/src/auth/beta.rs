@@ -144,6 +144,23 @@ pub async fn to_waitlist(id: &Identity, session: &Session) -> laravel::Result<la
     Ok(page)
 }
 
+/// Someone new asked for an emailed sign-in link while sign-ups are closed and nothing admits them: when an
+/// organization's invitation names their address, it goes on the waitlist (its usual confirmation email tells them
+/// so), marked with that organization, as a provider sign-in does ([`to_waitlist`]). Otherwise nothing happens.
+///
+/// # Errors
+/// On a database error.
+pub async fn email_to_waitlist(email: &str, app_url: &str) -> laravel::Result<()> {
+    let Some(org) = waiting_invitation(&[email.to_string()], None).await? else { return Ok(()) };
+    let Ok(join) = crate::waitlist::Join::parse(Some(email), None, None, None) else { return Ok(()) };
+    crate::waitlist::record(&join, app_url).await?;
+    let email = email.to_lowercase();
+    db::query!("UPDATE waitlist SET invited_to = {org}, updated_at = now() WHERE lower(email) = {email}")
+        .update()
+        .await?;
+    Ok(())
+}
+
 /// Whether this sign-in would be admitted ([`admission`]), from its verified addresses and GitHub login.
 ///
 /// # Errors

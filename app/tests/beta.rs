@@ -406,6 +406,44 @@ async fn an_emailed_link_signs_in_once(app: Application) -> laravel::Result<()> 
     Ok(())
 }
 
+/// An organization's invitation whose sender can't admit anyone: asking for an emailed link puts the address on the
+/// waitlist, marked with the organization, and its admins see the invitation waits for staff.
+#[laravel::test(app = closed)]
+async fn an_invitation_that_cant_admit_waitlists_its_emailed_address(app: Application) -> laravel::Result<()> {
+    // Not admitted through a beta invitation of their own: they can't admit anyone
+    let lead =
+        create!(User { pid: laravel::str::uuid7(), name: "Lead", email: "lead@example.com", staff: false }).await?;
+    let org = app::testing::fixtures::organization("acme").await?;
+    app::testing::fixtures::member(&org, &lead, "admin").await?;
+    let (org_id, lead_id) = (org.id, lead.id);
+    db::query!(
+        "INSERT INTO invitations (pid, organization_id, email, role, invited_by) \
+         VALUES (gen_random_uuid(), {org_id}, 'new@example.com', 'member', {lead_id})"
+    )
+    .insert()
+    .await?;
+    let page = app.get("/api/ui/orgs/acme/members").acting_as(&lead).await;
+    assert_eq!(page.json()["invitations"][0]["waits_for_staff"], true, "{}", page.json());
+
+    post(&app, "/auth/email", &[("email", "new@example.com")], None).await.assert_ok().assert_see("Check your inbox");
+    assert_eq!(emails("sign_in_link", "new@example.com").await?, 0, "no link: nothing admits them");
+    assert_eq!(emails("waitlist_confirm", "new@example.com").await?, 1, "the waitlist tells them");
+    let invited_to: Option<Option<String>> =
+        db::query!("SELECT invited_to FROM waitlist WHERE email = 'new@example.com'").scalar().await?;
+    assert_eq!(invited_to.flatten().as_deref(), Some("acme"), "staff see who invited them");
+
+    // Once its sender can admit, it doesn't wait
+    db::query!(
+        "INSERT INTO beta_invites (pid, email, expires_at, accepted_by, accepted_at) \
+         VALUES (gen_random_uuid(), 'lead@example.com', now() + interval '1 day', {lead_id}, now())"
+    )
+    .insert()
+    .await?;
+    let page = app.get("/api/ui/orgs/acme/members").acting_as(&lead).await;
+    assert_eq!(page.json()["invitations"][0]["waits_for_staff"], false);
+    Ok(())
+}
+
 #[laravel::test(app = closed)]
 async fn a_link_goes_only_to_an_account_or_an_invitation(app: Application) -> laravel::Result<()> {
     // Someone new, not invited: the same page, and nothing sent or kept
