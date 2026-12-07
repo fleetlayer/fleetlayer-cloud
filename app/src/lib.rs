@@ -20,6 +20,7 @@ pub mod plane_setup;
 pub mod plane_staff;
 pub mod planes;
 pub mod reporting;
+pub mod retention;
 #[path = "../database/seeders/mod.rs"]
 pub mod seeders;
 pub mod testing;
