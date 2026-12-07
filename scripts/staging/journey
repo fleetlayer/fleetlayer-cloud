@@ -189,11 +189,25 @@ pending() { k exec -n "cell-$cell" deploy/control -c control -- fleetlayer-contr
 if wait_until "the close is waiting for approval" 60 pending; then
   list=$(k exec -n "cell-$cell" deploy/control -c control -- fleetlayer-control approvals list 2>&1)
   note "waiting: $(grep -i pending <<<"$list" | head -1)"
-  id=$(grep -i pending <<<"$list" | grep -oE '\b[0-9]+\b|ap_[a-z0-9]+' | head -1)
-  by_hand sc-10762 "the operator approved it with the cell's admin token (fleetlayer-control approvals approve): the owner has no way to"
+  id=$(grep -i pending <<<"$list" | grep -oE 'ap_[a-z0-9]+' | head -1)
+  by_hand sc-10762 "the operator approved it with the cell's admin token (fleetlayer-control approvals approve): the owner has no way to yet"
   k exec -n "cell-$cell" deploy/control -c control -- fleetlayer-control approvals approve "$id" >/dev/null 2>&1 || broke "approving $id: $list"
-  closed() { lap a grep -qiE 'closed|done' /home/c/close.out; }
-  wait_until "the approved close went through" 60 closed || broke "after the approval, the close says: $(lap a cat /home/c/close.out)"
+  # The close doesn't wait: it answers "try again once they've approved it" (-32011), so the agent asks again, as an
+  # agent would, every 10 seconds (faster trips the per-session limit: -32016, 10 actions a minute).
+  done=
+  for _ in 1 2 3 4 5 6; do
+    sleep 10
+    lap a sh -c "CLAUDE_CODE_SESSION_ID=$one fleetlayer session close $two@laptop-b > /home/c/close.out 2>&1" && {
+      done=1
+      break
+    }
+    lap a grep -q 'needs its person' /home/c/close.out || break
+  done
+  if [ -n "$done" ]; then
+    note "asked again after the approval, the close went through: $(lap a head -c 200 /home/c/close.out)"
+  else
+    broke "after the approval, the close says: $(lap a cat /home/c/close.out)"
+  fi
 else
   broke "no approval was asked for: the close says $(lap a cat /home/c/close.out)"
 fi

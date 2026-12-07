@@ -8,6 +8,8 @@ here=$(cd "$(dirname "$0")" && pwd)
 if [ -f "$STAGING_WORK/app.pids" ]; then
   mapfile -t pids <"$STAGING_WORK/app.pids"
   kill "${pids[@]}" 2>/dev/null
+  sleep 1
+  kill -9 "${pids[@]}" 2>/dev/null
 fi
 mapfile -t gone < <(docker ps -aq --filter "name=-$STAGING_ID\$")
 # The containers' anonymous volumes (k3s declares several) are listed first and removed after: `docker rm -v` left them

@@ -44,7 +44,14 @@ while :; do
   sleep 30
 done
 note "every card ready $((SECONDS - t0))s after the first request"
-grep -c 'cells sync' "$w/app/schedule.log" | xargs -I{} echo "   the cells job logged {} errors"
+# The scheduler's warnings and errors, shown whole: a count alone said nothing on 8 Dec 2026.
+errs=$(grep -hE ' (WARN|ERROR) ' "$w/app/schedule.log" "$w/app/serve.log" 2>/dev/null | cut -d' ' -f2- | sort | uniq -c | sort -rn | head -5)
+if [ -n "$errs" ]; then
+  note "the account service's warnings and errors (count, first 5 kinds):"
+  while IFS= read -r line; do note "  ${line:0:300}"; done <<<"$errs"
+else
+  note "the account service logged no warnings or errors"
+fi
 cells_json | jq -r '.items[] | select(.metadata.name | startswith("load")) | .status.node' | sort | uniq -c | sed 's/^/   cells on /'
 k get pods -A --no-headers | awk '{print $1}' | grep -c '^cell-' | xargs -I{} echo "   {} pods in cell namespaces"
 usage | sed 's/^/   /'

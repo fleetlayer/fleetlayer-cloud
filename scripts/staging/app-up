@@ -50,7 +50,9 @@ appenv() { env -i PATH="$PATH" HOME="$HOME" "${app_env[@]}" "$@"; }
 appenv "$bin" migrate --force >"$w/app/migrate.log" 2>&1 || { tail -20 "$w/app/migrate.log"; exit 1; }
 appenv "$bin" user:create --email staff@staging.test --name Staff --staff >/dev/null
 for p in serve schedule:work; do
-  appenv nohup "$bin" "$p" >"$w/app/${p%%:*}.log" 2>&1 &
+  # exec all the way down, so $! is the app itself and down's kill reaches it (a function in the background left the
+  # app running under a subshell's pid, and the next run on the box found its port taken, 7 Dec 2026).
+  (exec env -i PATH="$PATH" HOME="$HOME" "${app_env[@]}" nohup "$bin" "$p" >"$w/app/${p%%:*}.log" 2>&1) &
   echo $! >>"$w/app.pids"
 done
 echo "app=http://127.0.0.1:$app_port" >>"$env_file"
