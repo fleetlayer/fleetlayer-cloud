@@ -24,6 +24,7 @@ victim=$(cells_json | jq -r --argjson ready "$(k get nodes -o json | jq '[.items
 cell=$(cells_json | jq -r --arg v "$victim" '[.items[] | select(.status.node == $v and .status.healthy == true) | .metadata.name] | first // empty')
 [ -n "$cell" ] || { broke "partition: no healthy cell on $victim"; exit 1; }
 on_victim=$(cells_json | jq --arg v "$victim" '[.items[] | select(.status.node == $v)] | length')
+was_on=$(cells_json | jq -r --arg v "$victim" '[.items[] | select(.status.node == $v) | .metadata.name] | join(" ")')
 ns=cell-$cell
 old_pod=$(k get pods -n "$ns" -l fleetlayer.dev/template=control -o jsonpath='{.items[0].metadata.name} {.items[0].status.podIP}')
 old_ip=${old_pod#* }
@@ -72,6 +73,11 @@ NFT
 cut || { broke "partition: nft in $container's network namespace"; kill "$probe_pid"; exit 1; }
 tp=$((SECONDS - t0))
 note "cut off at ${tp}s"
+# Every cell as the manager sees it at the cut, for working out a failover that doesn't come (a cell still placed on an
+# earlier lost node holds every failover back).
+k get cells -o json | jq -r '.items[] | "\(.metadata.name) \(.status.node) \(.status.healthy) \(.metadata.annotations // {} | tostring)"' \
+  >"$w/partition-cells-at-cut.txt"
+note "cells at the cut by node: $(cut -d' ' -f2 "$w/partition-cells-at-cut.txt" | sort | uniq -c | tr -s ' ' | paste -sd, -)"
 
 notready=""
 failed_over=""
@@ -129,8 +135,18 @@ if [ -z "$old_gone" ]; then
 elif [ -n "$failed_over" ] && [ "$old_gone" -gt "$failed_over" ]; then
   broke "sc-10875: $cell failed over $((old_gone - failed_over))s before the ingress stopped sending to the cut-off copy"
 fi
-[ -n "$failed_over" ] || broke "sc-10818: $cell wasn't failed over within ${watch_secs}s of the cut"
+if [ -z "$failed_over" ]; then
+  broke "sc-10818: $cell wasn't failed over within ${watch_secs}s of the cut"
+  note "every cell at the cut (name, node, healthy, annotations):"
+  cut -c1-300 "$w/partition-cells-at-cut.txt" | sed 's/^/     /'
+fi
+# Where each cell that was on the cut-off node is now, and what the manager wrote on it.
+note "the cells that were on $victim, now:"
+k get cells -o json | jq -r --arg v "$victim" --argjson was "$(jq -nc --arg s "$was_on" '$s | split(" ")')" \
+  '.items[] | select(.metadata.name | IN($was[])) | "     \(.metadata.name) on \(.status.node), failover \(.spec.failover // 0), healthy \(.status.healthy), annotations \(.metadata.annotations // {} | tostring)"' |
+  cut -c1-300
 # What the manager made of it: its failover decisions and guards, for the timings above.
 note "the cell manager's log about lost nodes and failovers:"
-k logs -n fleetlayer-cells deploy/manager --since=20m 2>&1 | grep -iE 'lost|failover|guard|notready' | tail -15 | cut -c1-300 | sed 's/^/     /'
+k logs -n fleetlayer-cells deploy/manager --since=60m 2>&1 | grep -iE 'lost|failing over|failover|watcher|not failed over|guard' |
+  grep -v 'deleting a pod' | tail -25 | cut -c1-300 | sed 's/^/     /'
 step "partition done"

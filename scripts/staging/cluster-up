@@ -5,7 +5,7 @@
 # wildcard certificate from a CA made for the run: the cells can't end TLS themselves yet (sc-10767).
 #
 #   STAGING_WORK=<empty dir> STAGING_ID=<name> FL_REPO=<fleetlayer checkout> FL_BIN=<its target/debug> \
-#     [AGENTS=1] [MAX_PODS=250] scripts/staging/cluster-up
+#     [AGENTS=1] [MAX_PODS=250] [FAILOVER_MAX_PER_HOUR=<n>] scripts/staging/cluster-up
 #
 # Writes $STAGING_WORK/staging.env for the other scripts. scripts/staging/down removes it all.
 set -euo pipefail
@@ -129,6 +129,7 @@ network:
     - { cidr: "$subnet", ports: [8333] }
 health:
   interval_secs: 15
+${FAILOVER_MAX_PER_HOUR:+failover: { max_cells_per_hour: $FAILOVER_MAX_PER_HOUR \}}
 provisioner:
   region: eu
   release: "1.0.0"
