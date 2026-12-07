@@ -65,6 +65,9 @@ describe('the getting-started page', () => {
     const input = getByLabelText('Name') as HTMLInputElement
     const submit = getByRole('button', { name: 'Keep this name' }) as HTMLButtonElement
     expect(submit.disabled).toBe(true)
+    // The name ends up in public certificate logs: said before it's chosen, and tied to the field
+    expect(input.getAttribute('aria-describedby')).toBe('plane-name-hint')
+    expect(document.getElementById('plane-name-hint')?.textContent).toContain('The name is public')
 
     fireEvent.change(input, { target: { value: 'Taken Name' } })
     expect(input.value).toBe('taken-name')
