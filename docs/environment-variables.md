@@ -73,6 +73,7 @@ Payments through Stripe. Production refuses to start on a test key, which would 
 | `FLEETLAYER_STRIPE_SECRET_KEY` | string |  | Secret. Stripe's secret or restricted key: a live one (`sk_live_`, `rk_live_`) in production. Unset, the app runs without billing (as it does while only the waitlist is open). |
 | `FLEETLAYER_STRIPE_WEBHOOK_SECRET` | string |  | Secret. The webhook's signing secret. Stripe's endpoint is `/webhooks/stripe` on the API host. |
 | `FLEETLAYER_PAST_DUE_DAYS` | integer | `14` | Days a subscription whose payment failed (Stripe's `past_due`, while it retries) still counts as paid up, from the first failure. After that the organization counts as lapsed, as it does once Stripe stops retrying. |
+| `FLEETLAYER_STRIPE_API_URL` | string |  | Tests only: a stand-in for Stripe's API that the end-to-end tests run (e2e/fakes). Only where `APP_ENV` is `local` or `testing`, and never with a live key: otherwise the app refuses to start with it set. Example: `http://127.0.0.1:5161/stripe/v1`. |
 
 ## Heartbeats
 

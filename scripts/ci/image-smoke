@@ -2,8 +2,9 @@
 # The built image boots before it's deployed: with a throwaway Postgres, the migrations run (`migrate --force`, as the
 # deploy's hook does), the web server answers /status, the waitlist and the sign-in page, and the worker and the
 # scheduler are still running after a few seconds. Then it refuses to start with an end-to-end stand-in for an outside
-# service set (FLEETLAYER_POSTMARK_API_URL), as anything but local or testing must. Settings production requires get placeholders; nothing reaches an
-# outside service. CI's image job runs it on the pushed digest; run it by hand on any image.
+# service set (FLEETLAYER_POSTMARK_API_URL, FLEETLAYER_STRIPE_API_URL), as anything but local or testing must.
+# Settings production requires get placeholders; nothing reaches an outside service. CI's image job runs it on the
+# pushed digest; run it by hand on any image.
 #
 #   scripts/ci/image-smoke <image>
 set -eu
@@ -114,4 +115,5 @@ refuse() {
   fi
 }
 refuse FLEETLAYER_POSTMARK_API_URL=http://127.0.0.1:5161/postmark
+refuse FLEETLAYER_STRIPE_API_URL=http://127.0.0.1:5161/stripe/v1
 exit $failed

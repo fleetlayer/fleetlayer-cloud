@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # The end-to-end tests (e2e/): the app as built, the Rust server serving the built frontend from public/ as the image
 # does, with a fresh database, clicked through in Chromium. APP_ENV=local with the development sign-in on, and one
-# host for everything (the host URLs unset), so the tests sign in without GitHub. The outside services are stand-ins
-# (e2e/fakes/server.mjs, on E2E_FAKES_PORT): the app's emails go to its fake Postmark, which the tests read, and the
-# worker (queue:work) sends them as in production. Screenshots go to tmp/e2e/screenshots (CI sends them to VisualCI),
-# the logs to tmp/e2e/{server,worker,fakes}.log.
+# host for everything (only the app's URL set, for links and Stripe's return addresses), so the tests sign in without
+# GitHub. The outside services are stand-ins
+# (e2e/fakes/server.mjs, on E2E_FAKES_PORT): the app's emails go to its fake Postmark, which the tests read, sent by
+# the worker (queue:work) as in production, and its payments to a fake Stripe, which signs its webhooks. Screenshots
+# go to tmp/e2e/screenshots (CI sends them to VisualCI), the logs to tmp/e2e/{server,worker,fakes}.log.
 #
 #   scripts/ci/e2e [playwright test's arguments, such as a file or --grep]
 #
@@ -26,6 +27,10 @@ fail() {
   exit 1
 }
 
+# Another run's server on the same port would answer for this one, and the tests would run against it.
+for p in "$port" "$fakes_port"; do
+  ! curl -s --max-time 2 -o /dev/null "http://127.0.0.1:$p/" || fail "port $p is in use: set E2E_PORT and E2E_FAKES_PORT"
+done
 [ -x "$app" ] || fail "no app at $app: build it (cargo build -p fleetlayer-cloud) or set E2E_APP_BIN"
 [ -f "$root/frontend/dist/index.html" ] || fail "the frontend isn't built: pnpm build in frontend/"
 
@@ -49,9 +54,14 @@ export FLEETLAYER_TERMS_VERSION=2026-12-07 FLEETLAYER_TERMS_URL=https://fleetlay
 # Emails go to the fake Postmark (a development-only setting: anywhere else the app won't start with it).
 export FLEETLAYER_POSTMARK_SERVER_TOKEN=e2e-postmark-token
 export FLEETLAYER_POSTMARK_API_URL=http://127.0.0.1:$fakes_port/postmark
+# Payments go to the fake Stripe, with a test key (the app refuses a live one beside a stand-in) and a webhook secret
+# the fake signs its events with: the app's own signature check runs on them.
+export FLEETLAYER_STRIPE_SECRET_KEY=sk_test_e2e FLEETLAYER_STRIPE_WEBHOOK_SECRET=whsec_e2e
+export FLEETLAYER_STRIPE_API_URL=http://127.0.0.1:$fakes_port/stripe/v1
 # GitHub sign-in configured, as in production, so the sign-in page offers it; nothing here reaches GitHub.
 export GITHUB_CLIENT_ID=e2e-placeholder GITHUB_CLIENT_SECRET=e2e-placeholder
-unset FLEETLAYER_SITE_URL FLEETLAYER_APP_URL FLEETLAYER_API_URL
+unset FLEETLAYER_SITE_URL FLEETLAYER_API_URL
+export FLEETLAYER_APP_URL=$APP_URL
 
 "$app" migrate --force >"$out/migrate.log" 2>&1 || { cat "$out/migrate.log" >&2; fail "migrations failed"; }
 "$app" user:create --email staff@e2e.test --name Staff --staff >>"$out/migrate.log" 2>&1 ||
@@ -75,8 +85,9 @@ wait_for() {
   done
 }
 
-E2E_FAKES_PORT=$fakes_port E2E_POSTMARK_TOKEN=$FLEETLAYER_POSTMARK_SERVER_TOKEN \
-  node "$root/e2e/fakes/server.mjs" >"$out/fakes.log" 2>&1 &
+E2E_FAKES_PORT=$fakes_port E2E_FAKES_URL=http://127.0.0.1:$fakes_port E2E_APP_URL=http://127.0.0.1:$port \
+  E2E_POSTMARK_TOKEN=$FLEETLAYER_POSTMARK_SERVER_TOKEN E2E_STRIPE_KEY=$FLEETLAYER_STRIPE_SECRET_KEY \
+  E2E_STRIPE_WEBHOOK_SECRET=$FLEETLAYER_STRIPE_WEBHOOK_SECRET node "$root/e2e/fakes/server.mjs" >"$out/fakes.log" 2>&1 &
 pids+=($!)
 wait_for fakes "$!" "$out/fakes.log" "http://127.0.0.1:$fakes_port/_fake/up"
 

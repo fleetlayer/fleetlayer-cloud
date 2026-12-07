@@ -44,7 +44,7 @@ pub fn configure() -> ApplicationBuilder {
             config::report(config);
             http::hosts::check(config.section::<config::HostUrls>(), production)?;
             forge::check_github(config)?;
-            billing::check(config.section::<config::Stripe>(), production)?;
+            billing::check(config.section::<config::Stripe>(), &config.app.env)?;
             http::security::check(config, production)?;
             config.section::<config::DevLogin>().check(&config.app.env)?;
             config.section::<config::Postmark>().check(&config.app.env)?;

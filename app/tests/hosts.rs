@@ -186,31 +186,28 @@ async fn every_response_carries_the_security_headers(app: Application) {
         .assert_header("x-frame-options", "DENY");
 }
 
-/// The end-to-end tests' stand-in for Postmark can't be set in production (or anything that isn't local or testing):
-/// every email, sign-in links included, would go to it.
+/// The end-to-end tests' stand-ins for Postmark and Stripe can't be set in production (or anything that isn't local or
+/// testing): every email, sign-in links included, or every Stripe call with its key, would go to them.
 #[tokio::test(flavor = "multi_thread")]
-async fn production_refuses_a_stand_in_for_postmark() {
+async fn production_refuses_the_stand_ins() {
     let hosts = [
         ("FLEETLAYER_SITE_URL", "https://fleetlayer.test"),
         ("FLEETLAYER_APP_URL", "https://app.fleetlayer.test"),
         ("FLEETLAYER_API_URL", "https://api.fleetlayer.test"),
     ];
-    let stand_in = ("FLEETLAYER_POSTMARK_API_URL", "http://127.0.0.1:5161/postmark");
-    for env in ["production", "staging", "prod"] {
-        let app = in_production().with_envs(hosts).with_env("APP_ENV", env).with_envs([stand_in]).create();
-        let refused = app.boot().await.expect_err("it doesn't boot with FLEETLAYER_POSTMARK_API_URL set");
-        let refused = format!("{refused:?}");
-        assert!(refused.contains("FLEETLAYER_POSTMARK_API_URL"), "{env}: {refused}");
-        assert!(refused.contains(&format!("APP_ENV={env}")), "{env}: {refused}");
+    let stand_ins = [
+        ("FLEETLAYER_POSTMARK_API_URL", "http://127.0.0.1:5161/postmark"),
+        ("FLEETLAYER_STRIPE_API_URL", "http://127.0.0.1:5161/stripe/v1"),
+    ];
+    for (name, url) in stand_ins {
+        for env in ["production", "staging", "prod"] {
+            let app = in_production().with_envs(hosts).with_env("APP_ENV", env).with_env(name, url).create();
+            let refused = format!("{:?}", app.boot().await.expect_err("it doesn't boot with a stand-in set"));
+            assert!(refused.contains(&format!("{name} is set with APP_ENV={env}")), "{name}, {env}: {refused}");
+        }
+        // An empty value is no stand-in
+        in_production().with_envs(hosts).with_env(name, " ").create().boot().await.expect("it boots");
     }
-    // An empty value is no stand-in
-    in_production()
-        .with_envs(hosts)
-        .with_env("FLEETLAYER_POSTMARK_API_URL", " ")
-        .create()
-        .boot()
-        .await
-        .expect("it boots");
 }
 
 /// The development sign-in can't exist in production: production won't boot with FLEETLAYER_DEV_LOGIN on, and without it the
