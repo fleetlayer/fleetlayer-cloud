@@ -12,7 +12,7 @@ import {
   useWithdrawInvitation,
 } from '../api/hooks'
 import type { Invitation, Member, MemberSource, Role } from '../api/types'
-import { Avatar, Button, Help, Pill } from './ui'
+import { Avatar, Button, Help, Pill, TableWrap } from './ui'
 import { fullDate, timeAgo } from '../lib/format'
 
 const ROLES: { value: Role; label: string; body: string }[] = [
@@ -68,7 +68,7 @@ export function Members({
 
       {isAdmin && <InviteForm org={org} />}
 
-      <div className="table-wrap">
+      <TableWrap label="Members">
         <table className="tbl">
           <thead>
             <tr>
@@ -223,7 +223,7 @@ export function Members({
             ))}
           </tbody>
         </table>
-      </div>
+      </TableWrap>
       {actionError && <p className="field-error">{errorMessage(actionError)}</p>}
     </section>
   )

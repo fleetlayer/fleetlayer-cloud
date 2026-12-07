@@ -20,7 +20,7 @@ import {
 } from '../api/hooks'
 import type { BillingSummary, Org, PlansData } from '../api/types'
 import { QueryState } from '../components/QueryState'
-import { Button, ErrorBox, Help, Pill, Skeleton } from '../components/ui'
+import { Button, ErrorBox, Help, Pill, Skeleton, TableWrap } from '../components/ui'
 import { errorMessage } from '../api/client'
 import { billingDate, daysLeft } from '../lib/billing'
 import { fullDate, money } from '../lib/format'
@@ -450,7 +450,7 @@ function PaymentMethods({ org }: { org: string }) {
       {methods.length === 0 ? (
         <p className="muted">No payment methods.</p>
       ) : (
-        <div className="table-wrap">
+        <TableWrap label="Payment methods">
           <table className="tbl">
             <tbody>
               {methods.map((m) => (
@@ -498,7 +498,7 @@ function PaymentMethods({ org }: { org: string }) {
               ))}
             </tbody>
           </table>
-        </div>
+        </TableWrap>
       )}
     </section>
   )
@@ -524,7 +524,7 @@ function Invoices({ org }: { org: string }) {
       {invoices.length === 0 ? (
         <p className="muted">No invoices yet.</p>
       ) : (
-        <div className="table-wrap">
+        <TableWrap label="Invoices">
           <table className="tbl">
             <thead>
               <tr>
@@ -563,7 +563,7 @@ function Invoices({ org }: { org: string }) {
               })}
             </tbody>
           </table>
-        </div>
+        </TableWrap>
       )}
       {q.hasNextPage && (
         <Button size="sm" loading={q.isFetchingNextPage} onClick={() => q.fetchNextPage()}>

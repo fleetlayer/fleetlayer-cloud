@@ -270,6 +270,12 @@ a:hover {
   text-underline-offset: 3px;
 }
 
+/* A link inside a sentence is underlined: its colour alone isn't enough against grey or red text (WCAG 1.4.1) */
+:where(p, dd, .field-error, .notice) a:not(.btn) {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
 img {
   max-width: 100%;
   display: block;

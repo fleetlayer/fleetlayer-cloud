@@ -206,7 +206,7 @@ const COPY: &str = "copy:";
 
 /// The email's HTML: its paragraphs and one button, in a plain single column, and with `footer` the "Questions? Reply
 /// to this email." line under it.
-fn html(paragraphs: &[String], button: (&str, &str), footer: bool) -> String {
+fn html(subject: &str, paragraphs: &[String], button: (&str, &str), footer: bool) -> String {
     let body: String = paragraphs
         .iter()
         .map(|p| match p.strip_prefix(COPY) {
@@ -228,7 +228,8 @@ fn html(paragraphs: &[String], button: (&str, &str), footer: bool) -> String {
         ""
     };
     format!(
-        "<!doctype html><html><body style=\"margin:0;padding:24px;background:#f8fafc\">\
+        "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>{title}</title></head>\
+         <body style=\"margin:0;padding:24px;background:#f8fafc\">\
          <div style=\"max-width:560px;margin:0 auto;padding:32px;background:#ffffff;border:1px solid #e2e8f0;\
          border-radius:8px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif\">\
          <p style=\"margin:0 0 24px;font-size:15px;font-weight:600;color:#0f172a\">Fleetlayer</p>{body}\
@@ -236,6 +237,7 @@ fn html(paragraphs: &[String], button: (&str, &str), footer: bool) -> String {
          background:#2563eb;color:#ffffff;border-radius:6px;font-size:14px;font-weight:600;text-decoration:none\">\
          {label}</a></p></div>{footer}</body></html>",
         url = escape(button.1),
+        title = escape(subject),
         label = escape(button.0),
     )
 }
@@ -482,7 +484,7 @@ pub fn render(kind: &Kind, about: &About<'_>) -> Rendered {
         ),
     };
     let button = (button.0.as_str(), button.1.as_str());
-    Rendered { text: text(&paragraphs, button, footer), html: html(&paragraphs, button, footer), subject }
+    Rendered { text: text(&paragraphs, button, footer), html: html(&subject, &paragraphs, button, footer), subject }
 }
 
 /// A role as the emails name it, with its article: "an admin", "a member", "a read-only member" (as the app's

@@ -3,7 +3,7 @@ import { useInviteFromWaitlist, useStaffWaitlist } from '../api/hooks'
 import { errorMessage } from '../api/client'
 import type { WaitlistEntry } from '../api/types'
 import { QueryState } from '../components/QueryState'
-import { Button, Empty, Pill } from '../components/ui'
+import { Button, Empty, Pill, TableWrap } from '../components/ui'
 import { fullDate, n, timeAgo } from '../lib/format'
 
 const FOR: Record<NonNullable<WaitlistEntry['use_case']>, string> = { own: 'Own use', team: 'A team' }
@@ -59,7 +59,7 @@ export function StaffWaitlistPage() {
       {entries.length === 0 ? (
         <Empty title="Nobody on the waitlist yet" />
       ) : (
-        <div className="table-wrap">
+        <TableWrap label="Waitlist">
           <table className="tbl">
             <thead>
               <tr>
@@ -117,7 +117,7 @@ export function StaffWaitlistPage() {
               ))}
             </tbody>
           </table>
-        </div>
+        </TableWrap>
       )}
     </div>
   )
