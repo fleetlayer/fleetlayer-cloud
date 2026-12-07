@@ -1,8 +1,9 @@
 // Signing in with a link by email (app/src/auth/email_login.rs): asking for one, the email, the page the link opens,
-// and what happens to a link used twice, a link that was never sent, an address that isn't one, an address without an
-// account while sign-ups are closed, and too many tries. The emails come from the fake Postmark (e2e/fakes).
+// and what happens to a link used twice, one never sent, one past its time, an address that isn't one, an address
+// without an account while sign-ups are closed, and too many tries. The emails come from the fake Postmark (e2e/fakes).
 import { type APIRequestContext, type Page, expect, test } from '@playwright/test'
 import { emailTo, emailsTo, linkTo } from './mail'
+import { expireSignInLinks } from './seed'
 import { shot } from './shots'
 
 /** An account for `email`, made through the development sign-in in a context of its own (the page stays signed out). */
@@ -64,6 +65,17 @@ test('a link that was never sent opens the same page as a used one', async ({ pa
     expect(res?.status()).toBe(404)
     await expect(page.getByRole('heading', { name: "This link doesn't work any more" })).toBeVisible()
   }
+})
+
+test('a link past its 15 minutes no longer works', async ({ page, request }) => {
+  const eve = 'eve@e2e.test'
+  await account(request, eve)
+  await askForLink(page, eve)
+  const link = linkTo(await emailTo(eve, 'Your Fleetlayer sign-in link'), '/auth/email/sign-in')
+  await expireSignInLinks(eve)
+  const res = await page.goto(link)
+  expect(res?.status()).toBe(404)
+  await expect(page.getByRole('heading', { name: "This link doesn't work any more" })).toBeVisible()
 })
 
 test('an address that isn’t one is refused, with the form to try again', async ({ page }) => {
