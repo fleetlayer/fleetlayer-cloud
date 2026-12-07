@@ -673,3 +673,30 @@ async fn the_webhook_reads_the_storage_packs(app: Application) -> laravel::Resul
     assert_eq!(packs, Some(0));
     Ok(())
 }
+
+/// sc-10760: the webhook takes only what this server's own Checkout would make. An event whose customer isn't the
+/// organization's, a subscription without a Fleetlayer plan's price, and Staff named in metadata change nothing.
+#[laravel::test(app = stripe)]
+async fn the_webhook_takes_only_fleetlayer_subscriptions_of_the_organizations_customer(
+    app: Application,
+) -> laravel::Result<()> {
+    let org = org().await?;
+    post(&app, checkout_completed(org, "sub_1", "staff", 100)).await.assert_ok();
+    assert_ne!(state(org).await?.0, "staff", "Stripe never makes an organization Staff");
+    post(&app, subscription("created", org, "sub_1", "active", "solo", 110)).await.assert_ok();
+    assert_eq!(state(org).await?.0, "solo");
+
+    // Another customer's subscription naming this organization in its metadata
+    let mut other = subscription("updated", org, "sub_1", "active", "company", 120);
+    other["data"]["object"]["customer"] = json!("cus_evil");
+    post(&app, other).await.assert_ok().assert_json_path("ignored", "not a Fleetlayer organization's");
+    assert_eq!(state(org).await?.0, "solo");
+
+    // A subscription to something else on the same customer
+    let mut foreign = subscription("updated", org, "sub_1", "active", "company", 130);
+    foreign["data"]["object"]["items"]["data"][0]["price"]["lookup_key"] = json!("something_else");
+    foreign["data"]["object"]["metadata"]["plan"] = json!("company");
+    post(&app, foreign).await.assert_ok().assert_json_path("ignored", "not a Fleetlayer plan's subscription");
+    assert_eq!(state(org).await?.0, "solo");
+    Ok(())
+}

@@ -55,12 +55,20 @@ pub async fn handle(
     let created = event["created"].as_i64().unwrap_or_default();
     let outcome = match kind {
         "checkout.session.completed" if object["mode"] == "subscription" => {
-            let plan = object["metadata"]["plan"].as_str().and_then(plan_by_id).map(|p| p.id);
+            // Never Staff: Stripe sells only the plans (sc-10760)
+            let plan = object["metadata"]["plan"]
+                .as_str()
+                .and_then(plan_by_id)
+                .filter(|p| p.id != super::STAFF.id)
+                .map(|p| p.id);
             let change = Change::Checkout { plan, customer: text(&object["customer"]) };
             subscription_event(org_id, created, object["subscription"].as_str(), change).await?
         }
         "customer.subscription.created" | "customer.subscription.updated" => {
-            subscription_event(org_id, created, object["id"].as_str(), Change::Subscription(State::of(object))).await?
+            let Some(state) = State::of(object) else {
+                return Ok(Json(json!({ "ignored": "not a Fleetlayer plan's subscription" })));
+            };
+            subscription_event(org_id, created, object["id"].as_str(), Change::Subscription(state)).await?
         }
         "customer.subscription.deleted" => {
             let outcome = subscription_event(org_id, created, object["id"].as_str(), Change::Ended).await?;
@@ -96,13 +104,23 @@ pub async fn handle(
     }))
 }
 
-/// The organization a Stripe object belongs to: its `metadata[organization_id]`, else its customer's organization.
+/// The organization a Stripe object belongs to: its `metadata[organization_id]` (when its customer, if any, is that
+/// organization's or it has none yet), else its customer's organization.
 async fn org_for(object: &Value) -> laravel::Result<Option<i64>> {
-    if let Some(id) = object["metadata"]["organization_id"].as_str().and_then(|s| s.parse::<i64>().ok()) {
-        let exists: Option<i64> = db::query!("SELECT id FROM organizations WHERE id = {id}").scalar().await?;
-        return Ok(exists);
-    }
     let customer = object["customer"].as_str().or_else(|| object["customer"]["id"].as_str());
+    if let Some(id) = object["metadata"]["organization_id"].as_str().and_then(|s| s.parse::<i64>().ok()) {
+        // The metadata names the organization, and its customer must be the organization's once it has one (sc-10760)
+        let found: Option<i64> = db::query!(
+            "SELECT id FROM organizations WHERE id = {id} \
+               AND ({customer}::text IS NULL OR stripe_customer_id IS NULL OR stripe_customer_id = {customer})"
+        )
+        .scalar()
+        .await?;
+        if found.is_none() {
+            tracing::warn!(organization = id, customer, "a Stripe object's customer isn't its organization's: ignored");
+        }
+        return Ok(found);
+    }
     let Some(customer) = customer else { return Ok(None) };
     db::query!("SELECT id FROM organizations WHERE stripe_customer_id = {customer}").scalar().await
 }
@@ -123,31 +141,27 @@ struct State {
 }
 
 impl State {
-    fn of(object: &Value) -> Self {
+    /// `None` for a subscription with no Fleetlayer plan's price (`fleetlayer_<plan>_monthly`): not ours (sc-10760).
+    fn of(object: &Value) -> Option<Self> {
         let items = object["items"]["data"].as_array().map(Vec::as_slice).unwrap_or_default();
         let lookup = |i: &Value| i["price"]["lookup_key"].as_str().map(str::to_string);
-        // The plan's item; a subscription from before storage packs has only that one
-        let plan_item = items.iter().find(|i| lookup(i).as_deref().and_then(plan_for_lookup_key).is_some());
-        let item = plan_item.or(items.first()).unwrap_or(&Value::Null);
+        let (item, plan) =
+            items.iter().find_map(|i| lookup(i).as_deref().and_then(plan_for_lookup_key).map(|p| (i, p.id)))?;
         let storage_packs = items
             .iter()
             .find(|i| lookup(i).as_deref() == Some(STORAGE_PRICE))
             .and_then(|i| i["quantity"].as_i64())
             .and_then(|q| i32::try_from(q).ok())
             .unwrap_or(0);
-        Self {
+        Some(Self {
             storage_packs,
-            plan: item["price"]["lookup_key"]
-                .as_str()
-                .and_then(plan_for_lookup_key)
-                .or_else(|| object["metadata"]["plan"].as_str().and_then(plan_by_id))
-                .map(|p| p.id),
+            plan: Some(plan),
             status: object["status"].as_str().map(str::to_string),
             cancel_at_period_end: object["cancel_at_period_end"].as_bool().unwrap_or(false)
                 || object["cancel_at"].is_i64(),
             period_end: object["current_period_end"].as_i64().or_else(|| item["current_period_end"].as_i64()),
             customer: object["customer"].as_str().map(str::to_string),
-        }
+        })
     }
 }
 
@@ -350,8 +364,10 @@ async fn adopt_another(
         .find(|s| s["id"].as_str().is_some() && s["id"].as_str() != ended && live_status(s["status"].as_str()));
     if let Some(sub) = other {
         // Its state as of now: newer than the deletion that prompted it.
-        subscription_event(org_id, created, sub["id"].as_str(), Change::Subscription(State::of(sub))).await?;
-        tracing::info!(org_id, subscription = sub["id"].as_str(), "adopted the other subscription");
+        if let Some(state) = State::of(sub) {
+            subscription_event(org_id, created, sub["id"].as_str(), Change::Subscription(state)).await?;
+            tracing::info!(org_id, subscription = sub["id"].as_str(), "adopted the other subscription");
+        }
     }
     Ok(())
 }
