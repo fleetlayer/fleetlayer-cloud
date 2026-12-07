@@ -104,6 +104,21 @@ new_serving=""
 [ -n "$failed_over" ] && new_serving=$(serving_at "$failed_over")
 [ -n "$new_serving" ] && note "${new_serving}s: the cell answers through the ingress from its new pod"
 
+# CUT_HOLD_MINUTES keeps the node cut off that long after the failover, for the cells the hourly cap held there: they
+# move only once the hour's earlier moves (load's) are an hour old. Each minute, how many are still on it.
+hold_until=$((SECONDS + ${CUT_HOLD_MINUTES:-0} * 60))
+if [ "${CUT_HOLD_MINUTES:-0}" -gt 0 ]; then
+  step "partition: $victim kept cut off for up to ${CUT_HOLD_MINUTES} minutes, for the cells the cap held"
+  held_cleared=""
+  while [ $SECONDS -lt $hold_until ]; do
+    left=$(cells_json </dev/null | jq --arg v "$victim" '[.items[] | select(.status.node == $v)] | length')
+    note "$(date -u +%H:%M:%S) ($((SECONDS - t0))s): $left cells still on $victim"
+    [ "$left" = 0 ] && { held_cleared=$((SECONDS - t0)); break; }
+    sleep 60
+  done
+  [ -n "$held_cleared" ] || broke "the cells the cap held were still on $victim after ${CUT_HOLD_MINUTES} minutes"
+fi
+
 step "partition: healed; the old copy must not come back into the endpoints"
 nsenter -t "$pid" -n nft delete table inet fl_partition
 th=$((SECONDS - t0))
@@ -148,6 +163,25 @@ k get cells -o json | jq -r --arg v "$victim" --argjson was "$(jq -nc --arg s "$
 # What the manager made of it: its failover decisions and guards, for the timings above.
 note "the cell manager's log about lost nodes and failovers:"
 # The whole hour, the load step's failovers included: the hourly cap counts them (r12 cut the first pass off at 25 lines).
-k logs -n fleetlayer-cells deploy/manager --since=60m 2>&1 | grep -iE 'lost|failing over|failover|watcher|not failed over|guard' |
+k logs -n fleetlayer-cells deploy/manager --since=180m 2>&1 | grep -iE 'lost|failing over|failover|watcher|not failed over|guard' |
   grep -v 'deleting a pod' | tail -200 | cut -c1-300 | sed 's/^/     /'
+# What raised an alert: the node watcher's heartbeat (Gatus alerts on a failing one in production). Each change of its
+# success and error, with the time; and how many cell heartbeats failed.
+hb=fl-stg-hb-$STAGING_ID
+if docker inspect "$hb" >/dev/null 2>&1; then
+  note "the node watcher's heartbeats (time, success, error), each change:"
+  docker logs "$hb" 2>&1 | awk '$2 ~ /^\/nodes\?/ {print $1, $2}' |
+    python3 -c 'import sys, urllib.parse as u
+last = None
+for line in sys.stdin:
+    t, path = line.split(" ", 1)
+    q = u.parse_qs(u.urlsplit(path.strip()).query, keep_blank_values=True)
+    k = (q.get("success", [""])[0], q.get("error", [""])[0])
+    if k != last:
+        print("     %s success=%s %s" % (t, k[0], k[1][:220]))
+        last = k' | tail -40
+  note "manager heartbeats failing: $(docker logs "$hb" 2>&1 | grep -c ' /manager?success=false')"
+  note "cell heartbeats failing, by cell (top 10):"
+  docker logs "$hb" 2>&1 | grep ' /cell/[^?]*?success=false' | sed -E 's#.* /cell/([^?]*).*#\1#' | sort | uniq -c | sort -rn | head -10 | sed 's/^/     /'
+fi
 step "partition done"

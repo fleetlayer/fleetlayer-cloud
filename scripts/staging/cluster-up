@@ -22,6 +22,7 @@ octet=$((100 + $(printf '%s' "$STAGING_ID" | cksum | cut -d' ' -f1) % 100))
 subnet=172.30.$octet.0/24
 s3_ip=172.30.$octet.10
 srv_ip=172.30.$octet.11
+hb_ip=172.30.$octet.12
 w=$STAGING_WORK
 
 step "network $subnet"
@@ -47,6 +48,10 @@ EOF
 chmod 755 "$w/s3" && chmod 644 "$w/s3/"*
 docker run -d --name "$s3" --network "$net" --ip "$s3_ip" -v "$w/s3:/cfg:ro" "$s3_image" \
   server -s3 -s3.port=8333 -s3.config=/cfg/s3.json -s3.cert.file=/cfg/s3.crt -s3.key.file=/cfg/s3.key >/dev/null
+
+# The heartbeats the cell manager pushes (in production to Gatus, which alerts), logged by the run's own endpoint.
+docker run -d --name "fl-stg-hb-$STAGING_ID" --network "$net" --ip "$hb_ip" -v "$here/heartbeat-sink.py:/sink.py:ro" \
+  python:3.13-slim python -u /sink.py 8080 >/dev/null
 
 step "k3s: a server and $agents agent(s), up to $max_pods pods a node, Traefik on"
 k3s_args=(--privileged --tmpfs /run --tmpfs /var/run -e K3S_TOKEN="staging-$STAGING_ID")
@@ -129,6 +134,11 @@ network:
     - { cidr: "$subnet", ports: [8333] }
 health:
   interval_secs: 15
+heartbeat:
+  cell_url: "http://$hb_ip:8080/cell/{cell}?success={success}&error={error}"
+  manager_url: "http://$hb_ip:8080/manager?success={success}&error={error}"
+  nodes_url: "http://$hb_ip:8080/nodes?success={success}&error={error}"
+  provisioner_url: "http://$hb_ip:8080/provisioner?success={success}&error={error}"
 ${FAILOVER_MAX_PER_HOUR:+failover: { max_cells_per_hour: $FAILOVER_MAX_PER_HOUR \}}
 provisioner:
   region: eu
