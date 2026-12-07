@@ -67,5 +67,7 @@ async fn numbers() -> laravel::Result<Json<Value>> {
         "waitlist_confirmed": get("waitlist_confirmed")?,
         // The hourly prune deletes unconfirmed addresses after a week, so past eight days it has stopped.
         "oldest_unconfirmed_seconds": get("oldest_unconfirmed_seconds")?,
+        // Days until /.well-known/security.txt expires: under 30, set a new Expires date (`security_txt.rs`).
+        "security_txt_days_left": super::security_txt::days_left(laravel::time::Timestamp::now()),
     })))
 }

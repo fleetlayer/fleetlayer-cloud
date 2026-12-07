@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# app/src/http/security.txt (RFC 9116, served at app.fleetlayer.ai/.well-known/security.txt) has an Expires date, after
+# which readers ignore it. This fails 60 days before then, so there's time to set a new date (keep it under a year
+# ahead), and checks its Canonical line. /status gives the days left too, for an alert between pull requests.
+set -euo pipefail
+cd "$(git rev-parse --show-toplevel)"
+file=app/src/http/security.txt
+expires=$(sed -n 's/^Expires: *//p' "$file")
+[ -n "$expires" ] || { echo "security.txt: no Expires line in $file" >&2; exit 1; }
+grep -qx 'Canonical: https://app.fleetlayer.ai/.well-known/security.txt' "$file" ||
+  { echo "security.txt: Canonical must be https://app.fleetlayer.ai/.well-known/security.txt" >&2; exit 1; }
+left=$((($(date -u -d "$expires" +%s) - $(date -u +%s)) / 86400))
+if [ "$left" -lt 60 ]; then
+  echo "security.txt: Expires ($expires) is $left days away; set it to under a year from today in $file" >&2
+  exit 1
+fi
