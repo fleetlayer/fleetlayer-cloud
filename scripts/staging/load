@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Load on the staging cluster (cluster-up with AGENTS=2 or more first): PLANES planes (100) asked for through the
-# account service as a staff user (past the five organizations a day a customer may make), timed until every card says
-# ready, then one agent node stopped: how many cells it took down, whether the manager moves them by itself, and how
-# long they take to come back when failed over by hand.
+# account service as a staff user (past the five organizations a day a customer may make), each on the Staff plan,
+# timed until every card says ready, then one agent node stopped: how many cells it took down, whether the manager
+# moves them by itself, and how long they take to come back when failed over by hand.
 #   STAGING_WORK=… STAGING_ID=… CLOUD_DIR=… [PLANES=100] [WAIT_MINUTES=40] scripts/staging/load
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -24,10 +24,18 @@ usage() { docker stats --no-stream --format '{{.Name}} {{.CPUPerc}} {{.MemUsage}
 
 step "load: $planes planes asked for"
 [ "$(ui POST /auth/dev-login '{"email":"staff@staging.test"}')" = 200 ] || { broke "staff sign-in"; exit 1; }
+# A person's trial covers one plane across all their organizations (fleetlayer-cloud #69 and after), so each load
+# organization goes on the Staff plan with the staff console, as DocSpring's own would.
+mapfile -t app_env <"$w/app.env"
+staff_plan() {
+  env -i PATH="$PATH" HOME="$HOME" "${app_env[@]}" "$CLOUD_DIR/target/debug/fleetlayer-cloud" org:set-plan --org "$1" \
+    --plan staff >/dev/null 2>&1
+}
 t0=$SECONDS
 fails=0
 for i in $(seq -f '%03g' 1 "$planes"); do
   [ "$(ui POST /api/ui/orgs "{\"slug\":\"load$i\",\"name\":\"Load $i\"}")" = 200 ] || fails=$((fails + 1))
+  staff_plan "load$i" || fails=$((fails + 1))
   [ "$(ui POST "/api/ui/orgs/load$i/planes" "{\"name\":\"load$i\",\"region\":\"eu\"}")" = 200 ] || fails=$((fails + 1))
 done
 note "$planes organizations and planes asked for in $((SECONDS - t0))s ($fails refused)"
