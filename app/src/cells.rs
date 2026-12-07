@@ -14,13 +14,14 @@
 //!   that, and `plane_root` is true once the owner has made the plane's root. `hooks_url` and `dashboard_url` are the
 //!   cell's public addresses (`https://…`) from hosted infra's hostnames, null until the cell runs or when none is
 //!   published; the app records them and the plane card shows the webhook one (sc-9997).
-//! - `POST /v1/cells`'s answer carries `setup_code` once (in the answer that made the cell's secrets). The app drops it
-//!   unread: the sync runs with nobody to show it to, and a code nobody holds can't set the plane up.
+//! - `POST /v1/cells`'s answer carries no setup code (since hosted cells' sc-10760; an older provisioner's one-off
+//!   `setup_code` there is never read). The only code the app hands out is from `POST /v1/cells/{name}/setup-code`.
 //! - `POST /v1/cells/{name}/suspend` and `/resume` `{reason}` (sc-10756): suspensions are kept per reason and the
 //!   cell runs when none is left; both idempotent, answering the cell with `suspended_reasons` and `purge_at`
 //!   ([`Provisioner::suspension`]). The app only ever uses the reason `unpaid` (`crate::billing::lapse`).
-//! - `POST /v1/cells/{name}/setup-code`: 200 `{setup_code}`, a new code replacing the one before, usable within about
-//!   a minute; 409 once the plane is set up ([`Provisioner::setup_code`]).
+//! - `POST /v1/cells/{name}/setup-code` `{}`: 200 `{setup_code, expires_at}`, a new code replacing the one before,
+//!   usable within about a minute and for 15 minutes; 409 once the plane has a root, 404 for an unknown cell
+//!   ([`Provisioner::setup_code`]).
 //! - Every request is signed with the app's Ed25519 key ([`Provisioner::signature`]), over the time, a nonce, the
 //!   method, the host, the path and the body's SHA-256; the provisioner holds only the public keys, refuses a time more
 //!   than 300 seconds off and a nonce it has seen inside that window.
