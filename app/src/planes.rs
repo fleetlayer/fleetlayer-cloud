@@ -10,8 +10,9 @@
 //! - `PUT /api/ui/orgs/{org}/plane-choice`: an admin says the organization runs its own plane (or no longer does), so
 //!   the app stops (or starts again) offering to set up a hosted one.
 //! - `GET /api/ui/orgs/{org}/planes/{id}`: one plane, for a member.
-//! - `POST /api/ui/orgs/{org}/planes/{id}/setup-code`: an admin gets a new setup code for a running plane its owner
-//!   hasn't set up yet, to give the Fleetlayer app with the plane's address. Each replaces the one before, and the app
+//! - `POST /api/ui/orgs/{org}/planes/{id}/setup-code`: the admin who asked for a running plane (any admin, once they
+//!   aren't one) gets a new setup code for it while its owner hasn't set it up yet, to give the Fleetlayer app with the
+//!   plane's address. Each replaces the one before, and the app
 //!   never stores it (`crate::plane_setup`).
 //! - `GET /api/ui/staff/planes` and `DELETE /api/ui/staff/planes/{id}`: staff see every plane asked for and release a
 //!   name someone holds without a running plane behind it, recorded in `admin_audit`. While sign-up is invite-only
@@ -135,13 +136,18 @@ fn enabled(onboarding: &Onboarding) -> laravel::Result<()> {
     if onboarding.enabled { Ok(()) } else { Err(laravel::abort(404)) }
 }
 
-/// The organization's planes that aren't deleted, oldest first; with `pid`, only that one.
-pub(crate) async fn planes_json(org_id: i64, pid: Option<&str>) -> laravel::Result<Vec<Value>> {
+/// The organization's planes that aren't deleted, oldest first; with `pid`, only that one. `viewer` is the person
+/// asking, for `setup.codes_by.you`.
+pub(crate) async fn planes_json(org_id: i64, pid: Option<&str>, viewer: i64) -> laravel::Result<Vec<Value>> {
     db::query!(
-        "SELECT pid::text AS id, name, region, state, plane_id, waiting_for_owner, has_root, hooks_url, dashboard_url, \
-           to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS created_at \
-         FROM planes WHERE organization_id = {org_id} AND deleted_at IS NULL \
-           AND ({pid}::text IS NULL OR pid::text = {pid}) ORDER BY id"
+        "SELECT p.pid::text AS id, p.name, p.region, p.state, p.plane_id, p.waiting_for_owner, p.has_root, \
+           p.hooks_url, p.dashboard_url, c.name AS codes_by, c.id = {viewer} AS codes_yours, \
+           to_char(p.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS created_at \
+         FROM planes p LEFT JOIN LATERAL (SELECT u.id, u.name FROM users u \
+             JOIN memberships m ON m.user_id = u.id AND m.organization_id = p.organization_id AND m.role = 'admin' \
+             WHERE u.id = p.created_by) c ON true \
+         WHERE p.organization_id = {org_id} AND p.deleted_at IS NULL \
+           AND ({pid}::text IS NULL OR p.pid::text = {pid}) ORDER BY p.id"
     )
     .select()
     .await?
@@ -161,6 +167,10 @@ pub(crate) async fn planes_json(org_id: i64, pid: Option<&str>) -> laravel::Resu
                 "plane_id": r.try_get::<Option<String>>("plane_id")?,
                 "waiting_for_owner": r.try_get::<bool>("waiting_for_owner")?,
                 "has_root": r.try_get::<bool>("has_root")?,
+                // Who may get its setup codes: whoever asked for it, while they're an admin; null: any admin
+                "codes_by": r.try_get::<Option<String>>("codes_by")?.map(|name| -> laravel::Result<Value> {
+                    Ok(json!({ "name": name, "you": r.try_get::<Option<bool>>("codes_yours")?.unwrap_or(false) }))
+                }).transpose()?,
             },
         }))
     })
@@ -267,7 +277,7 @@ pub async fn request_plane(
         Err(refused) => return Ok(Err(refused)),
     };
     tracing::info!(org_id, plane = %pid, by = user_id, "plane requested");
-    let plane = planes_json(org_id, Some(&pid)).await?.into_iter().next().unwrap_or(Value::Null);
+    let plane = planes_json(org_id, Some(&pid), user_id).await?.into_iter().next().unwrap_or(Value::Null);
     Ok(Ok(plane))
 }
 
@@ -279,7 +289,7 @@ pub async fn list(
 ) -> laravel::Result<Json<Value>> {
     enabled(&onboarding)?;
     let (org_id, _, role) = crate::auth::invitations::org_role(&user, &org).await?;
-    let planes = planes_json(org_id, None).await?;
+    let planes = planes_json(org_id, None, user.id).await?;
     let self_hosted: bool = db::query!("SELECT self_hosted_at IS NOT NULL FROM organizations WHERE id = {org_id}")
         .scalar()
         .await?
@@ -349,7 +359,8 @@ pub async fn show(
     enabled(&onboarding)?;
     let (org_id, _, _) = crate::auth::invitations::org_role(&user, &org).await?;
     let pid = laravel::str::Uuid::parse_str(&id).map_err(|_| laravel::abort(404))?.to_string();
-    let plane = planes_json(org_id, Some(&pid)).await?.into_iter().next().ok_or_else(|| laravel::abort(404))?;
+    let plane =
+        planes_json(org_id, Some(&pid), user.id).await?.into_iter().next().ok_or_else(|| laravel::abort(404))?;
     Ok(Json(json!({ "plane": plane })))
 }
 

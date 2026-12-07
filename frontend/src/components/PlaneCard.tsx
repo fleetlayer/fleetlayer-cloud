@@ -89,6 +89,14 @@ function SetUp({ plane, org, isAdmin }: { plane: Plane; org?: string; isAdmin: b
   if (!isAdmin || !org) {
     return <p className="muted">It’s running and waits to be set up by an admin of the organization.</p>
   }
+  const holder = plane.setup?.codes_by
+  if (holder && !holder.you) {
+    return (
+      <p className="muted">
+        It’s running and waits for {holder.name}, who asked for it, to set it up: only they can get its setup code.
+      </p>
+    )
+  }
   const error =
     mutation.error instanceof ApiError && mutation.error.status === 409
       ? 'It’s set up already.'
