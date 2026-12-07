@@ -42,6 +42,13 @@ pub struct Heartbeats {
     /// The cells job's token.
     #[env("FLEETLAYER_CELLS_HEARTBEAT_TOKEN", secret)]
     pub cells_token: Option<String>,
+    /// The trial's emails (hourly): that it ends in three days, and that it's over. It fails when one that's due
+    /// wasn't queued.
+    #[env("FLEETLAYER_TRIAL_NOTICES_HEARTBEAT_URL")]
+    pub trial_notices_url: Option<String>,
+    /// The trial emails' token.
+    #[env("FLEETLAYER_TRIAL_NOTICES_HEARTBEAT_TOKEN", secret)]
+    pub trial_notices_token: Option<String>,
 }
 
 /// The jobs that push a heartbeat.
@@ -52,6 +59,7 @@ pub enum Heartbeat {
     DevicePrune,
     WaitlistPrune,
     Cells,
+    TrialNotices,
 }
 
 impl Heartbeats {
@@ -64,6 +72,7 @@ impl Heartbeats {
             Heartbeat::DevicePrune => (&self.device_prune_url, &self.device_prune_token),
             Heartbeat::WaitlistPrune => (&self.waitlist_prune_url, &self.waitlist_prune_token),
             Heartbeat::Cells => (&self.cells_url, &self.cells_token),
+            Heartbeat::TrialNotices => (&self.trial_notices_url, &self.trial_notices_token),
         };
         (url.as_deref(), token.as_deref())
     }

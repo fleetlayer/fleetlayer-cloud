@@ -9,6 +9,19 @@ pub enum Kind {
         from: String,
         to: String,
     },
+    /// The subscription ended (cancelled, or Stripe ended it): the organization has no plan. A billing problem: it
+    /// can't be turned off.
+    SubscriptionEnded,
+    /// Stripe stopped retrying a failed payment (`unpaid`): the organization counts as lapsed until the invoice is
+    /// paid. Can't be turned off.
+    PaymentStopped,
+    /// The trial ends in `days` days, on `ends` ("21 December 2026"), and the organization has no plan yet.
+    TrialEnding {
+        days: i64,
+        ends: String,
+    },
+    /// The trial is over and the organization has no plan.
+    TrialEnded,
     Welcome {
         name: String,
     },
@@ -58,6 +71,10 @@ impl Kind {
     pub const fn name(&self) -> &'static str {
         match self {
             Self::PlanChanged { .. } => "plan_changed",
+            Self::SubscriptionEnded => "subscription_ended",
+            Self::PaymentStopped => "payment_stopped",
+            Self::TrialEnding { .. } => "trial_ending",
+            Self::TrialEnded => "trial_ended",
             Self::Welcome { .. } => "welcome",
             Self::Invited { .. } => "invited",
             Self::AddedToOrg { .. } => "added_to_org",
@@ -180,6 +197,48 @@ pub fn render(kind: &Kind, about: &About<'_>) -> Rendered {
             vec![format!("{org} moved from the {from} plan to the {to} plan. The change applies now.")],
             ("Open billing".into(), billing),
         ),
+        Kind::SubscriptionEnded => (
+            format!("{org}'s Fleetlayer subscription has ended"),
+            vec![
+                format!("{org}'s subscription has ended, so it has no plan now and nothing more is charged."),
+                "It needs a plan before it starts anything new. You can choose one on the billing page.".to_string(),
+            ],
+            ("Open billing".into(), billing),
+        ),
+        Kind::PaymentStopped => (
+            format!("We couldn't take payment for {org} on Fleetlayer"),
+            vec![
+                format!(
+                    "The payment for {org}'s subscription failed, and each retry failed too, so we've stopped trying."
+                ),
+                "Until the open invoice is paid, it can't start anything new. Update the card and pay the invoice \
+                 under Manage billing on the billing page."
+                    .to_string(),
+            ],
+            ("Open billing".into(), billing),
+        ),
+        Kind::TrialEnding { days, ends } => (
+            match days {
+                0 => format!("{org}'s Fleetlayer trial ends today"),
+                1 => format!("{org}'s Fleetlayer trial ends tomorrow"),
+                _ => format!("{org}'s Fleetlayer trial ends in {days} days"),
+            },
+            vec![
+                format!("{org}'s trial ends on {ends}, and it has no plan yet."),
+                "After the trial it needs a plan before it starts anything new. You can choose one on the billing \
+                 page."
+                    .to_string(),
+            ],
+            ("Choose a plan".into(), billing),
+        ),
+        Kind::TrialEnded => (
+            format!("{org}'s Fleetlayer trial is over"),
+            vec![
+                format!("{org}'s trial is over, and it has no plan."),
+                "It needs a plan before it starts anything new. You can choose one on the billing page.".to_string(),
+            ],
+            ("Choose a plan".into(), billing),
+        ),
         Kind::Welcome { name } => (
             "Welcome to Fleetlayer".to_string(),
             vec![format!("Hi {name}, you're signed in to Fleetlayer.")],
@@ -273,6 +332,10 @@ fn article(role: &str) -> String {
 pub fn samples() -> Vec<(&'static str, Kind)> {
     vec![
         ("Plan changed", Kind::PlanChanged { from: "Solo".into(), to: "Team".into() }),
+        ("Subscription ended", Kind::SubscriptionEnded),
+        ("Payment stopped", Kind::PaymentStopped),
+        ("Trial ending", Kind::TrialEnding { days: 3, ends: "21 December 2026".into() }),
+        ("Trial over", Kind::TrialEnded),
         ("Welcome", Kind::Welcome { name: "Ada".into() }),
         ("Invitation", Kind::Invited { inviter: "Grace Hopper".into(), role: "member".into() }),
         ("Added to an organization", Kind::AddedToOrg { role: "admin".into() }),
