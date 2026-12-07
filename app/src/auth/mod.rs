@@ -7,6 +7,7 @@
 //!
 //! Nobody found: `401`.
 
+pub mod account_delete;
 pub mod beta;
 pub mod billing_owner;
 pub mod device;
@@ -188,6 +189,7 @@ pub fn routes(route: &mut laravel::prelude::Router) {
     invitations::routes(route);
     orgs::routes(route);
     org_delete::routes(route);
+    account_delete::routes(route);
     me::routes(route);
     device::routes(route);
     staff::routes(route);

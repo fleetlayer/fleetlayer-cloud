@@ -148,6 +148,8 @@ pub async fn me(
         "notifications": {
             "receipts": row.try_get::<bool>("email_receipts")?,
         },
+        // What stops this person deleting their account (empty when nothing does).
+        "delete_blocked": crate::auth::account_delete::why_not(user.id).await?,
     })))
 }
 
@@ -295,7 +297,7 @@ pub async fn queue_signups(team: &Team, app_url: &str) -> laravel::Result<usize>
     let ready = db::query!(
         "SELECT id, name, email, signup_via, heard_about_pending, heard_about_source, heard_about_detail, \
            (SELECT login FROM identities WHERE user_id = users.id ORDER BY id LIMIT 1) AS login \
-         FROM users WHERE signup_notified_at IS NULL \
+         FROM users WHERE signup_notified_at IS NULL AND deleted_at IS NULL \
            AND (NOT heard_about_pending OR created_at < now() - make_interval(mins => {wait}::int)) \
          ORDER BY id LIMIT 20"
     )
@@ -363,7 +365,7 @@ impl NotifySignups {
         let result = queue_signups(&team, app.app_url()).await;
         let stale = WAIT_MINUTES + STALE_MINUTES;
         let waiting = db::query!(
-            "SELECT count(*) FROM users WHERE signup_notified_at IS NULL \
+            "SELECT count(*) FROM users WHERE signup_notified_at IS NULL AND deleted_at IS NULL \
              AND created_at < now() - make_interval(mins => {stale}::int)"
         )
         .scalar::<i64>()

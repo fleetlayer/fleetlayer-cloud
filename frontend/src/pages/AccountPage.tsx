@@ -6,6 +6,7 @@ import { useCreateUserToken, useDeleteUserToken, useMe, useUpdateNotifications, 
 import { errorMessage } from '../api/client'
 import type { Notifications, Token } from '../api/types'
 import { QueryState } from '../components/QueryState'
+import { DeleteAccount } from '../components/DeleteAccount'
 import { Button, CopyButton, Help } from '../components/ui'
 import { fullDate, timeAgo } from '../lib/format'
 
@@ -106,6 +107,7 @@ export function AccountPage() {
         </section>
 
         {me && <NotificationSettings notifications={me.notifications} />}
+        {me && <DeleteAccount email={me.user.email} blocked={me.delete_blocked ?? []} />}
       </div>
     </div>
   )

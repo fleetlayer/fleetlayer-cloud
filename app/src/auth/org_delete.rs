@@ -24,6 +24,18 @@ pub fn routes(route: &mut Router) {
 /// # Errors
 /// On a database error.
 pub async fn blocked(tx: &mut db::AnyTransaction<'_>, org_id: i64) -> laravel::Result<Option<&'static str>> {
+    blocked_for(tx, org_id, false).await
+}
+
+/// [`blocked`], or with `with_account` for a person deleting their account, whose own organization goes with it.
+///
+/// # Errors
+/// On a database error.
+pub async fn blocked_for(
+    tx: &mut db::AnyTransaction<'_>,
+    org_id: i64,
+    with_account: bool,
+) -> laravel::Result<Option<&'static str>> {
     let row = db::query!(
         tx,
         "SELECT EXISTS (SELECT 1 FROM users WHERE personal_organization_id = o.id) AS personal, \
@@ -35,7 +47,7 @@ pub async fn blocked(tx: &mut db::AnyTransaction<'_>, org_id: i64) -> laravel::R
     .select_one()
     .await?;
     let Some(row) = row else { return Ok(Some("there's no such organization")) };
-    Ok(if row.try_get::<bool>("personal")? {
+    Ok(if row.try_get::<bool>("personal")? && !with_account {
         Some("it's someone's own organization, which goes with their account")
     } else if row.try_get::<bool>("subscribed")? {
         Some("it has a subscription: cancel it in Manage billing, and delete the organization once it has ended")
@@ -52,6 +64,25 @@ pub async fn blocked(tx: &mut db::AnyTransaction<'_>, org_id: i64) -> laravel::R
 /// On a database error.
 pub async fn why_not(org_id: i64) -> laravel::Result<Option<&'static str>> {
     db::transaction(async |tx| blocked(tx, org_id).await).await
+}
+
+/// Expires organization `org_id`'s open Checkout sessions before it's deleted: nothing paid for before the delete may
+/// finish after it, so a Stripe that can't be asked keeps the organization (503).
+///
+/// # Errors
+/// 503 when Stripe can't be asked; a database error.
+pub async fn close_checkouts(org_id: i64) -> laravel::Result<()> {
+    let customer: Option<String> =
+        db::query!("SELECT stripe_customer_id FROM organizations WHERE id = {org_id}").scalar().await?.flatten();
+    if let Some(customer) = customer {
+        let key = laravel::config().section::<crate::config::Stripe>().secret_key.clone().filter(|k| !k.is_empty());
+        let key = key.ok_or_else(|| laravel::abort_with(503, "billing isn't available: try again later"))?;
+        crate::billing::orphans::expire_open_checkouts(&key, &customer).await.map_err(|e| {
+            tracing::error!(error = %e, org_id, "expiring Checkout sessions before a delete");
+            laravel::abort_with(503, "billing isn't available: try again later")
+        })?;
+    }
+    Ok(())
 }
 
 #[laravel::input]
@@ -76,17 +107,7 @@ pub async fn delete(
     if p.confirm.trim() != slug {
         return Err(laravel::abort_with(422, "type the organization's slug to confirm"));
     }
-    // Nothing paid for before the delete may finish after it: a Stripe that can't be asked keeps the organization
-    let customer: Option<String> =
-        db::query!("SELECT stripe_customer_id FROM organizations WHERE id = {org_id}").scalar().await?.flatten();
-    if let Some(customer) = customer {
-        let key = laravel::config().section::<crate::config::Stripe>().secret_key.clone().filter(|k| !k.is_empty());
-        let key = key.ok_or_else(|| laravel::abort_with(503, "billing isn't available: try again later"))?;
-        crate::billing::orphans::expire_open_checkouts(&key, &customer).await.map_err(|e| {
-            tracing::error!(error = %e, org_id, "expiring Checkout sessions before a delete");
-            laravel::abort_with(503, "billing isn't available: try again later")
-        })?;
-    }
+    close_checkouts(org_id).await?;
     let user_id = user.id;
     let arguments = json!({ "organization": slug, "id": org_id, "name": name }).to_string();
     let outcome = db::transaction(async |tx| {

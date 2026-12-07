@@ -1,0 +1,32 @@
+// A person deletes their own account (sc-10770): its address typed again. The billing owner of an organization with
+// others in it is told to hand the billing on first.
+import { expect, test, type Page } from '@playwright/test'
+import { shot } from './shots'
+
+async function signIn(page: Page, email: string) {
+  const res = await page.request.post('/auth/dev-login', { data: { email } })
+  expect(res.ok(), `dev-login answered ${res.status()}`).toBeTruthy()
+}
+
+test('the billing owner of a team is told what to do before deleting their account', async ({ page }) => {
+  await signIn(page, 'owner@e2e.test')
+  await page.goto('/account')
+  await expect(page.getByRole('heading', { name: 'Delete your account' })).toBeVisible()
+  await expect(page.getByText(/you.re the billing owner of .*hand the billing on/)).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Delete account' })).toHaveCount(0)
+  await shot(page, 'account-delete-blocked')
+})
+
+test('a person deletes their account and is signed out', async ({ page }) => {
+  await signIn(page, 'leaver@e2e.test')
+  await page.goto('/account')
+  const button = page.getByRole('button', { name: 'Delete account' })
+  await expect(button).toBeDisabled()
+  await page.getByLabel('Type leaver@e2e.test to confirm').fill('leaver@e2e.test')
+  await expect(button).toBeEnabled()
+  await shot(page, 'account-delete')
+  await button.click()
+  await expect(page.getByRole('heading', { name: 'Join the waitlist' })).toBeVisible()
+  const me = await page.request.get('/api/ui/me', { headers: { accept: 'application/json' } })
+  expect(me.status()).toBe(401)
+})

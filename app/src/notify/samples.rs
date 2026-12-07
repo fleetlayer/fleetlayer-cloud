@@ -31,6 +31,7 @@ pub fn samples() -> Vec<(&'static str, Kind)> {
         ("Invitation", Kind::Invited { inviter: "Grace Hopper".into(), role: "member".into() }),
         ("Added to an organization", Kind::AddedToOrg { role: "admin".into() }),
         ("Removed from an organization", Kind::RemovedFromOrg),
+        ("Account deleted", Kind::AccountDeleted { purge_on: "7 January 2027".into() }),
         ("Organization deleted", Kind::OrgDeleted { org: "Acme".into(), by: "Grace Hopper".into() }),
         (
             "CLI signed in",
