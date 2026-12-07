@@ -4,6 +4,7 @@
 // dashboard, where the owner pairs a browser with the app to sign in (sc-9994: the browser makes its key on the
 // dashboard's own address, the only one that can use it).
 import { useState } from 'react'
+import { QRCodeSVG } from 'qrcode.react'
 import type { Plane, PlaneState, SetupCode } from '../api/types'
 import { useSetupCode } from '../api/hooks'
 import { ApiError } from '../api/client'
@@ -73,7 +74,29 @@ export function PlaneCard({ plane, org, isAdmin = false }: { plane: Plane; org?:
           plane.
         </p>
       )}
+      {plane.state === 'ready' && plane.setup?.plane_id && (
+        <PlaneLink address={plane.address} id={plane.setup.plane_id} />
+      )}
     </section>
+  )
+}
+
+/** The running plane's address and ID as a QR code, for a phone to scan: `https://<address>/#plane=<id>`. Only those
+ * two, never a setup code: anyone who sees the card may see them. */
+function planeLink(address: string, id: string): string {
+  return `https://${address}/#plane=${encodeURIComponent(id)}`
+}
+
+function PlaneLink({ address, id }: { address: string; id: string }) {
+  const link = planeLink(address, id)
+  return (
+    <div className="plane-setup plane-qr">
+      <h3>On your phone</h3>
+      <QRCodeSVG value={link} size={144} marginSize={2} title={`QR code for ${link}`} />
+      <p className="muted">
+        It holds the plane’s address and ID, nothing secret: <span className="mono">{link}</span>
+      </p>
+    </div>
   )
 }
 
