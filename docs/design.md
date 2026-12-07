@@ -217,6 +217,11 @@ limits, `lost` for a running cell gone), and a cell that turns `failed` emails t
 (`PlaneFailed`); the job's heartbeat alerts the team either way. Requests are signed with the app's Ed25519 key (`Fleetlayer-Signature:
 keyid=…,t=…,n=…,sig=…` over the time, a nonce, the method, the host, the path and the body's SHA-256); the provisioner
 holds only the public key, refuses a time more than 300 seconds off and a nonce it has already seen. Unset, planes stay `requested`.
+The provisioner's answers, by example, come from the public repository's `crates/fleetlayer-cells/contract/provisioner`
+(built from the provisioner's own code by its test) into `app/tests/provisioner-contract/`, with the commit in `SOURCE`;
+`app/tests/provisioner_contract.rs` sends each example's request through the app's client and checks the request and
+what the app reads from the answer. After a change on the cells side, `scripts/refresh-provisioner-contract` copies
+them again and that test names any drift.
 
 **The owner sets the plane up** (sc-9504, with the cells side's sc-9507). A running cell's plane has no keys until its
 owner's Fleetlayer phone app (Settings, then Plane root) sets it up around the owner's recovery key, with a setup code. The `cells` job records how far
