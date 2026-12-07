@@ -21,9 +21,14 @@ describe('deleting an organization', () => {
     expect(mutate).toHaveBeenCalledWith('acme', expect.anything())
   })
 
+  it('says plainly that a subscription ends with it, without a refund', () => {
+    const { getByRole } = render(<DeleteOrg org="acme" name="Acme" blocked={null} plan="Team" />)
+    expect(getByRole('note').textContent).toContain('Its Team subscription ends at once, with no refund')
+  })
+
   it('says why it can’t go', () => {
-    const { container, queryByRole } = render(<DeleteOrg org="acme" name="Acme" blocked="it has a subscription" />)
-    expect(container.textContent).toContain('It can’t be deleted: it has a subscription.')
+    const { container, queryByRole } = render(<DeleteOrg org="acme" name="Acme" blocked="it has had a hosted plane" />)
+    expect(container.textContent).toContain('It can’t be deleted: it has had a hosted plane.')
     expect(queryByRole('button')).toBeNull()
   })
 })

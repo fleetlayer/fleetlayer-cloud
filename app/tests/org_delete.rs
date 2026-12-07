@@ -88,15 +88,6 @@ async fn an_organization_that_reaches_outside_the_app_stays(app: Application) ->
         Ok(())
     };
 
-    // A live subscription: cancelled first, and once it has ended the organization can go
-    db::query!(
-        "UPDATE organizations SET stripe_subscription_id = 'sub_1', subscription_status = 'active' WHERE id = {id}"
-    )
-    .update()
-    .await?;
-    refused("it has a subscription").await?;
-    db::query!("UPDATE organizations SET subscription_status = 'canceled' WHERE id = {id}").update().await?;
-
     // A plane sent to the provisioner, even one deleted since: the provisioner holds its name and data
     db::query!(
         "INSERT INTO planes (pid, organization_id, name, region, sent_at, deleted_at) \
@@ -142,5 +133,46 @@ async fn open_checkouts_are_expired_first_and_stripe_down_keeps_it(app: Applicat
     });
     stripe.assert_sent(|r| r.method().as_str() == "POST" && r.url().ends_with("/v1/checkout/sessions/cs_1/expire"));
     assert!(!exists(id).await?);
+    Ok(())
+}
+
+/// Option (a): a live subscription ends at once with no refund (a comment marks it, so its late events refund nothing),
+/// and whoever gets the billing emails has a receipt; a Stripe that refuses keeps the organization and its plan.
+#[laravel::test(app = with_stripe)]
+async fn a_live_subscription_ends_with_its_organization(app: Application) -> laravel::Result<()> {
+    let (id, grace, ada) = acme().await?;
+    db::query!(
+        "UPDATE organizations SET stripe_subscription_id = 'sub_1', subscription_status = 'active', plan = 'team' \
+         WHERE id = {id}"
+    )
+    .update()
+    .await?;
+    let page = app.get("/api/ui/orgs/acme").acting_as(&grace).await;
+    assert_eq!(page.json()["delete_blocked"], serde_json::Value::Null, "{}", page.json());
+    // Another admin can't end the billing owner's subscription
+    db::query!("UPDATE memberships SET role = 'admin' WHERE organization_id = {id}").update().await?;
+    let other = app.get("/api/ui/orgs/acme").acting_as(&ada).await;
+    let why = other.json()["delete_blocked"].as_str().unwrap_or_default().to_string();
+    assert!(why.contains("only its billing owner (Grace)"), "{why}");
+    delete(&app, &ada, "acme").await.assert_status(422);
+    let stripe = client::fake().with(
+        "api.stripe.com/v1/subscriptions/sub_1*",
+        client::sequence()
+            .push(client::response().status(500).json(json!({ "error": { "message": "down" } })))
+            .push(json!({ "id": "sub_1", "status": "canceled" })),
+    );
+    delete(&app, &grace, "acme").await.assert_status(503);
+    assert!(exists(id).await?, "Stripe down: nothing is deleted");
+    delete(&app, &grace, "acme").await.assert_ok();
+    assert!(!exists(id).await?);
+    stripe.assert_sent(|r| {
+        r.method().as_str() == "DELETE"
+            && r.url().contains("/v1/subscriptions/sub_1?")
+            && r.url().contains("prorate=false")
+            && r.url().contains("cancellation_details%5Bcomment%5D=Fleetlayer")
+    });
+    let receipt: Vec<String> =
+        db::query!("SELECT recipient FROM emails WHERE kind = 'subscription_ended_with_org'").select_as().await?;
+    assert_eq!(receipt, vec!["grace@example.com"], "the billing owner: its first admin");
     Ok(())
 }

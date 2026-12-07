@@ -32,6 +32,15 @@ pub fn samples() -> Vec<(&'static str, Kind)> {
         ("Added to an organization", Kind::AddedToOrg { role: "admin".into() }),
         ("Removed from an organization", Kind::RemovedFromOrg),
         ("Account deleted", Kind::AccountDeleted { purge_on: "7 January 2027".into() }),
+        (
+            "Subscription ended with its organization",
+            Kind::SubscriptionEndedWithOrg {
+                org: "Acme".into(),
+                plan: "Team".into(),
+                by: "Grace Hopper".into(),
+                ended_on: "8 December 2026".into(),
+            },
+        ),
         ("Organization deleted", Kind::OrgDeleted { org: "Acme".into(), by: "Grace Hopper".into() }),
         (
             "CLI signed in",

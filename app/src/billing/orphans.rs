@@ -61,6 +61,24 @@ fn ours(subscription: &Value) -> bool {
     items.iter().any(|i| i["price"]["lookup_key"].as_str().and_then(stripe::plan_for_lookup_key).is_some())
 }
 
+/// The comment a subscription ended with its organization carries ([`end_with_org`]), so its late events don't refund it.
+pub const DELETED_WITH_ORG: &str = "Fleetlayer: ended because its organization was deleted";
+
+/// Ends `subscription` because an admin is deleting its organization: at once, with no refund for the rest of the
+/// period and no final invoice, as the terms say. The one place that decides it; a change to the refund rule is here.
+///
+/// # Errors
+/// Stripe's refusal or an unreachable Stripe.
+pub async fn end_with_org(key: &str, subscription: &str) -> laravel::Result<()> {
+    let form = [
+        ("cancellation_details[comment]", DELETED_WITH_ORG.to_string()),
+        ("prorate", "false".into()),
+        ("invoice_now", "false".into()),
+    ];
+    stripe::request(key, Method::Delete, &format!("subscriptions/{subscription}"), &form, None).await?;
+    Ok(())
+}
+
 /// Cancel `subscription` at once and refund its first payment, logging an error for staff either way. A subscription
 /// that sells none of the plans (another product's, on a shared Stripe account) is left alone.
 ///
@@ -72,6 +90,10 @@ pub async fn cancel(key: &str, subscription: &str) -> laravel::Result<()> {
     let customer = sub["customer"].as_str().unwrap_or_default().to_string();
     if !ours(&sub) {
         tracing::warn!(subscription, customer, "a subscription for a missing organization sells no plan: left alone");
+        return Ok(());
+    }
+    if sub["status"] == "canceled" && sub["cancellation_details"]["comment"] == DELETED_WITH_ORG {
+        tracing::info!(subscription, customer, "a subscription ended with its organization: nothing to refund");
         return Ok(());
     }
     if sub["status"] != "canceled" {

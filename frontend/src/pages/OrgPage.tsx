@@ -77,7 +77,14 @@ export function OrgPage() {
       ) : null}
 
       <Members org={org} members={o.members} invitations={o.invitations} isAdmin={o.role === 'admin'} />
-      {o.role === 'admin' && <DeleteOrg org={org} name={o.name} blocked={o.delete_blocked ?? null} />}
+      {o.role === 'admin' && (
+        <DeleteOrg
+          org={org}
+          name={o.name}
+          blocked={o.delete_blocked ?? null}
+          plan={o.billing.standing === 'staff' ? null : (o.billing.plan?.name ?? null)}
+        />
+      )}
     </div>
   )
 }
