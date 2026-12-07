@@ -330,6 +330,8 @@ impl DevLogin {
 pub struct DevLoginInput {
     #[validate(required, email)]
     email: String,
+    /// `false` leaves the current terms unaccepted, to test asking; otherwise the sign-in accepts them.
+    terms: Option<bool>,
 }
 
 /// `POST /auth/dev-login` (development and tests only, registered only when [`DevLogin::routable`]): signs in as the
@@ -352,6 +354,11 @@ pub async fn dev_login(
             create_user(&name, &email, true, None, "dev").await?
         }
     };
+    if p.terms != Some(false)
+        && let Some(version) = laravel::config().section::<crate::config::Terms>().current().map(str::to_string)
+    {
+        super::terms::record(user.id, &version).await?;
+    }
     auth.login(&user).await?;
     Ok(laravel::http::Response::new(Json(serde_json::json!({ "ok": true }))).with_cookie(signed_in_hint(&hosts, true)))
 }

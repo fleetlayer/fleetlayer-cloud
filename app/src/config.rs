@@ -12,6 +12,7 @@
 
 use envschema::{Group, Settings, Variable};
 
+pub use crate::auth::terms::Terms;
 pub use crate::heartbeat::Heartbeats;
 pub use crate::reporting::Reporting;
 pub use crate::retention::Retention;
@@ -46,6 +47,8 @@ pub struct Config {
     pub reporting: Reporting,
     #[settings(nested)]
     pub retention: Retention,
+    #[settings(nested)]
+    pub terms: Terms,
 }
 
 /// Routing by hostname: one server answers for the app and the API, and each host serves only its own paths. Set all
@@ -280,6 +283,7 @@ pub fn install(config: &mut laravel::config::Config, env: &laravel::config::Env)
         .set(settings.heartbeats.clone())
         .set(settings.onboarding.clone())
         .set(settings.retention.clone())
+        .set(settings.terms.clone())
         .set(settings);
 }
 

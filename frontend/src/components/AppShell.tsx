@@ -19,6 +19,7 @@ import { useTheme, type ThemePref } from '../lib/theme'
 import { Avatar, Button, ErrorBox, Spinner } from './ui'
 import { Logo } from './Logo'
 import { SignIn } from './SignIn'
+import { TermsGate } from './TermsGate'
 
 const nextTheme: Record<ThemePref, ThemePref> = { system: 'light', light: 'dark', dark: 'system' }
 
@@ -240,6 +241,7 @@ export function AppGate() {
       </div>
     )
   }
+  if (me.data.terms && !me.data.terms.accepted) return <TermsGate terms={me.data.terms} />
   return (
     <AppShell>
       <Outlet />

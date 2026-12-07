@@ -3,12 +3,12 @@
 // without an account while sign-ups are closed, and too many tries. The emails come from the fake Postmark (e2e/fakes).
 import { type APIRequestContext, type Page, expect, test } from '@playwright/test'
 import { emailTo, emailsTo, linkTo } from './mail'
-import { expireSignInLinks } from './seed'
+import { acceptTerms, expireSignInLinks } from './seed'
 import { shot } from './shots'
 
 /** An account for `email`, made through the development sign-in in a context of its own (the page stays signed out). */
 async function account(request: APIRequestContext, email: string) {
-  const res = await request.post('/auth/dev-login', { data: { email } })
+  const res = await request.post('/auth/dev-login', { data: { email, terms: false } })
   expect(res.ok(), `dev-login answered ${res.status()}`).toBeTruthy()
 }
 
@@ -65,6 +65,10 @@ test('someone with an account signs in with a link by email, once', async ({ pag
   expect(signedOut.status()).toBe(401)
 
   await page.getByRole('button', { name: 'Sign in' }).click()
+  // A new account accepts the terms first (sc-10775)
+  await expect(page.getByRole('heading', { name: 'Before you start' })).toBeVisible()
+  await shot(page, 'terms')
+  await acceptTerms(page)
   // A new account has an organization of its own, which `/` opens
   await expect(page).toHaveURL(/\/ada$/)
   await expect(page.getByRole('heading', { name: 'ada', level: 1 })).toBeVisible()
@@ -160,5 +164,7 @@ test('a deep link opened signed out comes back to its page after the emailed lin
   await page.goto(linkTo(await emailTo(dan, 'Your Fleetlayer sign-in link'), '/auth/email/sign-in'))
   await page.getByRole('button', { name: 'Sign in' }).click()
   await expect(page).toHaveURL(/\/account$/)
+  // The terms come first, on the same page
+  await acceptTerms(page)
   await expect(page.getByRole('heading', { name: 'Account', exact: true })).toBeVisible()
 })

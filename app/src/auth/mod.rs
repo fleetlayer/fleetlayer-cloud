@@ -22,6 +22,7 @@ pub mod org_delete;
 pub mod orgs;
 pub mod sign_in;
 pub mod staff;
+pub mod terms;
 pub mod tokens;
 
 use axum::extract::FromRequestParts;
@@ -191,6 +192,7 @@ pub fn routes(route: &mut laravel::prelude::Router) {
     org_delete::routes(route);
     account_delete::routes(route);
     me::routes(route);
+    terms::routes(route);
     device::routes(route);
     staff::routes(route);
     beta::routes(route);
