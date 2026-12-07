@@ -3,7 +3,9 @@
 # (`run … hold`). Run on the build box, in the run's environment:
 #   STAGING_WORK=/tmp/fl-staging-<id> STAGING_ID=<id> /tmp/fl-staging-<id>-scripts/operator <command> …
 #
-#   invite <email>              beta:invite from the staff console; prints the invite link from the logged mail
+#   invite <email>              beta:invite from the staff console
+#   mail <email>                the links in the newest emails to <email>: with no Postmark token, emails stay in the
+#                               outbox table, unsent
 #   ingress <cell>              the cell's routes and certificate (sc-10767)
 #   node-add <cell> <node>      a join token for <node>, written to $STAGING_WORK/tokens/<node> (mode 600), never shown
 #   approvals <cell>            the cell's approvals
@@ -27,8 +29,16 @@ case $cmd in
     out=$(env -i PATH="$PATH" HOME="$HOME" "${app_env[@]}" "$CLOUD_DIR/target/debug/fleetlayer-cloud" beta:invite \
       --email "$email" 2>&1)
     grep -v ' INFO \| DEBUG ' <<<"$out" | grep -i invited || { echo "$out" | tail -5; exit 1; }
-    # No mailer on staging: the mail is logged, and the link is in it.
-    grep -oE 'https?://[^ "<>]*(invite|beta)[^ "<>]*' <<<"$out" | tail -1 || echo "no link in the logged mail"
+    "$0" mail "$email"
+    ;;
+  mail)
+    email=${1:?email}
+    docker exec -i "$pg" psql -U postgres -d cloud -tA -v r="$email" <<'SQL'
+SELECT kind || ' (' || to_char(created_at, 'HH24:MI:SS') || '): ' || string_agg(v, ' ')
+  FROM emails, jsonb_path_query(data, 'strict $.**') AS j(x), LATERAL (SELECT x #>> '{}' AS v) s
+ WHERE recipient = :'r' AND jsonb_typeof(x) = 'string' AND v LIKE 'http%'
+ GROUP BY id, kind, created_at ORDER BY id DESC LIMIT 3;
+SQL
     ;;
   ingress)
     cell=${1:?cell}
@@ -56,7 +66,7 @@ case $cmd in
     mkdir -p "$w/tokens" && chmod 700 "$w/tokens"
     docker run -d --name "$c" --hostname "$name" --network "$net" "${hosts[@]}" \
       -e HOME=/home/c -e PATH=/opt/fl:/usr/local/bin:/usr/bin:/bin -e SSL_CERT_FILE=/opt/tls/ca.crt \
-      -v "$FL_BIN:/opt/fl:ro" -v "$w/tls/ca.crt:/opt/tls/ca.crt:ro" -v "$w/tokens:/opt/tokens:ro" \
+      -v "$FL_BIN:/opt/fl:ro" -v "$w/tls/ca.crt:/opt/tls/ca.crt:ro" -v "$w/tokens:/opt/tokens:ro" -v "$here/laptop.py:/opt/laptop.py:ro" \
       python:3.13-slim sleep infinity >/dev/null
     echo "$c is up (hosts: every cell's addresses as routed now; make a new cell's routes first)."
     echo "Shell: docker exec -it $c bash      Tokens from node-add: /opt/tokens/<node>"
