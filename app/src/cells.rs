@@ -2,7 +2,8 @@
 //! plane an organization asked for, and follows it until it runs. The provisioner, not the app, makes the cell's
 //! namespace and secrets and picks its release; the app never touches the cluster.
 //!
-//! The contract, agreed with the cells side:
+//! The contract, agreed with the cells side (each answer by example in `tests/provisioner-contract/`, copied from the
+//! provisioner's repository by `scripts/refresh-provisioner-contract` and checked by `tests/provisioner_contract.rs`):
 //!
 //! - `POST /v1/cells` `{name, region, plane}`: 202 `{name, state}`. The same name and plane again gives the same
 //!   answer; a different plane for a name in use is a 409.

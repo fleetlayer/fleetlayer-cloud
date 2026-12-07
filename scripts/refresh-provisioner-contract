@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# Copies the cell provisioner's answers, by example, from the public Fleetlayer repository
+# (fleetlayer/fleetlayer, crates/fleetlayer-cells/contract/provisioner) into app/tests/provisioner-contract, and
+# records the commit they came from in SOURCE. app/tests/provisioner_contract.rs runs the app's client against each
+# one, so after a refresh that test says what drifted.
+#   scripts/refresh-provisioner-contract [ref]   (default main)
+set -euo pipefail
+cd "$(git rev-parse --show-toplevel)"
+repo=fleetlayer/fleetlayer
+dir=crates/fleetlayer-cells/contract/provisioner
+dest=app/tests/provisioner-contract
+sha=$(gh api "repos/$repo/commits/${1:-main}" --jq .sha)
+names=$(gh api "repos/$repo/contents/$dir?ref=$sha" --jq '.[] | select(.type == "file") | .name')
+[ -n "$names" ] || { echo "no files in $repo/$dir at $sha" >&2; exit 1; }
+rm -f "$dest"/*.json "$dest"/README.md
+mkdir -p "$dest"
+for name in $names; do
+  gh api -H 'Accept: application/vnd.github.raw+json' "repos/$repo/contents/$dir/$name?ref=$sha" >"$dest/$name"
+done
+printf '%s@%s %s\n' "$repo" "$sha" "$dir" >"$dest/SOURCE"
+echo "copied $(echo "$names" | wc -w) files from $repo@$sha"
