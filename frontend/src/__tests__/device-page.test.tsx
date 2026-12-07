@@ -1,8 +1,13 @@
-import { afterEach, describe, expect, it } from 'vitest'
-import { cleanup, render, screen } from '@testing-library/react'
-import { DeviceRequestDetails, type DeviceRequest } from '../pages/DevicePage'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { DevicePage, DeviceRequestDetails, type DeviceRequest } from '../pages/DevicePage'
+import { renderLive, serve } from './live'
 
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
+  window.history.replaceState(null, '', '/')
+})
 
 const request: DeviceRequest = {
   label: 'Fleetlayer command-line sign-in',
@@ -41,5 +46,50 @@ describe('a CLI sign-in waiting for approval', () => {
   it('says so when the address is unknown', () => {
     render(<DeviceRequestDetails request={{ ...request, requested_from: null }} code="KQHT-WMRP" />)
     expect(screen.getByText('an unknown address')).toBeTruthy()
+  })
+})
+
+describe('the CLI sign-in page', () => {
+  it('looks up a typed code, and approving signs the CLI in', async () => {
+    const sent = serve({
+      'GET /api/ui/device/KQHT-WMRP': request,
+      'POST /api/ui/device/KQHT-WMRP': [204, undefined],
+    })
+    renderLive(<DevicePage />)
+    fireEvent.change(screen.getByLabelText('The code the terminal shows'), { target: { value: ' KQHT-WMRP ' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
+    expect(await screen.findByRole('heading', { name: request.label })).toBeTruthy()
+    expect(screen.queryByText('This code came in a link.')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Approve' }))
+    expect((await screen.findByRole('status')).textContent).toContain('You can go back to the terminal.')
+    expect(sent[sent.length - 1]).toEqual({ method: 'POST', path: '/api/ui/device/KQHT-WMRP', body: { approve: true } })
+  })
+
+  it('warns about a code from a link, and denying leaves the CLI signed out', async () => {
+    window.history.replaceState(null, '', '/device?code=KQHT-WMRP')
+    const sent = serve({ 'GET /api/ui/device/KQHT-WMRP': request, 'POST /api/ui/device/KQHT-WMRP': [204, undefined] })
+    renderLive(<DevicePage />)
+    expect(await screen.findByText('This code came in a link.')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Deny' }))
+    expect((await screen.findByRole('status')).textContent).toContain('The CLI wasn’t signed in.')
+    expect(sent[sent.length - 1]?.body).toEqual({ approve: false })
+  })
+
+  it('says when no sign-in waits for the code, and why a decision failed', async () => {
+    serve({
+      'GET /api/ui/device/NOPE': [404, { error: 'not_found' }],
+      'GET /api/ui/device/KQHT-WMRP': request,
+      'POST /api/ui/device/KQHT-WMRP': [410, { description: 'It expired.' }],
+    })
+    renderLive(<DevicePage />)
+    const input = screen.getByLabelText('The code the terminal shows')
+    fireEvent.change(input, { target: { value: 'NOPE' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
+    expect(await screen.findByText(/No sign-in is waiting for that code/)).toBeTruthy()
+
+    fireEvent.change(input, { target: { value: 'KQHT-WMRP' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Approve' }))
+    expect(await screen.findByText('It expired.')).toBeTruthy()
   })
 })
