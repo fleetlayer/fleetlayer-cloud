@@ -12,7 +12,6 @@ use serde_json::{Value, json};
 
 use super::Role;
 use super::memberships::MembershipChanged;
-use crate::forge::ForgeKind;
 use crate::models::User;
 use crate::notify::{self, Kind, To};
 
@@ -38,62 +37,7 @@ pub const DAILY_PER_RECIPIENT: i64 = 3;
 /// How long an invitation lasts, from when it was last sent.
 pub const DAYS: i32 = 7;
 
-/// Who an invitation is for: an email address, or a login on a forge.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Invitee {
-    Email(String),
-    Login(ForgeKind, String),
-}
-
-impl Invitee {
-    /// `someone@example.com`, `@octocat` or `octocat` (a GitHub login).
-    ///
-    /// # Errors
-    /// A message when it's neither.
-    pub fn parse(input: &str) -> Result<Self, String> {
-        let s = input.trim();
-        if s.contains('@') && !s.starts_with('@') {
-            let (local, domain) = s.split_once('@').unwrap_or_default();
-            if local.is_empty() || !domain.contains('.') || s.contains(char::is_whitespace) {
-                return Err(format!("{s:?} isn't an email address"));
-            }
-            return Ok(Self::Email(s.to_lowercase()));
-        }
-        let login = s.trim_start_matches('@');
-        let valid = !login.is_empty()
-            && login.len() <= 39
-            && login.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
-            && !login.starts_with('-');
-        if valid {
-            Ok(Self::Login(ForgeKind::Github, login.to_string()))
-        } else {
-            Err(format!("{s:?} isn't an email address or GitHub login"))
-        }
-    }
-
-    /// The account it's for when one exists already: a verified email, or a login on github.com.
-    ///
-    /// # Errors
-    /// On a database error.
-    pub async fn account(&self) -> laravel::Result<Option<i64>> {
-        match self {
-            Self::Email(e) => db::query!(
-                "SELECT id FROM users WHERE lower(email) = {e} AND email_verified_at IS NOT NULL ORDER BY id LIMIT 1"
-            )
-            .scalar()
-            .await,
-            Self::Login(f, l) => {
-                let (forge, login) = (f.as_str(), l.to_lowercase());
-                db::query!(
-                    "SELECT user_id FROM identities WHERE forge = {forge} AND site = '' AND lower(login) = {login} \
-                     ORDER BY id LIMIT 1"
-                )
-                .scalar()
-                .await
-            }
-        }
-    }
-}
+pub use super::invitee::Invitee;
 
 /// Where an invitation's email goes: the account's address when it's for one, else the address it names (an
 /// invitation by login to someone without an account gets no email).
@@ -112,9 +56,14 @@ async fn address(invitee: &Invitee, account: Option<i64>) -> laravel::Result<Opt
 /// # Errors
 /// On a database error.
 pub async fn may_send(org_id: i64, address: Option<&str>) -> laravel::Result<Result<(), String>> {
+    // Emails sent, or invitations made where there's no address to email (a GitHub login with no account), whichever
+    // is more: a login invitation sends nothing, but it can still admit someone (sc-10757)
     let sent_by_org: i64 = db::query!(
-        "SELECT count(*) FROM emails WHERE kind = 'invited' AND organization_id = {org_id} \
-         AND created_at > now() - interval '24 hours'"
+        "SELECT GREATEST( \
+           (SELECT count(*) FROM emails WHERE kind = 'invited' AND organization_id = {org_id} \
+              AND created_at > now() - interval '24 hours'), \
+           (SELECT count(*) FROM invitations WHERE organization_id = {org_id} \
+              AND created_at > now() - interval '24 hours'))"
     )
     .scalar()
     .await?
@@ -166,6 +115,14 @@ async fn admin_org(user: &User, slug: &str, action: &str) -> laravel::Result<(i6
         return Err(laravel::abort_with(403, format!("only admins can {action}")));
     }
     Ok((id, name))
+}
+
+fn role_phrase(role: Role) -> &'static str {
+    match role {
+        Role::Admin => "an admin",
+        Role::Member => "a member or an admin",
+        Role::Read => "a member",
+    }
 }
 
 pub(super) fn json_of(text: &str) -> laravel::Result<Value> {
@@ -335,6 +292,17 @@ async fn send(org_id: i64, by: &User, invitee: &str, role: Option<&str>, again: 
         None => return Err(laravel::abort(404)),
     };
     let account = invitee.account().await?;
+    if let Some(member) = account {
+        // Someone who holds this role or a higher one already: an invitation would change nothing now, and could be
+        // revived later by another admin's resend (sc-10757)
+        let held: Option<String> =
+            db::query!("SELECT role FROM memberships WHERE organization_id = {org_id} AND user_id = {member}")
+                .scalar()
+                .await?;
+        if held.as_deref().and_then(Role::parse).is_some_and(|r| r >= role) {
+            return Err(laravel::abort_with(422, format!("they're already {} here", role_phrase(role))));
+        }
+    }
     let to = address(&invitee, account).await?;
     // A new email goes out for a new invitation, an expired one, or one sent again; a role change alone sends none.
     let fresh = match &existing {
@@ -620,6 +588,7 @@ pub async fn remove_member(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::forge::ForgeKind;
 
     #[test]
     fn reads_invitees() {

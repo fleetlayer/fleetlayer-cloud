@@ -192,7 +192,7 @@ pub async fn callback(
         // Claimed before the account is made, so one invitation makes one account
         admission = super::beta::claim(super::beta::admits(&sign_in.identity, &session).await?).await?;
         if admission.is_none() {
-            return crate::waitlist::from_sign_in(&sign_in.identity, &session).await;
+            return super::beta::to_waitlist(&sign_in.identity, &session).await;
         }
     }
     let (user, created) = match user_for_sign_in(&sign_in.identity).await {

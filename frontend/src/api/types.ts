@@ -200,6 +200,8 @@ export type WaitlistEntry = {
   handle: string | null
   source: 'form' | 'github' | 'google'
   github_login: string | null
+  /** The organization whose invitation they signed in with, when it couldn't admit them (sc-10757). */
+  invited_to: string | null
   created_at: string
   confirmed_at: string | null
   /** The pending beta invitation: when it was last sent, and when its link stops working. */

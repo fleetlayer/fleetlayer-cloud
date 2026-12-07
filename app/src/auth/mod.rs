@@ -13,6 +13,7 @@ pub mod device;
 pub mod email_login;
 pub mod invitation_admin;
 pub mod invitations;
+pub mod invitee;
 pub mod me;
 pub mod memberships;
 pub mod orgs;

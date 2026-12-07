@@ -132,14 +132,31 @@ async fn only_admins_invite_and_an_invitation_never_lowers_a_role(app: Applicati
     )
     .insert()
     .await?;
+    // She's a member already: inviting her as read-only (or member) changes nothing, so it's refused (sc-10757)
+    for role in ["read", "member"] {
+        app.post("/api/ui/orgs/acme/invitations")
+            .acting_as(&admin)
+            .header("sec-fetch-site", "same-origin")
+            .json(json!({ "invitee": "@Ada-L", "role": role }))
+            .await
+            .assert_status(422);
+    }
     let sent = app
         .post("/api/ui/orgs/acme/invitations")
         .acting_as(&admin)
         .header("sec-fetch-site", "same-origin")
-        .json(json!({ "invitee": "@Ada-L", "role": "read" }))
+        .json(json!({ "invitee": "@Ada-L", "role": "admin" }))
         .await;
     sent.assert_ok().assert_json_path("invitee", "@Ada-L (GitHub)");
-    let id = sent.json()["id"].as_str().unwrap().to_string();
+    // An invitation from before she held her role (made here directly) never lowers it when accepted
+    let (admin_id, member_id) = (admin.id, member.id);
+    let id: String = db::query!(
+        "UPDATE invitations SET role = 'read', invited_by = {admin_id}, for_user_id = {member_id} \
+         WHERE organization_id = {acme} RETURNING pid::text"
+    )
+    .scalar()
+    .await?
+    .expect("the invitation");
     app.post(format!("/api/ui/invitations/{id}/accept"))
         .acting_as(&member)
         .header("sec-fetch-site", "same-origin")

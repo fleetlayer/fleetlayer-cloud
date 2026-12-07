@@ -503,7 +503,7 @@ pub async fn prune() -> laravel::Result<Pruned> {
 async fn entries(limit: i64) -> laravel::Result<Vec<Value>> {
     let rows = db::query!(
         "SELECT json_build_object('id', w.pid, 'email', w.email, 'use_case', w.use_case, 'note', w.note, \
-           'handle', w.handle, 'source', w.source, 'github_login', w.github_login, \
+           'handle', w.handle, 'source', w.source, 'github_login', w.github_login, 'invited_to', w.invited_to, \
            'created_at', to_char(w.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), \
            'confirmed_at', to_char(w.confirmed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), \
            'invited_at', to_char(b.sent_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), \

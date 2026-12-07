@@ -174,6 +174,8 @@ pub enum Refused {
     NotAdmin,
     /// The trial is over and there's no plan (402).
     Lapsed,
+    /// In the trial, whose one plane this organization has, or another of its creator's (402).
+    TrialPlaneTaken(String),
     /// A name or region it can't take (422).
     Invalid(String),
     /// The name is taken, or the organization has its plane (409).
@@ -185,7 +187,7 @@ impl Refused {
     pub fn status(&self) -> u16 {
         match self {
             Self::NotAdmin => 403,
-            Self::Lapsed => 402,
+            Self::Lapsed | Self::TrialPlaneTaken(_) => 402,
             Self::Invalid(_) => 422,
             Self::Conflict(_) => 409,
         }
@@ -196,6 +198,9 @@ impl Refused {
         match self {
             Self::NotAdmin => "only admins can ask for the organization's plane".into(),
             Self::Lapsed => "the organization's trial is over: choose a plan on the billing page first".into(),
+            Self::TrialPlaneTaken(org) => {
+                format!("Your trial includes one hosted plane, and {org} has it. Choose a plan here to add another.")
+            }
             Self::Invalid(m) => m.clone(),
             Self::Conflict(m) => (*m).into(),
         }
@@ -218,7 +223,8 @@ pub async fn request_plane(
         return Ok(Err(Refused::NotAdmin));
     }
     let org = crate::models::Organization::find_or_fail(org_id).await?;
-    if !crate::billing::standing(&org, laravel::now().timestamp()).in_good_standing() {
+    let standing = crate::billing::standing(&org, laravel::now().timestamp());
+    if !standing.in_good_standing() {
         return Ok(Err(Refused::Lapsed));
     }
     let name = name.trim().to_string();
@@ -238,6 +244,12 @@ pub async fn request_plane(
                 .await?;
         if has.is_some() {
             return Ok(Err(Refused::Conflict("the organization already has its plane")));
+        }
+        // Under the organization's lock, so two of its admins can't both take the trial's plane
+        if standing == crate::billing::Standing::Trial
+            && let Some(other) = crate::billing::trial_plane_elsewhere(org_id).await?
+        {
+            return Ok(Err(Refused::TrialPlaneTaken(other)));
         }
         let pid: Option<String> = db::query!(
             tx,

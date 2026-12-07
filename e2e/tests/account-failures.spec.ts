@@ -3,6 +3,7 @@
 // renders every email with sample data; the tests that send them for real are in app/tests (billing.rs,
 // trial_notices.rs), until e2e/'s fake Postmark lets these read the sent ones.
 import { expect, test, type Locator } from '@playwright/test'
+import { shot } from './shots'
 
 /** A screenshot of one part of the page for VisualCI, named `<name>.png`, as `shot()` takes a whole page. */
 async function shotOf(part: Locator, name: string) {
@@ -34,5 +35,27 @@ test.describe('the billing emails, as staff review them', () => {
       await expect(preview.frameLocator('iframe').getByRole('link', { name: /billing|plan/i })).toBeVisible()
       await shotOf(preview, e.name)
     }
+  })
+})
+
+test.describe('inviting someone who is already in the organization', () => {
+  const admin = 'already@e2e.test'
+
+  test.beforeEach(async ({ page }) => {
+    const res = await page.request.post('/auth/dev-login', { data: { email: admin } })
+    expect(res.ok(), `dev-login answered ${res.status()}`).toBeTruthy()
+  })
+
+  // sc-10757: an invitation to someone who holds the role already would change nothing, and another admin's resend
+  // could revive it later, so the form refuses it and says why.
+  test('is refused with the reason', async ({ page }) => {
+    const me = await (await page.request.get('/api/ui/me')).json()
+    const slug: string = me.organizations[0].slug
+    await page.goto(`/${slug}`)
+    await page.getByLabel('Email address or GitHub login').fill(admin)
+    await page.getByLabel('Role').selectOption('admin')
+    await page.getByRole('button', { name: 'Invite', exact: true }).click()
+    await expect(page.getByText("they're already an admin here")).toBeVisible()
+    await shot(page, 'invite-already-a-member')
   })
 })

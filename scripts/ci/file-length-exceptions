@@ -1,5 +1,5 @@
 # <lines> <path>: files over their cap when check-file-length arrived (5 Dec 2026). Each may shrink, never grow.
-633 app/src/auth/invitations.rs
+602 app/src/auth/invitations.rs
 518 app/src/auth/sign_in.rs
 582 app/src/billing/routes.rs
 750 app/src/waitlist.rs

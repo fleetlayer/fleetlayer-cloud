@@ -87,7 +87,7 @@ pub async fn create(
                 Err(refused) => {
                     let kind = match refused {
                         planes::Refused::NotAdmin => "forbidden",
-                        planes::Refused::Lapsed => "payment_required",
+                        planes::Refused::Lapsed | planes::Refused::TrialPlaneTaken(_) => "payment_required",
                         planes::Refused::Invalid(_) => "invalid",
                         planes::Refused::Conflict(_) => "conflict",
                     };

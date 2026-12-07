@@ -35,6 +35,7 @@ Whether new people can sign up.
 | Variable | Type | Default | Description |
 | --- | --- | --- | --- |
 | `FLEETLAYER_WAITLIST` | boolean |  | **Required in production.** `true` keeps sign-ups closed: someone new goes on the waitlist instead of getting an account. Production must set it either way, so a dropped setting never opens sign-ups by surprise; elsewhere they're open unless it's set. |
+| `FLEETLAYER_BETA_ADMISSIONS_PER_PERSON` | integer | `10` | While sign-ups are closed, how many new accounts one person's organization invitations may admit. Only people who came in by a staff beta invitation, and staff, admit anyone; past this number, the people they invite wait on the waitlist for staff. Accounts that exist already accept invitations without a limit. |
 
 ## Development sign-in
 
