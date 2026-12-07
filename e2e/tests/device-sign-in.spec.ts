@@ -26,6 +26,14 @@ test.describe('signed in, approving the CLI', () => {
     await expect(page.locator('strong', { hasText: 'Fleetlayer Support' })).toHaveCount(0)
     // The time and address change between runs: hide them from the screenshot, not from the test
     await page.addStyleTag({ content: '.device-facts dd:nth-of-type(2), .device-facts dd:nth-of-type(3) { visibility: hidden }' })
+    // The code is random: the same fixed one in every screenshot, once the test has seen the real one
+    await page.evaluate((code) => {
+      const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT)
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        if (node.textContent?.includes(code)) node.textContent = node.textContent.replaceAll(code, 'ABCD-EFGH')
+      }
+    }, user_code)
+    await expect(page.getByText(user_code)).toHaveCount(0)
     await shot(page, 'device-approve')
 
     await page.getByRole('button', { name: 'Deny' }).click()
