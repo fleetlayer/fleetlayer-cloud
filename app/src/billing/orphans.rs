@@ -39,10 +39,7 @@ pub async fn orphaned(kind: &str, object: &Value) -> laravel::Result<Option<Stri
     let subscription = match kind {
         "checkout.session.completed" if object["mode"] == "subscription" => object["subscription"].as_str(),
         "customer.subscription.created" | "customer.subscription.updated" => {
-            let items = object["items"]["data"].as_array().map(Vec::as_slice).unwrap_or_default();
-            let ours =
-                items.iter().any(|i| i["price"]["lookup_key"].as_str().and_then(stripe::plan_for_lookup_key).is_some());
-            if !ours || object["status"] == "canceled" {
+            if !ours(object) || object["status"] == "canceled" {
                 return Ok(None);
             }
             object["id"].as_str()
@@ -58,7 +55,14 @@ pub async fn orphaned(kind: &str, object: &Value) -> laravel::Result<Option<Stri
     Ok((exists == Some(false)).then(|| subscription.to_string()))
 }
 
-/// Cancel `subscription` at once and refund its first payment, logging an error for staff either way.
+/// Whether a Stripe subscription object sells one of the plans (a `fleetlayer_<plan>_monthly` price).
+fn ours(subscription: &Value) -> bool {
+    let items = subscription["items"]["data"].as_array().map(Vec::as_slice).unwrap_or_default();
+    items.iter().any(|i| i["price"]["lookup_key"].as_str().and_then(stripe::plan_for_lookup_key).is_some())
+}
+
+/// Cancel `subscription` at once and refund its first payment, logging an error for staff either way. A subscription
+/// that sells none of the plans (another product's, on a shared Stripe account) is left alone.
 ///
 /// # Errors
 /// When Stripe can't be reached or refuses: the webhook answers an error, and Stripe sends the event again.
@@ -66,6 +70,10 @@ pub async fn cancel(key: &str, subscription: &str) -> laravel::Result<()> {
     let sub =
         stripe::get(key, &format!("subscriptions/{subscription}"), &[("expand[]", "latest_invoice".into())]).await?;
     let customer = sub["customer"].as_str().unwrap_or_default().to_string();
+    if !ours(&sub) {
+        tracing::warn!(subscription, customer, "a subscription for a missing organization sells no plan: left alone");
+        return Ok(());
+    }
     if sub["status"] != "canceled" {
         stripe::request(key, Method::Delete, &format!("subscriptions/{subscription}"), &[], None).await?;
     }
@@ -77,16 +85,17 @@ pub async fn cancel(key: &str, subscription: &str) -> laravel::Result<()> {
     let paid = invoice["amount_paid"].as_i64().unwrap_or(0) > 0;
     let refunded = match (intent, paid) {
         (Some(intent), true) => {
-            let idempotency = format!("orphan-refund-{intent}");
-            stripe::request(
-                key,
-                Method::Post,
-                "refunds",
-                &[("payment_intent", intent.to_string())],
-                Some(&idempotency),
-            )
-            .await?;
-            "refunded"
+            // Refunded already (an event sent again past Stripe's day of idempotency): done, not an error to retry
+            let query = [("payment_intent", intent.to_string()), ("limit", "1".into())];
+            let refunds = stripe::get(key, "refunds", &query).await?;
+            if refunds["data"].as_array().is_some_and(|d| !d.is_empty()) {
+                "refunded before"
+            } else {
+                let idempotency = format!("orphan-refund-{intent}");
+                let form = [("payment_intent", intent.to_string())];
+                stripe::request(key, Method::Post, "refunds", &form, Some(&idempotency)).await?;
+                "refunded"
+            }
         }
         (None, true) => "NOT refunded (no payment intent found): refund it by hand",
         (_, false) => "nothing was paid",

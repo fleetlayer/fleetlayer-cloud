@@ -588,7 +588,9 @@ async fn storage_packs_and_plan_switches_change_the_subscription(app: Applicatio
     stripe.assert_sent(|r| {
         posted(r)
             && body(r).contains("items%5B0%5D%5Bid%5D=si_plan")
-            && body(r).contains("items%5B0%5D%5Bprice%5D=price_x")
+            // Any price: the catalog is cached for the whole test process (`stripe::catalog`), and another test's fake
+            // may have filled it first
+            && body(r).contains("items%5B0%5D%5Bprice%5D=")
             && body(r).contains("payment_behavior=error_if_incomplete")
     });
     put("plan", json!({ "plan": "staff" })).await.assert_status(400);
@@ -723,26 +725,50 @@ async fn a_subscription_for_a_deleted_organization_is_cancelled_and_refunded(app
         .with(
             "api.stripe.com/v1/subscriptions/sub_9*",
             client::sequence()
-                .push(json!({ "id": "sub_9", "customer": "cus_1", "status": "active",
+                .push(json!({ "id": "sub_9", "customer": "cus_1", "status": "active", "items": ours(),
                     "latest_invoice": { "id": "in_9", "amount_paid": 2000, "payment_intent": "pi_9" } }))
                 .push(json!({ "id": "sub_9", "status": "canceled" }))
-                .push(json!({ "id": "sub_9", "customer": "cus_1", "status": "canceled",
+                .push(json!({ "id": "sub_9", "customer": "cus_1", "status": "canceled", "items": ours(),
                     "latest_invoice": { "id": "in_9", "amount_paid": 2000, "payment_intent": "pi_9" } })),
         )
-        .with("api.stripe.com/v1/refunds", json!({ "id": "re_9" }));
+        .with(
+            "api.stripe.com/v1/subscriptions/sub_other*",
+            json!({ "id": "sub_other", "customer": "cus_2", "status": "active",
+                "items": { "data": [ { "price": { "lookup_key": "another_product_monthly" } } ] },
+                "latest_invoice": { "id": "in_o", "amount_paid": 500, "payment_intent": "pi_o" } }),
+        )
+        .with(
+            "api.stripe.com/v1/refunds*",
+            client::sequence()
+                .push(json!({ "data": [] }))
+                .push(json!({ "id": "re_9" }))
+                .push(json!({ "data": [ { "id": "re_9" } ] })),
+        );
     post(&app, checkout_completed(gone, "sub_9", "solo", 100))
         .await
         .assert_ok()
         .assert_json_path("cancelled", "its organization was deleted");
     stripe.assert_sent(|r| r.method().as_str() == "DELETE" && r.url().ends_with("/v1/subscriptions/sub_9"));
     stripe.assert_sent(|r| {
-        r.url().ends_with("/v1/refunds")
+        r.method().as_str() == "POST"
+            && r.url().ends_with("/v1/refunds")
             && String::from_utf8_lossy(r.body()).contains("payment_intent=pi_9")
             && r.header("idempotency-key") == Some("orphan-refund-pi_9")
     });
-    // Its subscription event too: already cancelled, so only the refund is asked again (idempotent at Stripe)
+    // Its subscription event too: cancelled already, and the refund is found rather than asked again
     post(&app, subscription("created", gone, "sub_9", "active", "solo", 101)).await.assert_ok();
-    let deletes = stripe.sent().iter().filter(|r| r.method().as_str() == "DELETE").count();
-    assert_eq!(deletes, 1, "cancelled once");
+    let sent = |method: &str, path: &str| {
+        stripe.sent().iter().filter(|r| r.method().as_str() == method && r.url().ends_with(path)).count()
+    };
+    assert_eq!(sent("DELETE", "/v1/subscriptions/sub_9"), 1, "cancelled once");
+    assert_eq!(sent("POST", "/v1/refunds"), 1, "refunded once");
+    // Another product's subscription, on a shared Stripe account, is left alone
+    post(&app, checkout_completed(gone, "sub_other", "solo", 102)).await.assert_ok();
+    assert_eq!(sent("DELETE", "/v1/subscriptions/sub_other"), 0);
+    assert_eq!(sent("POST", "/v1/refunds"), 1, "nothing refunded for it");
     Ok(())
+}
+
+fn ours() -> serde_json::Value {
+    json!({ "data": [ { "price": { "lookup_key": "fleetlayer_solo_monthly" } } ] })
 }
