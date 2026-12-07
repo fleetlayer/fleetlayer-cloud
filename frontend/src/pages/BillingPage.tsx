@@ -283,7 +283,7 @@ function PlanList({ org, plans, canPay }: { org: Org; plans: PlansData; canPay: 
         </p>
       )}
       {checkout.isError && <p className="field-error">{errorMessage(checkout.error)}</p>}
-      {switchPlan.isError && <p className="field-error">{errorMessage(switchPlan.error)}</p>}
+      {switchPlan.isError && switching && <p className="field-error">{errorMessage(switchPlan.error)}</p>}
     </>
   )
 }

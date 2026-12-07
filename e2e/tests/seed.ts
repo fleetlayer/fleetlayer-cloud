@@ -47,3 +47,18 @@ export async function paymentFailing(slug: string) {
 export async function acceptTerms(page: Page) {
   await page.getByRole('button', { name: 'Accept and continue' }).click()
 }
+
+/** The organization's trial ended yesterday, as if two weeks had passed. */
+export async function endTrial(slug: string) {
+  await sql("UPDATE organizations SET trial_ends_at = now() - interval '1 day' WHERE slug = $1", [slug])
+}
+
+/** The organization's Stripe customer and subscription, as the app recorded them. */
+export async function stripeIds(slug: string): Promise<{ customer: string; subscription: string }> {
+  const [row] = await sql<{ customer: string; subscription: string }>(
+    'SELECT stripe_customer_id AS customer, stripe_subscription_id AS subscription FROM organizations WHERE slug = $1',
+    [slug],
+  )
+  if (!row?.customer || !row.subscription) throw new Error(`${slug} has no Stripe subscription yet`)
+  return row
+}
