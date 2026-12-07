@@ -6,6 +6,7 @@ pub mod billing;
 pub mod cells;
 pub mod config;
 pub mod console;
+pub mod development;
 pub mod domain;
 pub mod events;
 pub mod forge;
@@ -44,6 +45,7 @@ pub fn configure() -> ApplicationBuilder {
             billing::check(config.section::<config::Stripe>(), production)?;
             http::security::check(config, production)?;
             config.section::<config::DevLogin>().check(&config.app.env)?;
+            config.section::<config::Postmark>().check(&config.app.env)?;
             Ok(())
         })
         // Errors to Sentry, when FLEETLAYER_SENTRY_DSN is set (reporting.rs)

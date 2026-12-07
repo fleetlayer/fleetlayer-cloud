@@ -174,6 +174,33 @@ async fn every_response_carries_the_security_headers(app: Application) {
         .assert_header("x-frame-options", "DENY");
 }
 
+/// The end-to-end tests' stand-in for Postmark can't be set in production (or anything that isn't local or testing):
+/// every email, sign-in links included, would go to it.
+#[tokio::test(flavor = "multi_thread")]
+async fn production_refuses_a_stand_in_for_postmark() {
+    let hosts = [
+        ("FLEETLAYER_SITE_URL", "https://fleetlayer.test"),
+        ("FLEETLAYER_APP_URL", "https://app.fleetlayer.test"),
+        ("FLEETLAYER_API_URL", "https://api.fleetlayer.test"),
+    ];
+    let stand_in = ("FLEETLAYER_POSTMARK_API_URL", "http://127.0.0.1:5161/postmark");
+    for env in ["production", "staging", "prod"] {
+        let app = in_production().with_envs(hosts).with_env("APP_ENV", env).with_envs([stand_in]).create();
+        let refused = app.boot().await.expect_err("it doesn't boot with FLEETLAYER_POSTMARK_API_URL set");
+        let refused = format!("{refused:?}");
+        assert!(refused.contains("FLEETLAYER_POSTMARK_API_URL"), "{env}: {refused}");
+        assert!(refused.contains(&format!("APP_ENV={env}")), "{env}: {refused}");
+    }
+    // An empty value is no stand-in
+    in_production()
+        .with_envs(hosts)
+        .with_env("FLEETLAYER_POSTMARK_API_URL", " ")
+        .create()
+        .boot()
+        .await
+        .expect("it boots");
+}
+
 /// The development sign-in can't exist in production: production won't boot with FLEETLAYER_DEV_LOGIN on, and without it the
 /// route isn't there (a 405: only GET /auth/{forge} matches the path) and the providers don't offer it.
 #[tokio::test(flavor = "multi_thread")]

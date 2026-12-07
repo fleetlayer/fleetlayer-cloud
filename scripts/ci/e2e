@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
 # The end-to-end tests (e2e/): the app as built, the Rust server serving the built frontend from public/ as the image
 # does, with a fresh database, clicked through in Chromium. APP_ENV=local with the development sign-in on, and one
-# host for everything (the host URLs unset), so the tests sign in without GitHub. Screenshots go to
-# tmp/e2e/screenshots (CI sends them to VisualCI), the server's log to tmp/e2e/server.log.
+# host for everything (the host URLs unset), so the tests sign in without GitHub. The outside services are stand-ins
+# (e2e/fakes/server.mjs, on E2E_FAKES_PORT): the app's emails go to its fake Postmark, which the tests read, and the
+# worker (queue:work) sends them as in production. Screenshots go to tmp/e2e/screenshots (CI sends them to VisualCI),
+# the logs to tmp/e2e/{server,worker,fakes}.log.
 #
-#   scripts/ci/e2e
+#   scripts/ci/e2e [playwright test's arguments, such as a file or --grep]
 #
 # Needs DATABASE_URL (a Postgres it may drop and create the database of), the app built (E2E_APP_BIN, default
 # target/debug/fleetlayer-cloud), the frontend built (frontend/dist), and e2e/'s packages and Playwright's Chromium
@@ -15,6 +17,7 @@ root=$(cd "$(dirname "$0")/../.." && pwd)
 out=$root/tmp/e2e
 run=$root/tmp/e2e-run
 port=${E2E_PORT:-5160}
+fakes_port=${E2E_FAKES_PORT:-5161}
 app=${E2E_APP_BIN:-$root/target/debug/fleetlayer-cloud}
 : "${DATABASE_URL:?DATABASE_URL is needed: a Postgres the tests may drop and create the database of}"
 
@@ -39,6 +42,9 @@ export APP_ENV=local APP_BASE_PATH=$run APP_URL=http://127.0.0.1:$port SERVER_HO
 key=$(head -c 32 /dev/urandom | base64)
 export APP_KEY=base64:$key LOG_CHANNEL=stderr
 export FLEETLAYER_DEV_LOGIN=true FLEETLAYER_WAITLIST=true
+# Emails go to the fake Postmark (a development-only setting: anywhere else the app won't start with it).
+export FLEETLAYER_POSTMARK_SERVER_TOKEN=e2e-postmark-token
+export FLEETLAYER_POSTMARK_API_URL=http://127.0.0.1:$fakes_port/postmark
 # GitHub sign-in configured, as in production, so the sign-in page offers it; nothing here reaches GitHub.
 export GITHUB_CLIENT_ID=e2e-placeholder GITHUB_CLIENT_SECRET=e2e-placeholder
 unset FLEETLAYER_SITE_URL FLEETLAYER_APP_URL FLEETLAYER_API_URL
@@ -47,19 +53,40 @@ unset FLEETLAYER_SITE_URL FLEETLAYER_APP_URL FLEETLAYER_API_URL
 "$app" user:create --email staff@e2e.test --name Staff --staff >>"$out/migrate.log" 2>&1 ||
   { cat "$out/migrate.log" >&2; fail "user:create failed"; }
 
+pids=()
+trap 'kill "${pids[@]}" 2>/dev/null || true' EXIT INT TERM
+# wait_for <name> <pid> <log> <url>: until the URL answers, failing when the process exits or after 60s.
+wait_for() {
+  local i=0
+  until curl -fsS --max-time 2 "$4" >/dev/null 2>&1; do
+    kill -0 "$2" 2>/dev/null || { tail -40 "$3" >&2; fail "the $1 exited"; }
+    i=$((i + 1))
+    [ "$i" -lt 60 ] || { tail -40 "$3" >&2; fail "the $1 didn't answer $4 in 60s"; }
+    sleep 1
+  done
+}
+
+E2E_FAKES_PORT=$fakes_port E2E_POSTMARK_TOKEN=$FLEETLAYER_POSTMARK_SERVER_TOKEN \
+  node "$root/e2e/fakes/server.mjs" >"$out/fakes.log" 2>&1 &
+pids+=($!)
+wait_for fakes "$!" "$out/fakes.log" "http://127.0.0.1:$fakes_port/_fake/up"
+
 "$app" serve >"$out/server.log" 2>&1 &
-server=$!
-trap 'kill "$server" 2>/dev/null || true' EXIT INT TERM
-i=0
-until curl -fsS --max-time 2 "http://127.0.0.1:$port/up" >/dev/null 2>&1; do
-  kill -0 "$server" 2>/dev/null || { tail -40 "$out/server.log" >&2; fail "the server exited"; }
-  i=$((i + 1))
-  [ "$i" -lt 60 ] || { tail -40 "$out/server.log" >&2; fail "the server didn't answer /up in 60s"; }
-  sleep 1
-done
+pids+=($!)
+wait_for server "$!" "$out/server.log" "http://127.0.0.1:$port/up"
+
+"$app" queue:work >"$out/worker.log" 2>&1 &
+worker=$!
+pids+=("$worker")
 
 cd "$root/e2e"
 status=0
-E2E_BASE_URL=http://127.0.0.1:$port pnpm exec playwright test || status=$?
-[ "$status" -eq 0 ] || { echo "--- server log (last 60 lines)" >&2; tail -60 "$out/server.log" >&2; }
+E2E_BASE_URL=http://127.0.0.1:$port E2E_FAKES_URL=http://127.0.0.1:$fakes_port pnpm exec playwright test "$@" || status=$?
+kill -0 "$worker" 2>/dev/null || { echo "e2e: the worker exited during the tests" >&2; status=1; }
+if [ "$status" -ne 0 ]; then
+  for log in server worker fakes; do
+    echo "--- $log log (last 60 lines)" >&2
+    tail -60 "$out/$log.log" >&2
+  done
+fi
 exit "$status"

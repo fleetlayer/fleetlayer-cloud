@@ -97,6 +97,28 @@ async fn the_outbox_queues_once_respects_choices_and_sends(_app: Application) ->
     Ok(())
 }
 
+fn postmark_stand_in() -> Application {
+    app::testing::configure()
+        .with_env("FLEETLAYER_POSTMARK_SERVER_TOKEN", "test-token")
+        .with_env("FLEETLAYER_POSTMARK_API_URL", "http://127.0.0.1:5161/postmark/")
+        .create()
+}
+
+/// The end-to-end tests' stand-in for Postmark (`FLEETLAYER_POSTMARK_API_URL`): in testing, emails go to it and
+/// nothing goes to Postmark.
+#[laravel::test(app = postmark_stand_in)]
+async fn in_testing_emails_go_to_the_stand_in(_app: Application) -> laravel::Result<()> {
+    let (org, _ada, _bea) = org_with_admins().await?;
+    let fake = client::fake()
+        .with("127.0.0.1:5161/postmark/email", json!({ "MessageID": "x" }))
+        .with("api.postmarkapp.com/*", client::response().status(500).json(json!({ "Message": "the real one" })));
+    assert_eq!(notify::queue(&Kind::RemovedFromOrg, To::Admins(org), None, "removed:stand-in").await?, 2);
+    fake.assert_sent_count(2);
+    let sent: Option<i64> = db::query!("SELECT count(*) FROM emails WHERE state = 'sent'").scalar().await?;
+    assert_eq!(sent, Some(2));
+    Ok(())
+}
+
 #[laravel::test(app = postmark)]
 async fn a_failed_send_stays_pending_for_the_next_run(_app: Application) -> laravel::Result<()> {
     let (org, _ada, _bea) = org_with_admins().await?;
@@ -136,6 +158,7 @@ async fn claims_are_per_email_and_attempts_end_at_five(_app: Application) -> lar
         token: Some("test-token".into()),
         from: "Fleetlayer <support@fleetlayer.ai>".into(),
         reply_to: "support@fleetlayer.ai".into(),
+        api_url: None,
     };
     assert_eq!(outbox::deliver(&config, "https://app.fleetlayer.ai").await?, 0);
     postmark.assert_nothing_sent();

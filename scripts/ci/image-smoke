@@ -1,7 +1,8 @@
 #!/bin/sh
 # The built image boots before it's deployed: with a throwaway Postgres, the migrations run (`migrate --force`, as the
 # deploy's hook does), the web server answers /status, the waitlist and the sign-in page, and the worker and the
-# scheduler are still running after a few seconds. Settings production requires get placeholders; nothing reaches an
+# scheduler are still running after a few seconds. Then it refuses to start with an end-to-end stand-in for an outside
+# service set (FLEETLAYER_POSTMARK_API_URL), as anything but local or testing must. Settings production requires get placeholders; nothing reaches an
 # outside service. CI's image job runs it on the pushed digest; run it by hand on any image.
 #
 #   scripts/ci/image-smoke <image>
@@ -20,8 +21,10 @@ cleanup() {
   fi
   docker rm -f "$run-db" "$run-web" "$run-worker" "$run-scheduler" "$run-migrate" >/dev/null 2>&1 || true
   docker network rm "$net" >/dev/null 2>&1 || true
+  rm -f "$env_file"
   exit "$status"
 }
+env_file=
 trap cleanup EXIT INT TERM
 
 docker network create "$net" >/dev/null
@@ -55,7 +58,6 @@ docker run --name "$run-migrate" --network "$net" --env-file "$env_file" "$image
 docker run -d --name "$run-web" --network "$net" --env-file "$env_file" -p 127.0.0.1::5150 "$image" serve >/dev/null
 docker run -d --name "$run-worker" --network "$net" --env-file "$env_file" "$image" queue:work >/dev/null
 docker run -d --name "$run-scheduler" --network "$net" --env-file "$env_file" "$image" schedule:work >/dev/null
-rm -f "$env_file"
 port=$(docker port "$run-web" 5150/tcp | head -1 | sed 's/.*://')
 base=http://127.0.0.1:$port
 
@@ -96,4 +98,20 @@ for c in worker scheduler; do
     echo "image-smoke: $c running"
   fi
 done
+# The end-to-end tests' stand-ins are development-only: production must not start with one set (each would take
+# emails, sign-in links included, or more).
+# refuse <NAME=value>: production doesn't start with this stand-in set (started, it would serve until the timeout: 124).
+refuse() {
+  name=${1%%=*}
+  code=0
+  log=$(timeout 30 docker run --rm --network "$net" --env-file "$env_file" -e "$1" "$image" serve 2>&1) || code=$?
+  if [ "$code" -eq 0 ] || [ "$code" -eq 124 ] || ! printf '%s' "$log" | grep -qF "$name is set with APP_ENV=production"; then
+    echo "image-smoke: production started with $name set, or failed some other way (exit $code)" >&2
+    printf '%s\n' "$log" | tail -20 >&2
+    failed=1
+  else
+    echo "image-smoke: refuses $name"
+  fi
+}
+refuse FLEETLAYER_POSTMARK_API_URL=http://127.0.0.1:5161/postmark
 exit $failed
