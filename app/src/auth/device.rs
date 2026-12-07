@@ -94,6 +94,15 @@ pub fn normalize_user_code(code: &str) -> String {
     if letters.len() == 8 { format!("{}-{}", &letters[..4], &letters[4..]) } else { letters }
 }
 
+/// Whether a character in the name a CLI sends shows as itself: no control characters, and none of the invisible
+/// ones that reorder or hide text (bidirectional overrides and isolates, zero-width joiners), which could make the
+/// approval page's quoted name read as something else (sc-10759).
+#[must_use]
+pub fn shown_as_is(c: char) -> bool {
+    !c.is_control()
+        && !matches!(c, '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{2069}' | '\u{FEFF}')
+}
+
 #[laravel::input]
 #[validate(anyone)]
 pub struct CodeInput {
@@ -109,7 +118,7 @@ pub async fn code(
     Valid(p): Valid<CodeInput>,
 ) -> laravel::Result<Json<Value>> {
     let requester = requester.map(|r| r.0.0.to_string());
-    let client: String = p.name.unwrap_or_default().chars().filter(|c| !c.is_control()).take(100).collect();
+    let client: String = p.name.unwrap_or_default().chars().filter(|&c| shown_as_is(c)).take(100).collect();
     let client = if client.trim().is_empty() { "fleetlayer CLI".to_string() } else { client };
     let lifetime = LIFETIME_SECONDS;
     for _ in 0..5 {
@@ -313,5 +322,16 @@ mod tests {
         let code = new_user_code();
         assert_eq!(code.len(), 9);
         assert!(code.chars().all(|c| c == '-' || USER_CODE_ALPHABET.contains(&(c as u8))));
+    }
+
+    #[test]
+    fn a_clis_name_keeps_only_characters_that_show_as_themselves() {
+        let clean = |s: &str| s.chars().filter(|&c| shown_as_is(c)).collect::<String>();
+        assert_eq!(clean("fleetlayer CLI on ada-laptop"), "fleetlayer CLI on ada-laptop");
+        assert_eq!(clean("Ada’s Mac — été"), "Ada’s Mac — été", "ordinary Unicode stays");
+        // A right-to-left override would show "evil.exe" reversed; isolates, marks and zero-width joiners hide text
+        assert_eq!(clean("approve\u{202E}exe.live\u{202C}"), "approveexe.live");
+        assert_eq!(clean("a\u{2066}b\u{2069}c\u{200B}d\u{200F}e\u{FEFF}f\u{2060}g"), "abcdefg");
+        assert_eq!(clean("line\nbreak\u{7}"), "linebreak");
     }
 }

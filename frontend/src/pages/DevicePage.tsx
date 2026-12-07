@@ -1,7 +1,60 @@
 import { useState } from 'react'
 import { useMutation, useQuery } from '@tanstack/react-query'
+import { WarningIcon } from '@phosphor-icons/react'
 import { ApiError, errorMessage, get, post } from '../api/client'
 import { Button } from '../components/ui'
+import { fullDate } from '../lib/format'
+
+/** A sign-in waiting for approval, as the server describes it: its fixed label and warning come first, and the name
+ * the request sent (`client`) is only a detail, since whoever asked chose it (sc-10759). */
+export interface DeviceRequest {
+  label: string
+  warning: string
+  requested_from: string | null
+  requested_at: string
+  client: string
+}
+
+/** What a waiting sign-in shows before the buttons: the server's label and warning, where and when it was asked for,
+ * the code, and the name it gave itself, plainly. */
+export function DeviceRequestDetails({
+  request,
+  code,
+  fromLink = false,
+}: {
+  request: DeviceRequest
+  code: string
+  fromLink?: boolean
+}) {
+  return (
+    <>
+      <h2>{request.label}</h2>
+      <div className="notice" data-tone="removed" role="alert">
+        <WarningIcon size={18} weight="bold" aria-hidden />
+        <div>{request.warning}</div>
+      </div>
+      <dl className="device-facts">
+        <dt>Code</dt>
+        <dd className="mono">{code}</dd>
+        <dt>Asked for</dt>
+        <dd>{fullDate(request.requested_at)}</dd>
+        <dt>From</dt>
+        <dd className="mono">{request.requested_from ?? 'an unknown address'}</dd>
+        <dt>Calls itself</dt>
+        <dd>
+          “{request.client}” <span className="muted">(whoever asked chose this name)</span>
+        </dd>
+      </dl>
+      {fromLink && (
+        <p>
+          <strong>This code came in a link.</strong> If someone sent you the link, deny it: only your own terminal opens
+          it.
+        </p>
+      )}
+      <p className="muted">Approve only if the terminal in front of you shows the same code.</p>
+    </>
+  )
+}
 
 /** Where `fleetlayer login` sends people: confirm the code the CLI shows, then approve or deny it. */
 export function DevicePage() {
@@ -10,7 +63,7 @@ export function DevicePage() {
   const [code, setCode] = useState(fromLink)
   const pending = useQuery({
     queryKey: ['device', code],
-    queryFn: () => get<{ client: string }>(`/api/ui/device/${encodeURIComponent(code)}`),
+    queryFn: () => get<DeviceRequest>(`/api/ui/device/${encodeURIComponent(code)}`),
     enabled: code.length > 0,
     retry: false,
   })
@@ -30,11 +83,7 @@ export function DevicePage() {
         </section>
       ) : pending.data ? (
         <section className="panel">
-          <p>
-            <strong>{pending.data.client}</strong> wants to sign in as you, with code{' '}
-            <span className="mono">{code}</span>.
-          </p>
-          <p className="muted">Approve only if you started it and the terminal shows the same code.</p>
+          <DeviceRequestDetails request={pending.data} code={code} fromLink={fromLink !== '' && code === fromLink} />
           {decide.isError && <p className="field-error">{errorMessage(decide.error)}</p>}
           <div className="device-actions">
             <Button variant="ghost" disabled={decide.isPending} onClick={() => decide.mutate(false)}>
