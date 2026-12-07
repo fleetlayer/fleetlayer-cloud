@@ -164,4 +164,19 @@ describe('the plane card', () => {
     expect(failed.queryByRole('status')).toBeNull()
     expect(failed.container.textContent).toContain('Our team has been alerted')
   })
+
+  it('shows a running plane’s address and ID as a QR code, and nothing before it has an ID', () => {
+    const running = plane('ready', { plane_id: 'pl_7f3a', has_root: true })
+    const { container } = render(<PlaneCard plane={running} org="acme" isAdmin />)
+    expect(container.querySelector('svg title')?.textContent).toBe(
+      'QR code for https://acme.fleetlayer.cloud/#plane=pl_7f3a',
+    )
+    expect(container.textContent).toContain('nothing secret')
+    cleanup()
+    const fresh = render(<PlaneCard plane={plane('ready', { waiting_for_owner: true })} org="acme" isAdmin />)
+    expect(fresh.container.querySelector('svg title')).toBeNull()
+    cleanup()
+    const stopped = render(<PlaneCard plane={plane('suspended', { plane_id: 'pl_7f3a' })} org="acme" />)
+    expect(stopped.container.querySelector('svg title')).toBeNull()
+  })
 })
