@@ -380,13 +380,7 @@ async fn the_customer_api_is_off_without_onboarding(app: Application) -> laravel
 }
 
 fn with_cells() -> Application {
-    use base64::Engine as _;
-    app::testing::configure()
-        .with_env("FLEETLAYER_ONBOARDING", "true")
-        .with_env("FLEETLAYER_CELLS_URL", "http://provisioner.test:7701")
-        .with_env("FLEETLAYER_CELLS_KEY_ID", "cloud-1")
-        .with_env("FLEETLAYER_CELLS_SIGNING_KEY", base64::engine::general_purpose::STANDARD.encode([7u8; 32]))
-        .create()
+    app::testing::with_cells().create()
 }
 
 #[laravel::test(app = with_cells)]

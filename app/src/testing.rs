@@ -44,6 +44,17 @@ pub fn configure() -> ApplicationBuilder {
         .refresh_database()
 }
 
+/// [`configure`] with hosted planes on (`FLEETLAYER_ONBOARDING`) and a cell provisioner at `provisioner.test:7701`,
+/// signing with the key whose seed is 32 sevens, for tests that fake it.
+pub fn with_cells() -> ApplicationBuilder {
+    use base64::Engine as _;
+    configure()
+        .with_env("FLEETLAYER_ONBOARDING", "true")
+        .with_env("FLEETLAYER_CELLS_URL", "http://provisioner.test:7701")
+        .with_env("FLEETLAYER_CELLS_KEY_ID", "cloud-1")
+        .with_env("FLEETLAYER_CELLS_SIGNING_KEY", base64::engine::general_purpose::STANDARD.encode([7u8; 32]))
+}
+
 /// Rows most tests need: an organization and a member.
 pub mod fixtures {
     use laravel::model::create;
