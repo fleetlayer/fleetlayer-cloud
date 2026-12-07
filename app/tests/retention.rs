@@ -9,7 +9,7 @@ async fn email(key: &str, state: &str, age: &str, dismissed: bool) -> laravel::R
     db::query!(
         "INSERT INTO emails (kind, dedupe_key, recipient, data, subject, text_body, html_body, state, sent_at, \
            dismissed_at, created_at) \
-         VALUES ('welcome', {key}, 'ada@example.com', '{{\"name\":\"Ada\"}}'::jsonb, 'Welcome', 'Hi Ada', '<p>Hi</p>', \
+         VALUES ('sign_in_link', {key}, 'ada@example.com', '{{\"url\":\"x\"}}'::jsonb, 'Sign in', 'Hi Ada', '<p>Hi</p>', \
            {state}, CASE WHEN {state} = 'sent' THEN now() - {age}::interval END, \
            CASE WHEN {dismissed} THEN now() - {age}::interval END, now() - {age}::interval)"
     )

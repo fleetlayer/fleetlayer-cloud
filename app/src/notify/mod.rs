@@ -29,3 +29,11 @@ pub async fn membership_changed(event: Event<MembershipChanged>) -> laravel::Res
     queue(&kind, To::User(event.user_id), Some(event.organization_id), &key).await?;
     Ok(())
 }
+
+/// How an email says a person can sign in here: the providers that are set up (`auth::sign_in::forges`), then the
+/// link by email that always works. "Google, GitHub or a link by email"; "a link by email" when none is.
+#[must_use]
+pub fn sign_in_ways(forges: &[String]) -> String {
+    let named: Vec<&str> = forges.iter().map(|f| if f == "github" { "GitHub" } else { "Google" }).collect();
+    if named.is_empty() { "a link by email".to_string() } else { format!("{} or a link by email", named.join(", ")) }
+}

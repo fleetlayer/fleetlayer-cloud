@@ -27,7 +27,6 @@ pub fn samples() -> Vec<(&'static str, Kind)> {
             "Plane deleted soon",
             Kind::PlaneDeletionSoon { address: "acme.fleetlayer.cloud".into(), deleted_on: "13 January 2027".into() },
         ),
-        ("Welcome", Kind::Welcome { name: "Ada".into() }),
         ("Invitation", Kind::Invited { inviter: "Grace Hopper".into(), role: "member".into() }),
         ("Added to an organization", Kind::AddedToOrg { role: "admin".into() }),
         ("Removed from an organization", Kind::RemovedFromOrg),
@@ -65,7 +64,14 @@ pub fn samples() -> Vec<(&'static str, Kind)> {
                 leave_url: "https://app.fleetlayer.ai/waitlist/leave?t=sample".into(),
             },
         ),
-        ("Beta invitation", Kind::BetaInvite { join_url: "https://app.fleetlayer.ai/join/sample".into(), days: 14 }),
+        (
+            "Beta invitation",
+            Kind::BetaInvite {
+                join_url: "https://app.fleetlayer.ai/join/sample".into(),
+                days: 14,
+                forges: vec!["google".into(), "github".into()],
+            },
+        ),
         ("Sign-in link", Kind::SignInLink { url: "https://app.fleetlayer.ai/auth/email/sample".into(), minutes: 15 }),
         ("Feedback, to the team", feedback()),
     ]

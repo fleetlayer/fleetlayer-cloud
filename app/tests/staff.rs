@@ -28,7 +28,7 @@ async fn staff_see_sign_ups_and_emails_and_resolve_failures(app: Application) ->
 
     let failed: i64 = db::query!(
         "INSERT INTO emails (kind, dedupe_key, recipient, data, state, attempts, last_error) \
-         VALUES ('welcome', 'w:1', 'ada@example.com', '[]', 'failed', 5, 'Postmark: HTTP 422') RETURNING id"
+         VALUES ('sign_in_link', 'w:1', 'ada@example.com', '[]', 'failed', 5, 'Postmark: HTTP 422') RETURNING id"
     )
     .scalar()
     .await?
