@@ -1,7 +1,8 @@
 import { useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { errorMessage, request } from '../api/client'
+import { request } from '../api/client'
 import { Button } from './ui'
+import { DeleteError } from './DeleteError'
 
 /** The account page's last section: delete the account once its address is typed again, or what's in the way (an
  * organization it's the billing owner or only admin of, or one that would go with it but can't). */
@@ -58,11 +59,7 @@ export function DeleteAccount({ email, blocked }: { email: string; blocked: stri
               Delete account
             </Button>
           </form>
-          {remove.error && (
-            <p className="field-error" role="alert">
-              {errorMessage(remove.error)}
-            </p>
-          )}
+          <DeleteError error={remove.error} />
         </>
       )}
     </section>

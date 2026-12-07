@@ -1,8 +1,8 @@
 import { useState } from 'react'
 import { useNavigate } from '@tanstack/react-router'
-import { errorMessage } from '../api/client'
 import { useDeleteOrg } from '../api/hooks'
 import { Button } from './ui'
+import { DeleteError } from './DeleteError'
 
 /** The organization page's last section, for admins: delete it, once its slug is typed again; or why it can't go
  * (someone's own organization, a hosted plane that ran). A live subscription (`plan`) ends with it, at once and with
@@ -60,11 +60,7 @@ export function DeleteOrg({
               Delete organization
             </Button>
           </form>
-          {remove.error && (
-            <p className="field-error" role="alert">
-              {errorMessage(remove.error)}
-            </p>
-          )}
+          <DeleteError error={remove.error} />
         </>
       )}
     </section>

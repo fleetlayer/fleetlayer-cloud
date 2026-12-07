@@ -116,6 +116,8 @@ Carried over from VisualCI and kept working, though only staff use them while th
   handler from refunding it, and whoever gets the billing emails has a receipt (`subscription_ended_with_org`). The
   other members are emailed; its Stripe customer and invoices stay in Stripe. A person deleting their account must
   delete a subscribed organization of their own on its page first.
+- Both deletes need a sign-in from the last 10 minutes (`app/src/auth/recent.rs`, sc-10849): each sign-in records its
+  time in the session, a delete without a recent one answers 428, and the page offers to sign in again and come back.
 - A person deletes their own account (`app/src/auth/account_delete.rs`, address typed to confirm), except while
   they're the billing owner or only admin of an organization with others in it. They leave every organization;
   those only they belong to go with it, under the same rules as an admin's delete. The row is emptied at once (a new

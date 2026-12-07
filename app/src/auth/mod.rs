@@ -20,6 +20,7 @@ pub mod me;
 pub mod memberships;
 pub mod org_delete;
 pub mod orgs;
+pub mod recent;
 pub mod sign_in;
 pub mod staff;
 pub mod terms;
