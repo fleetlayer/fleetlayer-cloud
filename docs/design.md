@@ -120,7 +120,11 @@ Carried over from VisualCI and kept working, though only staff use them while th
   with more than one item), charged or credited at once (`always_invoice`). Anything that charges uses
   `error_if_incomplete`, so a declined card changes nothing, and a subscription whose payment failed takes no
   additions until the card is fixed. The card and invoices go through Stripe's portal. The webhook keeps the plan (from the plan item's lookup key), status, renewal date, cancellation and storage
-  packs on the organization. Only a subscription's own events set its status (Checkout's only records it); an ended subscription keeps its ID so late events can't revive it; a second live subscription shows a notice until one is cancelled, and cancelling the tracked one adopts the other. `unpaid` (Stripe gave up) counts as lapsed. The prices are placeholders until
+  packs on the organization. Only a subscription's own events set its status (Checkout's only records it); an ended subscription keeps its ID so late events can't revive it; a second live subscription shows a notice until one is cancelled, and cancelling the tracked one adopts the other. `unpaid` (Stripe gave up) counts as lapsed.
+  The billing contact is emailed when the plan changes, when the subscription ends (its own email, which nobody can
+  turn off) and once when Stripe gives up on a payment (`unpaid`); Stripe emails each failed payment itself. While the
+  plans can be bought, an organization with no plan hears three days before its trial ends and once it's over
+  (`app/src/billing/notices.rs`, hourly, once per trial end); one made after its person's trial ended hears nothing. The prices are placeholders until
   Nathan sets them (sc-9579): until `billing::PRICES_DECIDED`, the app shows none and Checkout refuses with a live
   key. Stripe is optional: without its keys the app runs without billing. Renting a hosted machine will need a card
   whatever the standing.
@@ -187,7 +191,7 @@ The key is made on the dashboard's own address because only that address can use
 person or a pairing (fleetlayer's `docs/browser-keys.md`).
 
 **Names held without a plane.** Reserved names keep ours and the mail ones. Beyond that, staff see every plane asked
-for on /staff (`GET /api/ui/staff/planes`) and release a name with nothing running behind it, `requested` or `failed`
+for on /staff (`GET /api/ui/staff/planes`) and release a name the provisioner was never asked about (`requested`, never sent)
 (`DELETE /api/ui/staff/planes/{id}`): the row goes, the release is written to `admin_audit`, and the organization can
 ask again. That's enough while sign-up is invite-only.
 
@@ -211,4 +215,5 @@ Every scheduled task pushes its result to its own Gatus external endpoint (`FLEE
 | signups | every minute | a sign-up waited too long for the team's email |
 | device_prune | daily | the prune failed |
 | waitlist_prune | hourly | the prune failed |
+| trial_notices | hourly | the run failed, or an organization due a trial email has none queued |
 | cells | every minute | the provisioner can't be reached or refuses, a cell failed or is gone under a live plane, a plane waited over 10 minutes to be asked for or a cell over 30 to start |

@@ -181,8 +181,9 @@ enum Outcome {
 /// an event about another subscription while the organization's own is live changes nothing but the notice; one about
 /// an ended subscription changes nothing; a subscription event older than the last one applied changes nothing (a
 /// late "active" would undo a cancellation). Checkout's event isn't ordered against the subscription's own events,
-/// so it neither checks nor moves that clock, and it never sets a status. A plan change on a live subscription emails
-/// the billing contact afterwards.
+/// so it neither checks nor moves that clock, and it never sets a status. Afterwards the billing contact is emailed: a
+/// plan change on a live subscription, the subscription's end, and (once per subscription) Stripe giving up on its
+/// payment (`unpaid`).
 async fn subscription_event(org_id: i64, created: i64, sub: Option<&str>, change: Change) -> laravel::Result<Outcome> {
     let done = db::transaction(async |tx| {
         let Some(row) = db::query!(
@@ -228,6 +229,7 @@ async fn subscription_event(org_id: i64, created: i64, sub: Option<&str>, change
         }
         // A new subscription in place of an ended one starts from nothing.
         let fresh_sub = !same;
+        let mut newly_unpaid = false;
         let (after, live) = match &change {
             Change::Checkout { plan, customer } => {
                 let (plan, customer) = (*plan, customer.as_deref());
@@ -265,6 +267,7 @@ async fn subscription_event(org_id: i64, created: i64, sub: Option<&str>, change
                 )
                 .update()
                 .await?;
+                newly_unpaid = new_status == Some("unpaid") && (fresh_sub || status.as_deref() != Some("unpaid"));
                 (plan.map_or_else(|| before.clone(), str::to_string), live_status(new_status))
             }
             Change::Ended => {
@@ -281,23 +284,42 @@ async fn subscription_event(org_id: i64, created: i64, sub: Option<&str>, change
                 .await?;
                 let after = if before == super::STAFF.id { before.clone() } else { "none".to_string() };
                 if two {
-                    return Ok((Outcome::EndedWithAnother, Some((before, after, false))));
+                    return Ok((Outcome::EndedWithAnother, Some((before, after, false, false))));
                 }
                 (after, false)
             }
         };
-        Ok((Outcome::Applied, Some((before, after, live))))
+        Ok((Outcome::Applied, Some((before, after, live, newly_unpaid))))
     })
     .await?;
     let (outcome, changed) = done;
-    if let Some((before, after, live)) = changed
+    // Stripe gave up retrying this subscription's payment, with this event
+    let stopped = changed.as_ref().filter(|c| c.3).and(sub);
+    if let Some((before, after, live, _)) = changed
         && before != after
         && (live || after == "none")
     {
         tracing::info!(org_id, from = before, to = after, "plan changed");
-        let name = |id: &str| plan_by_id(id).map_or("No plan", |p| p.name).to_string();
-        let kind = Kind::PlanChanged { from: name(&before), to: name(&after) };
-        notify::queue(&kind, To::Billing(org_id), None, &format!("plan_changed:{org_id}:{after}:{created}")).await?;
+        if after == "none" {
+            // No plan any more: a billing problem, not a receipt, so nobody's preference turns it off
+            notify::queue(
+                &Kind::SubscriptionEnded,
+                To::Billing(org_id),
+                None,
+                &format!("subscription_ended:{org_id}:{created}"),
+            )
+            .await?;
+        } else {
+            let name = |id: &str| plan_by_id(id).map_or("No plan", |p| p.name).to_string();
+            let kind = Kind::PlanChanged { from: name(&before), to: name(&after) };
+            notify::queue(&kind, To::Billing(org_id), None, &format!("plan_changed:{org_id}:{after}:{created}"))
+                .await?;
+        }
+    }
+    if let Some(sub) = stopped {
+        // Stripe gave up retrying: once per subscription
+        notify::queue(&Kind::PaymentStopped, To::Billing(org_id), None, &format!("payment_stopped:{org_id}:{sub}"))
+            .await?;
     }
     Ok(outcome)
 }

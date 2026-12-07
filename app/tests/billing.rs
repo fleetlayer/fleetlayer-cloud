@@ -141,6 +141,14 @@ async fn subscriptions_set_the_plan_and_older_events_change_nothing(app: Applica
     .await
     .assert_ok();
     assert_eq!(state(org).await?, ("none".into(), Some("canceled".into()), false, None, Some("sub_1".into()), None));
+    let kinds = || async {
+        db::query!("SELECT string_agg(kind, ',' ORDER BY id) FROM emails").scalar::<Option<String>>().await
+    };
+    assert_eq!(
+        kinds().await?.flatten().as_deref(),
+        Some("plan_changed,subscription_ended"),
+        "its end is its own email, not a plan change to \"No plan\""
+    );
     // A late "active", from before the cancellation or the same second, can't bring it back
     for created in [200, 300] {
         post(&app, subscription("updated", org, "sub_1", "active", "company", created))
@@ -220,6 +228,27 @@ async fn an_unpaid_subscription_lapses(app: Application) -> laravel::Result<()> 
     o.subscription_status = Some("incomplete".into());
     assert_eq!(standing(&o, now), Standing::Lapsed, "never paid");
     let _ = app;
+    Ok(())
+}
+
+#[laravel::test(app = stripe)]
+async fn stripe_giving_up_on_a_payment_emails_once(app: Application) -> laravel::Result<()> {
+    let org = org().await?;
+    user_in(org, "admin@example.com", "admin").await?;
+    let stopped =
+        || async { db::query!("SELECT count(*) FROM emails WHERE kind = 'payment_stopped'").scalar::<i64>().await };
+    post(&app, subscription("created", org, "sub_1", "active", "solo", 100)).await.assert_ok();
+    post(&app, subscription("updated", org, "sub_1", "past_due", "solo", 200)).await.assert_ok();
+    assert_eq!(stopped().await?, Some(0), "Stripe still retries, and emails the failure itself");
+    post(&app, subscription("updated", org, "sub_1", "unpaid", "solo", 300)).await.assert_ok();
+    assert_eq!(stopped().await?, Some(1), "Stripe gave up: we say so");
+    // Stripe retries its events, and sends another update for the same unpaid subscription
+    post(&app, subscription("updated", org, "sub_1", "unpaid", "solo", 300)).await.assert_ok();
+    post(&app, subscription("updated", org, "sub_1", "unpaid", "solo", 400)).await.assert_ok();
+    assert_eq!(stopped().await?, Some(1), "once per subscription");
+    let recipient: Option<String> =
+        db::query!("SELECT recipient FROM emails WHERE kind = 'payment_stopped'").scalar().await?;
+    assert_eq!(recipient.as_deref(), Some("admin@example.com"), "to the billing contact");
     Ok(())
 }
 

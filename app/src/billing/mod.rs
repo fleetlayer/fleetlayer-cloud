@@ -17,6 +17,7 @@ use serde_json::{Value, json};
 
 use crate::models::Organization;
 
+pub mod notices;
 pub mod routes;
 pub mod stripe;
 pub mod usage;
