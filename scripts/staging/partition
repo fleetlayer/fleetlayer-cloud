@@ -18,14 +18,20 @@ watch_secs=${WATCH_SECS:-600}
 cells_json() { k get cells -o json; }
 
 step "partition: choose a node and a cell on it"
-victim=$(cells_json | jq -r --argjson ready "$(k get nodes -o json | jq '[.items[] | select(any(.status.conditions[]; .type == "Ready" and .status == "True")) | .metadata.name]')" \
-  '[.items[] | select(.metadata.name | startswith("load")) | .status.node | select(. != "srv" and IN($ready[]))] | group_by(.) | max_by(length) | .[0] // empty')
-if [ -z "$victim" ]; then
-  broke "partition: no Ready agent runs load cells (run load first)"
-  k get nodes --no-headers </dev/null | sed 's/^/     /'
-  cells_json </dev/null | jq -r '.items[] | "     \(.metadata.name) \(.status.node) \(.status.healthy)"'
-  exit 1
-fi
+# The node with the most load cells among the Ready agents. Tried for a minute, saying what each try saw: r15 found none
+# with two Ready agents running nine cells, and the cluster was gone before anyone could look.
+victim=""
+for try in $(seq 1 12); do
+  nodes_out=$(k get nodes -o json </dev/null 2>&1)
+  cells_out=$(cells_json </dev/null 2>&1)
+  ready=$(jq -c '[.items[] | select(any(.status.conditions[]?; .type == "Ready" and .status == "True")) | .metadata.name]' <<<"$nodes_out" 2>&1)
+  victim=$(jq -r --argjson ready "${ready:-[]}" \
+    '[.items[] | select(.metadata.name | startswith("load")) | .status.node | select(. != null and . != "srv" and IN($ready[]))] | group_by(.) | max_by(length) | .[0] // empty' <<<"$cells_out" 2>&1)
+  [[ $victim == agt* ]] && break
+  note "try $try: no agent chosen ($(head -c 200 <<<"$victim")); ready: $(head -c 200 <<<"$ready"); cells: $(head -c 200 <<<"$cells_out")"
+  victim=""
+  sleep 5
+done
 cell=$(cells_json | jq -r --arg v "$victim" '[.items[] | select(.status.node == $v and .status.healthy == true) | .metadata.name] | first // empty')
 [ -n "$cell" ] || { broke "partition: no healthy cell on $victim"; exit 1; }
 on_victim=$(cells_json | jq --arg v "$victim" '[.items[] | select(.status.node == $v)] | length')
