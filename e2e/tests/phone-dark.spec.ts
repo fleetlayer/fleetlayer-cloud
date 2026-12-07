@@ -5,8 +5,9 @@ import { type Browser, type Page, expect, test } from '@playwright/test'
 import { signedIn } from './session'
 import { shot } from './shots'
 
-const owner = 'quinn@e2e.test'
-const org = 'quinn'
+// An address no other spec uses: an invitation sent to it elsewhere would show here as a banner
+const owner = 'pippa@e2e.test'
+const org = 'pippa'
 
 /** The pages, and (signed in) the heading that shows each has loaded. */
 const signedOut: [string, string][] = [
@@ -52,7 +53,9 @@ for (const look of looks) {
     for (const [name, path, heading] of signedInPages) {
       await page.goto(path)
       await expect(page.getByRole('heading', { name: heading, level: 1 })).toBeVisible()
-      await shot(page, `${name}-${look.suffix}`)
+      // The billing page's trial dates move with the clock: masked, as in billing.spec.ts
+      const dates = name === 'billing' ? [page.locator('.usage-panel > .muted').nth(1), page.locator('.plans .hint').filter({ hasText: /trial ends/ })] : []
+      await shot(page, `${name}-${look.suffix}`, dates)
     }
   })
 }
