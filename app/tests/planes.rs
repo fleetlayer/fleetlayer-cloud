@@ -116,7 +116,7 @@ fn names_are_dns_labels() {
     use app::planes::name_problem;
     assert_eq!(name_problem("my-team-2"), None);
     assert_eq!(name_problem(&"a".repeat(40)), None);
-    for bad in ["", "ab", "-ab", "ab-", "a--b", "Ab", "ab.c", "ab c", "app"] {
+    for bad in ["", "ab", "-ab", "ab-", "a--b", "Ab", "ab.c", "ab c", "app", "dash", "hooks"] {
         assert!(name_problem(bad).is_some(), "{bad}");
     }
 }

@@ -74,6 +74,9 @@ pub const RESERVED_NAMES: &[&str] = &[
     "cdn",
     "cloud",
     "console",
+    // dash and hooks: the wildcard records *.dash and *.hooks make each name exist in DNS, so the plain wildcard no
+    // longer covers dash.fleetlayer.cloud or hooks.fleetlayer.cloud (RFC 4592): a plane by either name would never resolve.
+    "dash",
     "dashboard",
     "demo",
     "dev",
@@ -82,6 +85,7 @@ pub const RESERVED_NAMES: &[&str] = &[
     "fleetlayer",
     "ftp",
     "help",
+    "hooks",
     "imap",
     "internal",
     "login",

@@ -1,0 +1,221 @@
+#!/usr/bin/env bash
+# One new customer, end to end, on the staging cluster (cluster-up first): signs in to the account service, asks for a
+# hosted plane, sets it up, makes its root with the CLI, links two machines, sends a message between their sessions
+# and answers an agent's approval. Steps a customer can't do yet are done by the operator and marked BY HAND with the
+# story that replaces them; the run lists them at the end. Each check that fails is listed under "what broke".
+#   STAGING_WORK=… STAGING_ID=… CLOUD_DIR=… scripts/staging/journey
+set -uo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+# shellcheck source=lib.sh
+. "$here/lib.sh"
+"$here/app-up" || exit 1
+# shellcheck disable=SC1090 # app-up added the app's address
+. "$env_file"
+w=$STAGING_WORK
+cell=${CELL:-acme}
+org=$cell-co
+host=$cell.cells.test
+jar=$w/customer.jar
+mkdir -p "$w/customer"
+t0=$SECONDS
+since() { echo "$((SECONDS - t0))s"; }
+
+ui() { # ui <method> <path> [body]: the customer's browser, signed in
+  curl -sS -b "$jar" -c "$jar" -X "$1" -H 'Content-Type: application/json' -H 'Sec-Fetch-Site: same-origin' \
+    -w '\n%{http_code}' ${3:+-d "$3"} "$app$2"
+}
+status_of() { tail -n1 <<<"$1"; }
+body_of() { sed '$d' <<<"$1"; }
+# The plane, from outside, over HTTPS through the ingress (the run's CA; a real plane's certificate is public).
+cell_https() { curl -sS --cacert "$w/tls/ca.crt" --resolve "$1:443:$srv_ip" -w '\n%{http_code}' "${@:2}"; }
+
+step "1. the customer signs in and makes an organization"
+r=$(ui POST /auth/dev-login "{\"email\":\"owner@$cell.test\"}")
+[ "$(status_of "$r")" = 200 ] || { broke "sign-in: $r"; exit 1; }
+r=$(ui POST /api/ui/orgs "{\"slug\":\"$org\",\"name\":\"$cell\"}")
+[ "$(status_of "$r")" = 200 ] || [ "$(status_of "$r")" = 201 ] || { broke "making the organization: $r"; exit 1; }
+note "signed in, organization $org"
+
+step "2. asks for a hosted plane named $cell"
+r=$(ui POST "/api/ui/orgs/$org/planes" "{\"name\":\"$cell\",\"region\":\"eu\"}")
+plane_row=$(body_of "$r" | jq -r '.plane.id // empty')
+[ -n "$plane_row" ] || { broke "asking for the plane: $r"; exit 1; }
+note "asked for $(body_of "$r" | jq -r .plane.address), state $(body_of "$r" | jq -r .plane.state)"
+plane() { body_of "$(ui GET "/api/ui/orgs/$org/planes/$plane_row")" | jq -r ".plane.$1"; }
+ready() { [ "$(plane state)" = ready ]; }
+if wait_until "the plane's card says ready, $(since) after asking" 420 ready; then :; else
+  broke "the plane never got ready (state $(plane state)); the scheduler's log: $(tail -5 "$w/app/schedule.log")"
+  exit 1
+fi
+note "card: hooks $(plane hooks_url), dashboard $(plane dashboard_url)"
+[ "$(plane hooks_url)" = "https://hooks-$cell.cells.test" ] || broke "the card's webhook address is $(plane hooks_url)"
+note "the card names the plane $(plane address), but nothing publishes that name: the provisioner gives no API address, so the app assumes <name>.fleetlayer.cloud"
+
+step "3. the plane's three addresses through the ingress"
+by_hand sc-10767 "the operator made the cell's routes (Ingress) and its certificate (the run's wildcard, ended at Traefik, not in the cell)"
+k apply -f - >/dev/null <<YAML
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata: {name: public, namespace: cell-$cell}
+spec:
+  tls: [{hosts: [$host, hooks-$cell.cells.test, $cell.dash.cells.test]}]
+  rules:
+    - host: $host
+      http: {paths: [{path: /, pathType: Prefix, backend: {service: {name: control, port: {number: 7600}}}}]}
+    - host: hooks-$cell.cells.test
+      http: {paths: [{path: /, pathType: Prefix, backend: {service: {name: control, port: {number: 7601}}}}]}
+    - host: $cell.dash.cells.test
+      http: {paths: [{path: /, pathType: Prefix, backend: {service: {name: dashboard, port: {number: 7690}}}}]}
+YAML
+waiting() { [ "$(status_of "$(cell_https "$host" "https://$host/.well-known/fleetlayer-plane")")" = 503 ]; }
+wait_until "https://$host answers: waiting for its owner (503)" 90 waiting || broke "the plane's address doesn't answer through the ingress: $(cell_https "$host" "https://$host/.well-known/fleetlayer-plane")"
+r=$(cell_https "$cell.dash.cells.test" "https://$cell.dash.cells.test/_/browser")
+grep -q "Pair this browser" <<<"$r" && note "the dashboard's pairing page answers" || broke "the dashboard: $(tail -c 300 <<<"$r")"
+r=$(cell_https "hooks-$cell.cells.test" -X POST "https://hooks-$cell.cells.test/hooks/none/none" -d '{}')
+note "the hooks address answers an unknown endpoint with $(status_of "$r")"
+
+step "4. a setup code, and the plane set up around the owner's recovery key"
+r=$(ui POST "/api/ui/orgs/$org/planes/$plane_row/setup-code")
+code=$(body_of "$r" | jq -r '.setup_code // empty')
+[ -n "$code" ] || { broke "no setup code: $r"; exit 1; }
+note "a setup code from the card (usable at $(body_of "$r" | jq -r .usable_at))"
+by_hand sc-10763 "set the plane up without the app: a kit seed made here, the signer's recovery key derived from it, POST /v1/plane/init by curl"
+seed=$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')
+derived=$(openssl kdf -keylen 32 -kdfopt digest:SHA256 -kdfopt hexkey:"$seed" -kdfopt info:fleetlayer-plane-signer-recovery/1 -binary HKDF | od -An -tx1 | tr -d ' \n')
+recovery_public=$(printf '302e020100300506032b657004220420%s' "$derived" | sed 's/../\\x&/g' | xargs -0 printf '%b' |
+  openssl pkey -inform DER -pubout -outform DER | tail -c 32 | base64 | tr '+/' '-_' | tr -d '=\n')
+printf '%s\n' "$seed" >"$w/customer/kit-seed"
+init() { cell_https "$host" -X POST -H 'Content-Type: application/json' -d "{\"setup_code\":\"$code\",\"recovery_public\":\"$recovery_public\"}" "https://$host/v1/plane/init"; }
+inited() { r=$(init); [ "$(status_of "$r")" = 200 ]; }
+if wait_until "POST /v1/plane/init took the new code" 150 inited; then
+  plane_id=$(body_of "$(init)" | jq -r .plane_id)
+  note "plane $plane_id"
+else
+  broke "the plane's init: $(init)"; exit 1
+fi
+card=$(cell_https "$host" "https://$host/.well-known/fleetlayer-plane")
+[ "$(status_of "$card")" = 200 ] || broke "no card after the init: $card"
+synced() { [ "$(plane setup.plane_id)" = "$plane_id" ]; }
+wait_until "the account service's card shows plane $plane_id" 150 synced || broke "the card shows $(plane setup.plane_id), not $plane_id"
+
+step "5. the customer's two machines, and the plane's root made with the CLI"
+for m in a b; do
+  docker run -d --name "fl-stg-lap$m-$STAGING_ID" --hostname "laptop-$m" --network "$net" \
+    --add-host "$host:$srv_ip" -e HOME=/home/c -e PATH=/opt/fl:/usr/local/bin:/usr/bin:/bin \
+    -e SSL_CERT_FILE=/opt/tls/ca.crt -v "$FL_BIN:/opt/fl:ro" -v "$w/tls/ca.crt:/opt/tls/ca.crt:ro" \
+    -v "$here/laptop.py:/opt/laptop.py:ro" python:3.13-slim sleep infinity >/dev/null || { broke "machine $m"; exit 1; }
+done
+lap() { local m=$1; shift; docker exec -i "fl-stg-lap$m-$STAGING_ID" "$@"; }
+r=$(lap a env FLEETLAYER_SETUP_CODE="$code" FLEETLAYER_DEVICE_PASSPHRASE=staging-passphrase-$STAGING_ID \
+  fleetlayer plane root init --url "https://$host" --plane "$plane_id" --kit-out /home/c/kit.txt 2>&1)
+if [ $? -eq 0 ]; then
+  note "root made: $(grep -o 'fr_[a-z2-7]*' <<<"$r" | head -1)"
+  by_hand sc-10765 "the root's recovery kit (from the CLI) is not the key the signer was set up with: this plane now has two recovery keys"
+else
+  broke "plane root init: $r"
+fi
+rooted() { [ "$(plane setup.has_root)" = true ]; }
+wait_until "the card shows the plane has its root" 150 rooted || broke "the card never showed the root"
+lap a fleetlayer plane root show --url "https://$host" >/dev/null 2>&1 && note "plane root show checks the chain" || broke "plane root show failed"
+
+step "6. linking both machines"
+by_hand sc-10761 "the operator added the nodes with the cell's database (kubectl exec … fleetlayer-control node add)"
+for m in a b; do
+  token=$(k exec -n "cell-$cell" deploy/control -c control -- fleetlayer-control node add "laptop-$m" | tr -d '\r\n')
+  [ -n "$token" ] || { broke "node add laptop-$m"; exit 1; }
+  printf '%s' "$token" | lap "$m" sh -c 'mkdir -p ~/.config/fleetlayer ~/.claude/sessions && umask 077 && cat > ~/.config/fleetlayer/node-token'
+done
+node_yaml() { # node_yaml <m> <url>
+  lap "$1" sh -c "cat > ~/.config/fleetlayer/node.yaml" <<YAML
+name: laptop-$1
+skills: false
+control:
+  url: "$2"
+  token_file: /home/c/.config/fleetlayer/node-token
+plugins:
+  - name: claude-code
+    command: fleetlayer-claude-code
+    config:
+      hooks: false
+YAML
+}
+# The slim image has no pkill: the node's pid is kept in a file, so a restart stops the old one first.
+start_node() {
+  lap "$1" sh -c '[ -f ~/node.pid ] && kill "$(cat ~/node.pid)" 2>/dev/null; sleep 1
+    nohup fleetlayer-node --config ~/.config/fleetlayer/node.yaml run >> ~/node.log 2>&1 & echo $! > ~/node.pid'
+}
+linked() { lap "$1" fleetlayer --json status 2>/dev/null | jq -e '.control.connected == true' >/dev/null; }
+node_yaml a "wss://$host/v1/link"
+start_node a
+if wait_until "laptop-a linked over wss:// (the run's CA in SSL_CERT_FILE)" 45 linked a; then
+  note "wss:// with a private CA works: sc-10766 may be fixed already"
+else
+  note "as sc-10766 says: wss:// with the run's CA fails ($(lap a sh -c 'grep -iE "certificate|tls|link" ~/node.log | tail -1'))"
+  by_hand sc-10766 "the machines link with ws:// over the cluster's private network, not wss://: the link trusts only public roots, and staging has no public certificate"
+fi
+for m in a b; do
+  linked "$m" && continue
+  node_yaml "$m" "ws://$host/v1/link"
+  start_node "$m"
+done
+for m in a b; do
+  wait_until "laptop-$m linked" 90 linked "$m" || { broke "laptop-$m never linked: $(lap "$m" tail -5 /home/c/node.log)"; exit 1; }
+done
+
+step "7. a message between the two machines' sessions"
+fleet() { lap a fleetlayer fleet --raw 2>/dev/null; }
+keyed() { [ "$(fleet | jq '[.nodes[] | select(.signKey and .pqPublicKey and .publicKey)] | length')" -ge 3 ]; }
+wait_until "every node's keys in the fleet" 60 keyed || broke "the fleet: $(fleet | jq -c '[.nodes[] | {name, signKey}]')"
+by_hand sc-10769 "each machine anchored the other's keys by hand (known-keys.json): with names sealed and no sign-in service, nothing anchors them"
+for m in a b; do note "laptop-$m anchors $(fleet | lap "$m" python3 /opt/laptop.py pins "laptop-$m")"; done
+one=11111111-2222-4333-8444-$(printf '%012d' 1)
+two=11111111-2222-4333-8444-$(printf '%012d' 2)
+lap a sh -c "nohup python3 /opt/laptop.py session $one quokka-one /home/c/work-one >/home/c/session.log 2>&1 &"
+lap b sh -c "nohup python3 /opt/laptop.py session $two quokka-two /home/c/work-two >/home/c/session.log 2>&1 &"
+listed() { fleet | jq -e --arg a "$one" --arg b "$two" '[.sessions[].sessionId] | index($a) and index($b)' >/dev/null; }
+wait_until "the plane lists both sessions" 90 listed || broke "the plane's sessions: $(fleet | jq -c '[.sessions[] | {node, sessionId}]')"
+got() { lap "$1" grep -q "$2" "/home/c/work-$3/received.jsonl"; }
+r=$(lap a env CLAUDE_CODE_SESSION_ID="$one" fleetlayer msg send --to "$two@laptop-b" "hello from one, $STAGING_ID" 2>&1) || broke "msg send a→b: $r"
+wait_until "laptop-b's session got the message" 30 got b "hello from one, $STAGING_ID" two || broke "the message never arrived on laptop-b"
+r=$(lap b env CLAUDE_CODE_SESSION_ID="$two" fleetlayer msg send --to "$one@laptop-a" "hello from two, $STAGING_ID" 2>&1) || broke "msg send b→a: $r"
+wait_until "laptop-a's session got the reply" 30 got a "hello from two, $STAGING_ID" one || broke "the reply never arrived on laptop-a"
+r=$(k exec -n "cell-$cell" deploy/control -c control -- fleetlayer-control node list 2>&1)
+grep -q "quokka" <<<"$r" && broke "the plane's node list holds a session's name in the clear"
+
+step "8. an agent's approval, answered"
+# The default policy asks before a session closes another node's session.
+lap a sh -c "CLAUDE_CODE_SESSION_ID=$one nohup fleetlayer session close $two@laptop-b > /home/c/close.out 2>&1 &"
+pending() { k exec -n "cell-$cell" deploy/control -c control -- fleetlayer-control approvals list 2>/dev/null | grep -qi pending; }
+if wait_until "the close is waiting for approval" 60 pending; then
+  list=$(k exec -n "cell-$cell" deploy/control -c control -- fleetlayer-control approvals list 2>&1)
+  note "waiting: $(grep -i pending <<<"$list" | head -1)"
+  id=$(grep -i pending <<<"$list" | grep -oE 'ap_[a-z0-9]+' | head -1)
+  by_hand sc-10762 "the operator approved it with the cell's admin token (fleetlayer-control approvals approve): the owner has no way to yet"
+  k exec -n "cell-$cell" deploy/control -c control -- fleetlayer-control approvals approve "$id" >/dev/null 2>&1 || broke "approving $id: $list"
+  # The close doesn't wait: it answers "try again once they've approved it" (-32011), so the agent asks again, as an
+  # agent would, every 10 seconds (faster trips the per-session limit: -32016, 10 actions a minute).
+  done=
+  for _ in 1 2 3 4 5 6; do
+    sleep 10
+    lap a sh -c "CLAUDE_CODE_SESSION_ID=$one fleetlayer session close $two@laptop-b > /home/c/close.out 2>&1" && {
+      done=1
+      break
+    }
+    lap a grep -q 'needs its person' /home/c/close.out || break
+  done
+  if [ -n "$done" ]; then
+    note "asked again after the approval, the close went through: $(lap a head -c 200 /home/c/close.out)"
+  else
+    broke "after the approval, the close says: $(lap a cat /home/c/close.out)"
+  fi
+else
+  broke "no approval was asked for: the close says $(lap a cat /home/c/close.out)"
+fi
+
+step "what the cell uses (debug builds: an upper bound for release images)"
+for n in "$srv" $(for i in $(seq 1 "$agents"); do agent_name "$i"; done); do
+  docker exec "$n" crictl stats --label "io.kubernetes.pod.namespace=cell-$cell" 2>/dev/null | sed 1d |
+    while read -r id name cpu mem rest; do note "$name: memory $mem, CPU $cpu%"; done
+done
+
+step "journey done in $(since)"

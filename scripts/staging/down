@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# Remove everything a staging run made: its containers (named after STAGING_ID), its network and its folder.
+#   STAGING_WORK=<dir> STAGING_ID=<name> scripts/staging/down
+set -uo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+# shellcheck source=lib.sh
+. "$here/lib.sh"
+if [ -f "$STAGING_WORK/app.pids" ]; then
+  mapfile -t pids <"$STAGING_WORK/app.pids"
+  kill "${pids[@]}" 2>/dev/null
+  sleep 1
+  kill -9 "${pids[@]}" 2>/dev/null
+fi
+mapfile -t gone < <(docker ps -aq --filter "name=-$STAGING_ID\$")
+# The containers' anonymous volumes (k3s declares several) are listed first and removed after: `docker rm -v` left them
+# behind on the first run (7 Dec 2026).
+mapfile -t vols < <([ "${#gone[@]}" -gt 0 ] && docker inspect -f '{{range .Mounts}}{{if eq .Type "volume"}}{{.Name}}{{"\n"}}{{end}}{{end}}' "${gone[@]}" | grep .)
+[ "${#gone[@]}" -gt 0 ] && docker rm -fv "${gone[@]}" >/dev/null
+[ "${#vols[@]}" -gt 0 ] && docker volume rm -f "${vols[@]}" >/dev/null 2>&1
+docker network rm "$net" >/dev/null 2>&1
+for c in cells control node; do docker rmi "docker.io/fleetlayer-staging/$c:$STAGING_ID" >/dev/null 2>&1; done
+rm -rf "$STAGING_WORK"
+echo "== staging $STAGING_ID removed"

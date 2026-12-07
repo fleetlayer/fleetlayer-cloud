@@ -1,0 +1,85 @@
+#!/usr/bin/env bash
+# Load on the staging cluster (cluster-up with AGENTS=2 or more first): PLANES planes (100) asked for through the
+# account service as a staff user (past the five organizations a day a customer may make), timed until every card says
+# ready, then one agent node stopped: how many cells it took down, whether the manager moves them by itself, and how
+# long they take to come back when failed over by hand.
+#   STAGING_WORK=… STAGING_ID=… CLOUD_DIR=… [PLANES=100] [WAIT_MINUTES=40] scripts/staging/load
+set -uo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+# shellcheck source=lib.sh
+. "$here/lib.sh"
+"$here/app-up" || exit 1
+# shellcheck disable=SC1090 # app-up added the app's address
+. "$env_file"
+w=$STAGING_WORK
+planes=${PLANES:-100}
+jar=$w/staff.jar
+ui() {
+  curl -sS -b "$jar" -c "$jar" -X "$1" -H 'Content-Type: application/json' -H 'Sec-Fetch-Site: same-origin' \
+    -o /dev/null -w '%{http_code}' ${3:+-d "$3"} "$app$2"
+}
+cells_json() { k get cells -o json; }
+count() { cells_json | jq "[.items[] | select(.metadata.name | startswith(\"load\")) | $1] | length"; }
+usage() { docker stats --no-stream --format '{{.Name}} {{.CPUPerc}} {{.MemUsage}}' | grep -- "-$STAGING_ID\$" | sed 's/^fl-stg-//'; }
+
+step "load: $planes planes asked for"
+[ "$(ui POST /auth/dev-login '{"email":"staff@staging.test"}')" = 200 ] || { broke "staff sign-in"; exit 1; }
+t0=$SECONDS
+fails=0
+for i in $(seq -f '%03g' 1 "$planes"); do
+  [ "$(ui POST /api/ui/orgs "{\"slug\":\"load$i\",\"name\":\"Load $i\"}")" = 200 ] || fails=$((fails + 1))
+  [ "$(ui POST "/api/ui/orgs/load$i/planes" "{\"name\":\"load$i\",\"region\":\"eu\"}")" = 200 ] || fails=$((fails + 1))
+done
+note "$planes organizations and planes asked for in $((SECONDS - t0))s ($fails refused)"
+[ "$fails" = 0 ] || broke "$fails of the load's requests were refused"
+db() { docker exec "$pg" psql -U postgres -d cloud -tAc "$1"; }
+deadline=$((SECONDS + ${WAIT_MINUTES:-40} * 60))
+while :; do
+  ready=$(db "SELECT count(*) FROM planes WHERE name LIKE 'load%' AND state = 'ready'")
+  states=$(db "SELECT state || ' ' || count(*) FROM planes WHERE name LIKE 'load%' GROUP BY state ORDER BY state" | paste -sd, -)
+  healthy=$(count 'select(.status.healthy == true)')
+  note "$((SECONDS - t0))s: cards $states; cells healthy $healthy"
+  [ "$ready" = "$planes" ] && break
+  [ $SECONDS -gt $deadline ] && { broke "after ${WAIT_MINUTES:-40} minutes only $ready of $planes planes were ready"; break; }
+  sleep 30
+done
+note "every card ready $((SECONDS - t0))s after the first request"
+# The scheduler's warnings and errors, shown whole: a count alone said nothing on 8 Dec 2026.
+errs=$(grep -hE ' (WARN|ERROR) ' "$w/app/schedule.log" "$w/app/serve.log" 2>/dev/null | cut -d' ' -f2- | sort | uniq -c | sort -rn | head -5)
+if [ -n "$errs" ]; then
+  note "the account service's warnings and errors (count, first 5 kinds):"
+  while IFS= read -r line; do note "  ${line:0:300}"; done <<<"$errs"
+else
+  note "the account service logged no warnings or errors"
+fi
+cells_json | jq -r '.items[] | select(.metadata.name | startswith("load")) | .status.node' | sort | uniq -c | sed 's/^/   cells on /'
+k get pods -A --no-headers | awk '{print $1}' | grep -c '^cell-' | xargs -I{} echo "   {} pods in cell namespaces"
+usage | sed 's/^/   /'
+
+step "load: an agent node removed"
+victim=$(cells_json | jq -r '[.items[] | select(.metadata.name | startswith("load")) | .status.node] | group_by(.) | map({n: .[0], c: length}) | map(select(.n != "srv")) | max_by(.c) | .n')
+[ -n "$victim" ] && [ "$victim" != null ] || { broke "no agent runs cells"; exit 1; }
+lost=$(cells_json | jq -r --arg v "$victim" '[.items[] | select(.status.node == $v)] | length')
+docker stop "$(agent_name "${victim#agt}")" >/dev/null
+t1=$SECONDS
+note "stopped $victim, which ran $lost cells"
+for _ in $(seq 1 10); do
+  sleep 30
+  note "$((SECONDS - t1))s: cells healthy $(count 'select(.status.healthy == true)') of $planes; on $victim still $(count "select(.status.node == \"$victim\")")"
+done
+left=$(cells_json | jq -r --arg v "$victim" '.items[] | select(.status.node == $v) | .metadata.name')
+if [ -n "$left" ]; then
+  n=$(wc -l <<<"$left")
+  note "after 5 minutes the manager hadn't moved $n cells off the lost node by itself: failing them over by hand"
+  others=$(k get nodes --no-headers | awk -v v="$victim" '$2 == "Ready" && $1 != v && $1 != "srv" {print $1}' | head -1)
+  t2=$SECONDS
+  for c in $left; do "$FL_BIN/fleetlayer-cells" failover "$c" --to "${others:-srv}" >/dev/null 2>&1 || broke "failover $c"; done
+  note "failovers asked for in $((SECONDS - t2))s"
+  back() { [ "$(count 'select(.status.healthy == true)')" = "$planes" ]; }
+  wait_until "every cell healthy again, $n restored from their replicas" 1200 back || broke "after the failover only $(count 'select(.status.healthy == true)') of $planes cells are healthy"
+  note "recovered $((SECONDS - t1))s after the node stopped"
+fi
+broken_cards=$(db "SELECT count(*) FROM planes WHERE name LIKE 'load%' AND state <> 'ready'")
+[ "$broken_cards" = 0 ] || broke "$broken_cards cards don't say ready after the recovery"
+usage | sed 's/^/   /'
+step "load done"

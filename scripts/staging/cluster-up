@@ -1,0 +1,161 @@
+#!/usr/bin/env bash
+# A throwaway hosted cluster from nothing, on one build box: k3s in Docker (a server and AGENTS agents) with its own
+# Traefik as the ingress, an S3 server over TLS (SeaweedFS) for the cells' replicas, the release's images built from
+# the binaries given, and the cell manager and provisioner installed as docs/cells.md says. Traefik ends TLS with a
+# wildcard certificate from a CA made for the run: the cells can't end TLS themselves yet (sc-10767).
+#
+#   STAGING_WORK=<empty dir> STAGING_ID=<name> FL_REPO=<fleetlayer checkout> FL_BIN=<its target/debug> \
+#     [AGENTS=1] [MAX_PODS=250] scripts/staging/cluster-up
+#
+# Writes $STAGING_WORK/staging.env for the other scripts. scripts/staging/down removes it all.
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+# shellcheck source=lib.sh
+. "$here/lib.sh"
+: "${FL_REPO:?FL_REPO: a fleetlayer checkout (deploy/ is read)}"
+: "${FL_BIN:?FL_BIN: the folder with fleetlayer-cells, -control, -node, -plane-signer and -dashboard}"
+agents=${AGENTS:-1}
+max_pods=${MAX_PODS:-250}
+k3s_image=${K3S_IMAGE:-rancher/k3s:v1.33.6-k3s1@sha256:d7119ab9e0054692a86a8eda454f2d3370dafc1c3a96b3ace5c5599f0c1e9f15}
+s3_image=${S3_IMAGE:-chrislusf/seaweedfs:4.56@sha256:01e431db4f26c46be5c9a038e52931e7a067066b4d1fa3cbf08f720481f8466d}
+octet=$((100 + $(printf '%s' "$STAGING_ID" | cksum | cut -d' ' -f1) % 100))
+subnet=172.30.$octet.0/24
+s3_ip=172.30.$octet.10
+srv_ip=172.30.$octet.11
+w=$STAGING_WORK
+
+step "network $subnet"
+docker network create --subnet "$subnet" "$net" >/dev/null
+
+step "a CA for the run, and the wildcard certificate Traefik serves"
+mkdir -p "$w/tls" "$w/s3"
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 2 -subj "/CN=staging CA $STAGING_ID" \
+  -keyout "$w/tls/ca.key" -out "$w/tls/ca.crt" 2>/dev/null
+openssl req -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -subj "/CN=*.cells.test" \
+  -keyout "$w/tls/cells.key" -out "$w/tls/cells.csr" 2>/dev/null
+openssl x509 -req -in "$w/tls/cells.csr" -CA "$w/tls/ca.crt" -CAkey "$w/tls/ca.key" -CAcreateserial -days 2 \
+  -extfile <(printf 'subjectAltName=DNS:*.cells.test,DNS:*.dash.cells.test\nextendedKeyUsage=serverAuth\n') \
+  -out "$w/tls/cells.crt" 2>/dev/null
+
+step "S3 on $s3_ip"
+openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj "/CN=s3" -addext "subjectAltName=IP:$s3_ip" \
+  -keyout "$w/s3/s3.key" -out "$w/s3/s3.crt" 2>/dev/null
+cat >"$w/s3/s3.json" <<'EOF'
+{"identities": [{"name": "staging", "credentials": [{"accessKey": "staging-key", "secretKey": "staging-secret"}],
+  "actions": ["Admin", "Read", "Write", "List", "Tagging"]}]}
+EOF
+chmod 755 "$w/s3" && chmod 644 "$w/s3/"*
+docker run -d --name "$s3" --network "$net" --ip "$s3_ip" -v "$w/s3:/cfg:ro" "$s3_image" \
+  server -s3 -s3.port=8333 -s3.config=/cfg/s3.json -s3.cert.file=/cfg/s3.crt -s3.key.file=/cfg/s3.key >/dev/null
+
+step "k3s: a server and $agents agent(s), up to $max_pods pods a node, Traefik on"
+k3s_args=(--privileged --tmpfs /run --tmpfs /var/run -e K3S_TOKEN="staging-$STAGING_ID")
+docker run -d --name "$srv" --hostname srv --network "$net" --ip "$srv_ip" "${k3s_args[@]}" "$k3s_image" server \
+  --disable=metrics-server --node-name srv --kubelet-arg=max-pods="$max_pods" >/dev/null
+for i in $(seq 1 "$agents"); do
+  docker run -d --name "$(agent_name "$i")" --hostname "agt$i" --network "$net" "${k3s_args[@]}" \
+    -e K3S_URL="https://$srv:6443" "$k3s_image" agent --node-name "agt$i" --kubelet-arg=max-pods="$max_pods" >/dev/null
+done
+
+step "images"
+for c in cells control node; do mkdir -p "$w/img-$c"; done
+cp "$FL_BIN/fleetlayer-cells" "$w/img-cells/"
+cp "$FL_BIN/fleetlayer-control" "$w/img-control/"
+cp "$FL_BIN/fleetlayer-node" "$FL_BIN/fleetlayer-plane-signer" "$FL_BIN/fleetlayer-dashboard" "$w/img-node/"
+# The release images on the build box's Debian (13), as scripts/cells-e2e does: the binaries were built there.
+base='s#gcr.io/distroless/cc-debian12:nonroot\(@sha256:[0-9a-f]*\)\?#gcr.io/distroless/cc-debian13:nonroot#'
+sed "$base" "$FL_REPO/deploy/Dockerfile.cells" >"$w/img-cells/Dockerfile"
+sed "$base" "$FL_REPO/deploy/Dockerfile.prebuilt" >"$w/img-control/Dockerfile"
+sed "$base" "$FL_REPO/deploy/Dockerfile.node" >"$w/img-node/Dockerfile"
+for c in cells control node; do docker build -q -t "docker.io/fleetlayer-staging/$c:$STAGING_ID" "$w/img-$c" >/dev/null; done
+
+nodes_ready() { [ "$(k get nodes --no-headers 2>/dev/null | grep -c ' Ready')" = $((agents + 1)) ]; }
+wait_until "every node ready" 240 nodes_ready
+k3s_nodes=("$srv")
+for i in $(seq 1 "$agents"); do k3s_nodes+=("$(agent_name "$i")"); done
+for c in cells control node; do
+  docker save "docker.io/fleetlayer-staging/$c:$STAGING_ID" >"$w/$c.tar"
+  for n in "${k3s_nodes[@]}"; do docker exec -i "$n" ctr -n k8s.io images import - <"$w/$c.tar" >/dev/null; done
+  rm "$w/$c.tar"
+done
+digest() {
+  docker exec "$srv" ctr -n k8s.io images ls "name==docker.io/fleetlayer-staging/$1:$STAGING_ID" |
+    awk 'NR == 2 { for (i = 1; i <= NF; i++) if ($i ~ /^sha256:/) { print $i; exit } }'
+}
+# Named by digest too, or a pod naming the image by digest would pull it from Docker Hub (as in scripts/cells-e2e).
+for c in cells control node; do
+  d=$(digest "$c")
+  for n in "${k3s_nodes[@]}"; do
+    docker exec "$n" ctr -n k8s.io images tag "docker.io/fleetlayer-staging/$c:$STAGING_ID" \
+      "docker.io/fleetlayer-staging/$c@$d" >/dev/null
+  done
+done
+tools_ref=docker.io/fleetlayer-staging/cells@$(digest cells)
+control_ref=docker.io/fleetlayer-staging/control@$(digest control)
+node_ref=docker.io/fleetlayer-staging/node@$(digest node)
+docker exec "$srv" cat /etc/rancher/k3s/k3s.yaml | sed "s#https://127.0.0.1:6443#https://$srv_ip:6443#" >"$KUBECONFIG"
+
+step "the cluster's own services stay on the server (the load step removes an agent)"
+for d in coredns local-path-provisioner; do
+  k patch deploy "$d" -n kube-system -p '{"spec":{"template":{"spec":{"nodeSelector":{"kubernetes.io/hostname":"srv"}}}}}' >/dev/null
+done
+wait_until "Traefik installed" 240 k get deploy traefik -n kube-system
+k patch deploy traefik -n kube-system -p '{"spec":{"template":{"spec":{"nodeSelector":{"kubernetes.io/hostname":"srv"}}}}}' >/dev/null
+for d in coredns local-path-provisioner traefik; do k rollout status -n kube-system "deploy/$d" --timeout=180s >/dev/null; done
+docker cp "$w/tls/cells.crt" "$srv:/tmp/cells.crt" && docker cp "$w/tls/cells.key" "$srv:/tmp/cells.key"
+k create secret tls cells-wildcard -n kube-system --cert=/tmp/cells.crt --key=/tmp/cells.key >/dev/null
+docker exec "$srv" rm /tmp/cells.key
+k apply -f - >/dev/null <<'EOF'
+apiVersion: traefik.io/v1alpha1
+kind: TLSStore
+metadata: {name: default, namespace: kube-system}
+spec:
+  defaultCertificate: {secretName: cells-wildcard}
+EOF
+
+step "the cell manager and the provisioner"
+request_public=$("$FL_BIN/fleetlayer-cells" new-request-key "$w/request-key")
+cat >"$w/cells.yaml" <<EOF
+releases:
+  - { name: "1.0.0", control: "$control_ref", tools: "$tools_ref", node: "$node_ref", dashboard: "$node_ref" }
+replica:
+  endpoint: https://$s3_ip:8333
+  region: us-east-1
+  bucket: cells
+  skip_verify: true
+network:
+  ingress_namespaces: [kube-system]
+  egress:
+    - { cidr: "$subnet", ports: [8333] }
+health:
+  interval_secs: 15
+provisioner:
+  region: eu
+  release: "1.0.0"
+  shared_key: true
+  keys: [{ id: staging, public_key: "$request_public" }]
+  public:
+    hooks_url: "https://hooks-{cell}.cells.test"
+    dashboard_url: "https://{cell}.dash.cells.test"
+EOF
+"$FL_BIN/fleetlayer-cells" install --config "$w/cells.yaml" --image "$tools_ref" |
+  sed -E 's#^( *)serviceAccountName: (manager|provisioner)$#&\n\1nodeSelector: {kubernetes.io/hostname: srv}#' |
+  k apply -f - >/dev/null
+# SeaweedFS has no R2-style scoped keys: every cell gets this one key (shared_key above). Real staging uses R2.
+k create secret generic fleetlayer-cells-provisioner -n fleetlayer-cells \
+  --from-literal=access-key-id=staging-key --from-literal=secret-access-key=staging-secret >/dev/null
+docker exec "$s3" sh -c 'echo "s3.bucket.create -name cells" | weed shell -master=localhost:9333' >/dev/null
+k rollout status -n fleetlayer-cells deploy/manager --timeout=180s >/dev/null
+k rollout status -n fleetlayer-cells deploy/provisioner --timeout=180s >/dev/null
+# The account service runs outside the cluster here, so it reaches the provisioner through a NodePort.
+k patch -n fleetlayer-cells svc/provisioner -p '{"spec":{"type":"NodePort"}}' >/dev/null
+prov_port=$(k get -n fleetlayer-cells svc/provisioner -o jsonpath='{.spec.ports[0].nodePort}')
+
+cat >"$env_file" <<EOF
+FL_BIN=$FL_BIN
+srv_ip=$srv_ip
+subnet=$subnet
+agents=$agents
+prov=http://$srv_ip:$prov_port
+EOF
+step "cluster up: provisioner at http://$srv_ip:$prov_port, ingress at $srv_ip (80 and 443)"
