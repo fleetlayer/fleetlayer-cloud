@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# The staging rehearsal on a build box, from this machine: holds the box's build lease only while it runs, copies
+# scripts/staging there, brings a cluster up from nothing, runs the steps asked for, and removes it all at the end
+# (KEEP=1 leaves it up for a look after the lease ends: then run `down` on the box straight away).
+#
+#   scripts/staging/run <ssh host> <lease kind> <step...>      steps: journey, load
+#
+# FL_REPO and CLOUD_DIR name the checkouts' copies on the box (on-dev's, by default), whose binaries are built already:
+#   (fleetlayer) scripts/on-dev build --workspace --bins      (fleetlayer-cloud) scripts/on-dev build, and the frontend
+# On a box on-dev doesn't build on, BUNDLE=<local dir> sends them first, once the lease is held (the box may be paused
+# until then): <dir>/fleetlayer/{deploy,target/debug} and <dir>/cloud/{target/debug/fleetlayer-cloud,frontend/dist}.
+set -euo pipefail
+host=${1:?ssh host}
+kind=${2:?lease kind}
+shift 2
+[ $# -gt 0 ] || { echo "steps: journey, load" >&2; exit 2; }
+id=${STAGING_ID:-$(date -u +%m%d%H%M)}
+fl_repo=${FL_REPO:-/opt/code/fleetlayer/checkouts/fleetlayer-hosted-staging}
+cloud_dir=${CLOUD_DIR:-/opt/code/fleetlayer-cloud/checkouts/fleetlayer-cloud-hosted-staging}
+remote=/tmp/fl-staging-$id
+if [ -n "${BUNDLE:-}" ]; then
+  fl_repo=/opt/fl-staging-bundle/fleetlayer
+  cloud_dir=/opt/fl-staging-bundle/cloud
+fi
+inner=$(cat <<SH
+set -uo pipefail
+export STAGING_ID=$id STAGING_WORK=$remote FL_REPO=$fl_repo FL_BIN=$fl_repo/target/debug CLOUD_DIR=$cloud_dir
+export AGENTS=${AGENTS:-1} KEEP=${KEEP:-}
+mkdir -p $remote
+[ -n "\$KEEP" ] || trap '$remote-scripts/down; rm -rf $remote-scripts' EXIT
+$remote-scripts/cluster-up || exit 1
+status=0
+for s in $*; do $remote-scripts/\$s || status=1; done
+[ -s $remote/by-hand.txt ] && { echo "== done by hand (each a story to replace it)"; sort -u $remote/by-hand.txt; }
+[ -s $remote/broke.txt ] && { echo "== what broke"; cat $remote/broke.txt; status=1; }
+exit \$status
+SH
+)
+leased=$(cat <<SH
+set -euo pipefail
+${BUNDLE:+rsync -a --delete $(printf '%q' "$BUNDLE/") $host:/opt/fl-staging-bundle/}
+rsync -a --delete $(printf '%q' "$(dirname "$0")/") $host:$remote-scripts/
+exec ssh $host $(printf '%q' "bash -c $(printf '%q' "$inner")")
+SH
+)
+exec fleetlayer lease run "$kind" --ttl 2h --reason "hosted staging rehearsal $id: $*" -- bash -c "$leased"

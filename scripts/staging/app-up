@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+# The account service beside the staging cluster: Postgres in Docker, and the app's web server and scheduler (whose
+# cells job asks the provisioner for each plane every minute) on the build box, with onboarding on, the development
+# sign-in and the provisioner cluster-up made. Does nothing when it's running already.
+#   STAGING_WORK=… STAGING_ID=… CLOUD_DIR=<fleetlayer-cloud checkout with target/debug and frontend/dist> scripts/staging/app-up
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+# shellcheck source=lib.sh
+. "$here/lib.sh"
+[ -f "$STAGING_WORK/app.env" ] && exit 0
+: "${CLOUD_DIR:?CLOUD_DIR: the fleetlayer-cloud checkout}"
+bin=$CLOUD_DIR/target/debug/fleetlayer-cloud
+[ -x "$bin" ] && [ -f "$CLOUD_DIR/frontend/dist/index.html" ] || { echo "build the app and its frontend first ($bin)"; exit 1; }
+w=$STAGING_WORK
+
+step "the account service: Postgres, migrations, a staff user"
+docker run -d --name "$pg" --network "$net" -p 127.0.0.1::5432 -e POSTGRES_PASSWORD=staging -e POSTGRES_DB=cloud \
+  postgres:17 >/dev/null
+pg_port=$(docker port "$pg" 5432/tcp | head -1 | sed 's/.*://')
+wait_until "Postgres ready" 60 docker exec "$pg" pg_isready -U postgres -d cloud
+# Not up to the first answer: pg_isready answers before the init script's restart.
+sleep 3
+wait_until "Postgres ready after its first start" 60 docker exec "$pg" psql -U postgres -d cloud -c 'select 1'
+mkdir -p "$w/app/storage/app" "$w/app/storage/framework" "$w/app/storage/logs"
+ln -s "$CLOUD_DIR/frontend/dist" "$w/app/public"
+app_port=$((5200 + ${srv_ip##*.}))
+seed=$(cat "$w/request-key")
+cat >"$w/app.env" <<ENV
+APP_ENV=local
+APP_BASE_PATH=$w/app
+APP_URL=http://127.0.0.1:$app_port
+APP_KEY=base64:$(head -c 32 /dev/urandom | base64)
+SERVER_HOST=127.0.0.1
+SERVER_PORT=$app_port
+LOG_CHANNEL=stderr
+DATABASE_URL=postgres://postgres:staging@127.0.0.1:$pg_port/cloud
+DB_MAX_CONNECTIONS=20
+FLEETLAYER_DEV_LOGIN=true
+FLEETLAYER_WAITLIST=true
+FLEETLAYER_ONBOARDING=true
+FLEETLAYER_CELLS_URL=$prov
+FLEETLAYER_CELLS_KEY_ID=staging
+FLEETLAYER_CELLS_SIGNING_KEY=$seed
+GITHUB_CLIENT_ID=staging-placeholder
+GITHUB_CLIENT_SECRET=staging-placeholder
+ENV
+# One setting a line, passed whole (a value may hold spaces).
+mapfile -t app_env <"$w/app.env"
+appenv() { env -i PATH="$PATH" HOME="$HOME" "${app_env[@]}" "$@"; }
+appenv "$bin" migrate --force >"$w/app/migrate.log" 2>&1 || { tail -20 "$w/app/migrate.log"; exit 1; }
+appenv "$bin" user:create --email staff@staging.test --name Staff --staff >/dev/null
+for p in serve schedule:work; do
+  appenv nohup "$bin" "$p" >"$w/app/${p%%:*}.log" 2>&1 &
+  echo $! >>"$w/app.pids"
+done
+echo "app=http://127.0.0.1:$app_port" >>"$env_file"
+up() { curl -fsS "http://127.0.0.1:$app_port/up"; }
+wait_until "the app answers" 90 up
