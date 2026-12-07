@@ -105,6 +105,8 @@ export type Me = {
   heard_about_options?: HeardAboutOption[]
   /** Emails this person can turn off. */
   notifications: Notifications
+  /** What stops this person deleting their account, one line each; empty when nothing does. */
+  delete_blocked?: string[]
 }
 
 /** An invitation to an organization, waiting for the signed-in person's answer. */

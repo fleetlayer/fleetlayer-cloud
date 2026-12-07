@@ -68,6 +68,11 @@ pub enum Kind {
         provider: String,
         login: String,
     },
+    /// The person deleted their own account; what's left of it goes on `purge_on`. To the address it had. Can't be
+    /// turned off.
+    AccountDeleted {
+        purge_on: String,
+    },
     /// An admin, `by`, deleted organization `org` the person was a member of. Can't be turned off.
     OrgDeleted {
         org: String,
@@ -126,6 +131,7 @@ impl Kind {
             Self::IdentityLinked { .. } => "identity_linked",
             Self::BillingOwnerChanged { .. } => "billing_owner_changed",
             Self::OrgDeleted { .. } => "org_deleted",
+            Self::AccountDeleted { .. } => "account_deleted",
             Self::WaitlistConfirm { .. } => "waitlist_confirm",
             Self::BetaInvite { .. } => "beta_invite",
             Self::SignInLink { .. } => "sign_in_link",
@@ -375,6 +381,17 @@ pub fn render(kind: &Kind, about: &About<'_>) -> Rendered {
                 "If that wasn't you, email support@fleetlayer.ai and we'll remove it.".to_string(),
             ],
             ("Account".into(), format!("{}/account", about.app_url)),
+        ),
+        Kind::AccountDeleted { purge_on } => (
+            "Your Fleetlayer account was deleted".to_string(),
+            vec![
+                "You deleted your Fleetlayer account. You've left your organizations, your sign-ins and tokens no \
+                 longer work, and organizations only you belonged to were deleted with it."
+                    .to_string(),
+                format!("What's left of the account is erased on {purge_on}."),
+                "If you didn't do this, email support@fleetlayer.ai straight away.".to_string(),
+            ],
+            ("Email support".into(), "mailto:support@fleetlayer.ai".to_string()),
         ),
         Kind::OrgDeleted { org, by } => (
             format!("{org} was deleted from Fleetlayer"),

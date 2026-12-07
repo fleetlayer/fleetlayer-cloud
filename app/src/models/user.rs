@@ -19,6 +19,8 @@ pub struct User {
     pub signup_via: Option<String>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
+    /// When they deleted their account (`crate::auth::account_delete`): nothing signs in as them after that.
+    pub deleted_at: Option<Timestamp>,
 }
 
 /// People are known outside the database by their pid (a UUID), never by their row ID: the session holds it, and so
@@ -48,7 +50,7 @@ impl laravel::auth::UserProvider for Users {
     type User = User;
 
     async fn find(&self, pid: &Uuid) -> laravel::Result<Option<User>> {
-        User::first_where(User::pid.eq(*pid)).await
+        Ok(User::first_where(User::pid.eq(*pid)).await?.filter(|u| u.deleted_at.is_none()))
     }
 
     async fn find_for_login(&self, _login: &str) -> laravel::Result<Option<User>> {

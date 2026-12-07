@@ -37,6 +37,8 @@ pub struct Pruned {
     pub admin_audit: u64,
     pub sessions: u64,
     pub failed_jobs: u64,
+    /// Deleted accounts past their `purge_at` (`crate::auth::account_delete`).
+    pub accounts: u64,
 }
 
 /// Clears and deletes what's past its period.
@@ -68,5 +70,7 @@ pub async fn prune() -> laravel::Result<Pruned> {
         .await?;
     let failed_jobs =
         db::query!("DELETE FROM failed_jobs WHERE failed_at < now() - make_interval(days => {jobs})").delete().await?;
-    Ok(Pruned { email_bodies, emails, admin_audit, sessions, failed_jobs })
+    // A deleted account whose row can't go fails the run, and so the heartbeat: the deletion is overdue
+    let accounts = db::query!("DELETE FROM users WHERE purge_at <= now()").delete().await?;
+    Ok(Pruned { email_bodies, emails, admin_audit, sessions, failed_jobs, accounts })
 }

@@ -7,6 +7,7 @@
 //!
 //! Nobody found: `401`.
 
+pub mod account_delete;
 pub mod beta;
 pub mod billing_owner;
 pub mod device;
@@ -135,7 +136,7 @@ impl Principal {
         )
         .update()
         .await?;
-        let Some(user) = User::find(t.user_id).await? else { return Ok(None) };
+        let Some(user) = User::find(t.user_id).await?.filter(|u| u.deleted_at.is_none()) else { return Ok(None) };
         Ok(Some(Self::User { user: Box::new(user), via: Via::Token { token_id: t.id, name: t.name } }))
     }
 }
@@ -188,6 +189,7 @@ pub fn routes(route: &mut laravel::prelude::Router) {
     invitations::routes(route);
     orgs::routes(route);
     org_delete::routes(route);
+    account_delete::routes(route);
     me::routes(route);
     device::routes(route);
     staff::routes(route);

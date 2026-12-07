@@ -112,6 +112,12 @@ Carried over from VisualCI and kept working, though only staff use them while th
   app depends on it: no hosted plane ever sent to the provisioner, no live subscription, and not someone's own
   organization (that goes with the account, sc-10770). The other members are emailed; its Stripe customer and
   invoices stay in Stripe.
+- A person deletes their own account (`app/src/auth/account_delete.rs`, address typed to confirm), except while
+  they're the billing owner or only admin of an organization with others in it. They leave every organization;
+  those only they belong to go with it, under the same rules as an admin's delete. The row is emptied at once (a new
+  pid, no name, address or answers; sign-ins, tokens, sessions and invitations to them go) and deleted 30 days later
+  (`purge_at`) by the hourly prune. `admin_audit` keeps `account.delete` with the old pid, to delete it again after a
+  restore. The address it had is emailed.
 - Each organization has a **billing owner** (`app/src/auth/billing_owner.rs`): its creator to start with. They manage
   billing (plans, payment methods, invoices, the billing email) whatever their role, as admins do, and billing emails
   go to them unless a billing email is set. Only the billing owner hands the role to another member; when they
@@ -234,12 +240,12 @@ periods are settings (`FLEETLAYER_RETAIN_*`).
 | Device codes (`device_logins`) | 1 day after they expire |
 | Beta and organization invitations nobody used | 7 days after they expire, with their emails |
 | The link in a sent `waitlist_confirm`, `beta_invite` or `sign_in_link` email | cleared after an hour |
-| Every other sent email's body and data (`welcome`, `invited`, `added_to_org`, `removed_from_org`, `device_sign_in`, `token_created`, `identity_linked`, `billing_owner_changed`, `new_signup`, the billing and plane notices, `org_deleted`) | cleared after 30 days; a failed one 30 days after staff dismiss it |
+| Every other sent email's body and data (`welcome`, `invited`, `added_to_org`, `removed_from_org`, `device_sign_in`, `token_created`, `identity_linked`, `billing_owner_changed`, `new_signup`, the billing and plane notices, `org_deleted`, `account_deleted`) | cleared after 30 days; a failed one 30 days after staff dismiss it |
 | Outbox rows (kind, recipient, subject, time) | 1 year; a pending one stays until it's sent |
-| Staff actions (`admin_audit`) | 3 years, the security record |
+| Staff actions (`admin_audit`) | 3 years, the security record. It also holds each account deletion, to apply again after a restore, so it must outlive the oldest backup |
 | Sign-in sessions | 30 days after their last request (they end after 120 idle minutes) |
 | Failed jobs | 30 days |
-| People, organizations, memberships, identities, tokens, planes, feedback | while the account exists (account deletion: sc-10770) |
+| People, organizations, memberships, identities, tokens, planes, feedback | while the account exists; a deleted account is emptied at once and its row goes 30 days later |
 | Billing records | in Stripe; their period is still to be decided |
 
 ## Error reports

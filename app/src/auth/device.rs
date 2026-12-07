@@ -179,7 +179,8 @@ pub async fn token(Valid(p): Valid<TokenInput>) -> laravel::Result<Json<Value>> 
         let Some(row) = db::query!(
             tx,
             "UPDATE device_logins SET consumed_at = now() WHERE device_code_hash = {hash} AND approved_at IS NOT NULL \
-               AND consumed_at IS NULL AND expires_at > now() RETURNING user_id, client_name"
+               AND consumed_at IS NULL AND expires_at > now() \
+               AND user_id IN (SELECT id FROM users WHERE deleted_at IS NULL) RETURNING user_id, client_name"
         )
         .select_one()
         .await?
