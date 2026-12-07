@@ -210,7 +210,8 @@ async fn problems_fail_the_heartbeat_and_a_lost_cell_is_asked_for_again(app: App
 async fn how_far_the_owner_has_set_the_plane_up_is_recorded(app: Application) -> laravel::Result<()> {
     plane("acme").await?;
     db::query!("UPDATE planes SET state = 'ready', address = 'control.cell-acme.svc:7600'").update().await?;
-    let id = format!("fp_{}", "a".repeat(26));
+    // A hosted plane's ID is a kit plane's (`fk_`, fleetlayer sc-10929); one set up by hand (`fp_`) is read too.
+    let id = format!("fk_{}", "a".repeat(26));
     let other = format!("fp_{}", "b".repeat(26));
     let ready = |extra: serde_json::Value| {
         let mut body = json!({ "name": "acme", "state": "ready", "address": "control.cell-acme.svc:7600" });

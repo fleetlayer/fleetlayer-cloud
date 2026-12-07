@@ -125,10 +125,11 @@ fn is_public_url(s: &str) -> bool {
         && path.bytes().all(|b| b.is_ascii_alphanumeric() || b"-._~/".contains(&b))
 }
 
-/// A plane ID as the plane makes them: `fp_` and 26 base32 letters.
+/// A plane ID as the plane makes them: `fk_` (a plane its owner's app set up, which every hosted one is: the kit mode
+/// is bound into the ID, fleetlayer sc-10929) or `fp_` (set up by hand), then 26 base32 letters.
 fn is_plane_id(s: &str) -> bool {
     s.len() == 29
-        && s.starts_with("fp_")
+        && (s.starts_with("fk_") || s.starts_with("fp_"))
         && s[3..].bytes().all(|b| b.is_ascii_lowercase() || (b'2'..=b'7').contains(&b))
 }
 
