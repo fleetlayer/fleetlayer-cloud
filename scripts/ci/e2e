@@ -45,6 +45,8 @@ export APP_ENV=local APP_BASE_PATH=$run APP_URL=http://127.0.0.1:$port SERVER_HO
 key=$(head -c 32 /dev/urandom | base64)
 export APP_KEY=base64:$key LOG_CHANNEL=stderr
 export FLEETLAYER_DEV_LOGIN=true FLEETLAYER_WAITLIST=true
+# Getting started and hosted planes are on, as they will be at launch (no provisioner: a plane asked for stays requested)
+export FLEETLAYER_ONBOARDING=true
 # Terms to accept (sc-10775): the development sign-in accepts them unless asked not to
 export FLEETLAYER_TERMS_VERSION=2026-12-07 FLEETLAYER_TERMS_URL=https://fleetlayer.test/terms \
   FLEETLAYER_PRIVACY_URL=https://fleetlayer.test/privacy FLEETLAYER_DPA_URL=https://fleetlayer.test/dpa \

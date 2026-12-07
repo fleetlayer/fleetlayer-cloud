@@ -5,21 +5,14 @@
 // invitee that's neither an address nor a login, a member who isn't an admin, the last admin. Sign-ups are closed
 // (FLEETLAYER_WAITLIST=true): an organization's invitation lets a new person in only when its sender came in by a
 // staff beta invitation, as the owner does here (sc-10757).
-import { type Browser, type Page, expect, test } from '@playwright/test'
+import { type Page, expect, test } from '@playwright/test'
 import { emailTo, emailsTo, linkTo } from './mail'
 import { acceptTerms, expireInvitations } from './seed'
+import { signedIn } from './session'
 import { shot } from './shots'
 
 const owner = 'olive@e2e.test'
 const org = { name: 'Northwind Labs', slug: 'northwind-labs' }
-
-/** A page of its own, signed in as `email` with the development sign-in (made if new). */
-async function signedIn(browser: Browser, email: string): Promise<Page> {
-  const page = await (await browser.newContext()).newPage()
-  const res = await page.request.post('/auth/dev-login', { data: { email } })
-  expect(res.ok(), `dev-login as ${email} answered ${res.status()}`).toBeTruthy()
-  return page
-}
 
 /** The owner's organization page, with its members. */
 async function members(page: Page) {
