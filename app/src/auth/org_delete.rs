@@ -115,6 +115,7 @@ pub struct DeleteInput {
 pub async fn delete(
     Authenticated(user): Authenticated<User>,
     Params(slug): Params<String>,
+    session: laravel::session::Session,
     Valid(p): Valid<DeleteInput>,
 ) -> laravel::Result<Json<Value>> {
     let (org_id, name, role) = super::invitations::org_role(&user, &slug).await?;
@@ -124,6 +125,7 @@ pub async fn delete(
     if p.confirm.trim() != slug {
         return Err(laravel::abort_with(422, "type the organization's slug to confirm"));
     }
+    super::recent::require(&session)?;
     close_checkouts(org_id).await?;
     if let Some(why) = why_not(org_id, user.id).await? {
         return Err(laravel::abort_with(422, format!("{name} can't be deleted: {why}")));

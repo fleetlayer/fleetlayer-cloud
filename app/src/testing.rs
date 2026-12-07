@@ -50,6 +50,14 @@ pub mod fixtures {
 
     use crate::models::{Membership, Organization, User};
 
+    /// Session values for a person who signed in `minutes_ago` (`TestRequest::with_session`): a delete needs a recent
+    /// sign-in (`crate::auth::recent`).
+    #[must_use]
+    pub fn signed_in(minutes_ago: i64) -> serde_json::Value {
+        let at = laravel::now().timestamp().as_second() - minutes_ago * 60;
+        serde_json::json!({ crate::auth::recent::KEY: at })
+    }
+
     /// # Errors
     /// On a database error.
     pub async fn organization(slug: &str) -> laravel::Result<Organization> {

@@ -13,7 +13,11 @@ async fn person(name: &str, email: &str) -> laravel::Result<User> {
 }
 
 fn delete(app: &Application, who: &User, confirm: &str) -> laravel::testing::TestRequest {
-    app.delete("/api/ui/me").acting_as(who).header("sec-fetch-site", "same-origin").json(json!({ "confirm": confirm }))
+    app.delete("/api/ui/me")
+        .acting_as(who)
+        .with_session(fixtures::signed_in(0))
+        .header("sec-fetch-site", "same-origin")
+        .json(json!({ "confirm": confirm }))
 }
 
 async fn org_exists(slug: &str) -> laravel::Result<bool> {
@@ -145,5 +149,28 @@ async fn a_cli_sign_in_approved_before_the_delete_gets_no_token(app: Application
     .insert()
     .await?;
     assert!(app::auth::Principal::from_token("flc_late").await?.is_none());
+    Ok(())
+}
+
+/// sc-10849: a delete needs a sign-in from the last 10 minutes, so an open or taken session can't do it alone.
+#[laravel::test]
+async fn deleting_needs_a_recent_sign_in(app: Application) -> laravel::Result<()> {
+    let ada = person("Ada", "ada@example.com").await?;
+    let acme = fixtures::organization("acme").await?;
+    fixtures::member(&acme, &ada, "admin").await?;
+    let request = |path: &str, confirm: &str, session: Option<serde_json::Value>| {
+        let r = app.delete(path).acting_as(&ada).header("sec-fetch-site", "same-origin");
+        let r = match session {
+            Some(s) => r.with_session(s),
+            None => r,
+        };
+        r.json(json!({ "confirm": confirm }))
+    };
+    for session in [None, Some(fixtures::signed_in(11))] {
+        request("/api/ui/orgs/acme", "acme", session.clone()).await.assert_status(428).assert_see("sign in again");
+        request("/api/ui/me", "ada@example.com", session).await.assert_status(428);
+    }
+    assert!(org_exists("acme").await?);
+    request("/api/ui/orgs/acme", "acme", Some(fixtures::signed_in(9))).await.assert_ok();
     Ok(())
 }

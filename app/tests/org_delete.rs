@@ -32,6 +32,7 @@ async fn acme() -> laravel::Result<(i64, User, User)> {
 fn delete(app: &Application, who: &User, confirm: &str) -> laravel::testing::TestRequest {
     app.delete("/api/ui/orgs/acme")
         .acting_as(who)
+        .with_session(fixtures::signed_in(0))
         .header("sec-fetch-site", "same-origin")
         .json(json!({ "confirm": confirm }))
 }

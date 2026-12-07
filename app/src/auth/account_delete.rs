@@ -95,11 +95,13 @@ pub async fn delete(
     Authenticated(user): Authenticated<User>,
     auth: Auth<User>,
     hosts: laravel::config::Section<crate::config::HostUrls>,
+    session: laravel::session::Session,
     Valid(p): Valid<DeleteInput>,
 ) -> laravel::Result<laravel::http::Response> {
     if !p.confirm.trim().eq_ignore_ascii_case(&user.email) {
         return Err(laravel::abort_with(422, "type your email address to confirm"));
     }
+    super::recent::require(&session)?;
     let (user_id, pid, days) = (user.id, user.pid, PURGE_DAYS);
     // The organizations that would go with it: their open Checkouts first, as for any organization's delete
     let alone: Vec<i64> = db::query!(

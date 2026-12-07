@@ -342,6 +342,7 @@ pub async fn use_link(
         }
     };
     auth.login(&user).await?;
+    super::recent::signed_in(&session);
     let back = return_to.unwrap_or_else(|| "/".to_string());
     Ok(laravel::http::Response::new(Redirect::to(back)).with_cookie(super::sign_in::signed_in_hint(&hosts, true)))
 }

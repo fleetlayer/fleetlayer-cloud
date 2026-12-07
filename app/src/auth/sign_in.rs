@@ -209,6 +209,7 @@ pub async fn callback(
         SignedUp { user_id: user.id, via: "web".to_string() }.dispatch().await?;
     }
     auth.login(&user).await?;
+    super::recent::signed_in(&session);
     // Back where they started: the return address they came with, else the page that sent them to sign in, else the
     // app
     let back = match return_to {
@@ -332,6 +333,8 @@ pub struct DevLoginInput {
     email: String,
     /// `false` leaves the current terms unaccepted, to test asking; otherwise the sign-in accepts them.
     terms: Option<bool>,
+    /// `false` signs in without counting as a recent sign-in (`super::recent`), to test asking again.
+    recent: Option<bool>,
 }
 
 /// `POST /auth/dev-login` (development and tests only, registered only when [`DevLogin::routable`]): signs in as the
@@ -340,6 +343,7 @@ pub struct DevLoginInput {
 pub async fn dev_login(
     dev: laravel::config::Section<DevLogin>,
     auth: Auth<User>,
+    session: Session,
     hosts: laravel::config::Section<crate::config::HostUrls>,
     Valid(p): Valid<DevLoginInput>,
 ) -> laravel::Result<laravel::http::Response> {
@@ -360,6 +364,9 @@ pub async fn dev_login(
         super::terms::record(user.id, &version).await?;
     }
     auth.login(&user).await?;
+    if p.recent != Some(false) {
+        super::recent::signed_in(&session);
+    }
     Ok(laravel::http::Response::new(Json(serde_json::json!({ "ok": true }))).with_cookie(signed_in_hint(&hosts, true)))
 }
 
