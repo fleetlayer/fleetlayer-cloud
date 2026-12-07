@@ -6,7 +6,7 @@
 
 use std::path::PathBuf;
 
-use app::cells::{Cell, Provisioner, Suspension};
+use app::cells::{Cell, Provisioner, SetupCode, Suspension};
 use app::config::Cells;
 use base64::Engine as _;
 use laravel::http::client;
@@ -95,6 +95,16 @@ async fn run(p: &Provisioner, request: &Value, status: u16, body: &Value) -> (St
             let want = match status {
                 404 => Some(None),
                 _ if ok => Some(Some(suspension())),
+                _ => None,
+            };
+            (format!("{:?}", got.ok()), format!("{want:?}"))
+        }
+        ("POST", ["v1", "cells", name, "setup-code"]) => {
+            let got = p.setup_code(name).await;
+            let want = match status {
+                404 => Some(SetupCode::Unknown),
+                409 => Some(SetupCode::SetUp),
+                _ if ok => Some(SetupCode::New(body["setup_code"].as_str().expect("a setup code").to_string())),
                 _ => None,
             };
             (format!("{:?}", got.ok()), format!("{want:?}"))

@@ -303,17 +303,21 @@ async fn the_cells_public_addresses_are_recorded_and_checked(app: Application) -
 async fn a_setup_code_is_asked_for_and_checked(app: Application) -> laravel::Result<()> {
     use app::cells::SetupCode;
     let code = format!("frs_{}", "a".repeat(32));
+    // sc-10901: hosted cells' codes are marked, so the CLI knows them
+    let hosted = format!("frs_h_{}", "b".repeat(32));
     let fake = client::fake()
         .with(
             "provisioner.test:7701/v1/cells/acme/setup-code",
             client::sequence()
                 .push(json!({ "setup_code": code }))
+                .push(json!({ "setup_code": hosted }))
                 .push(client::response().status(409).json(json!({ "error": "set up" })))
                 .push(json!({ "setup_code": "something else" })),
         )
         .with("provisioner.test:7701/v1/cells/gone/setup-code", client::response().status(404).json(json!({})));
     let p = provisioner();
     assert_eq!(p.setup_code("acme").await?, SetupCode::New(code));
+    assert_eq!(p.setup_code("acme").await?, SetupCode::New(hosted));
     fake.assert_sent(|r| {
         r.method().as_str() == "POST"
             && r.header("fleetlayer-signature")

@@ -131,11 +131,11 @@ fn is_plane_id(s: &str) -> bool {
         && s[3..].bytes().all(|b| b.is_ascii_lowercase() || (b'2'..=b'7').contains(&b))
 }
 
-/// A setup code as the cell makes them: `frs_` and 32 base32 letters (20 bytes).
+/// A setup code as the provisioner makes them: `frs_h_` (hosted, sc-10901) or, before that, `frs_`, then 32 base32
+/// letters (20 bytes).
 fn is_setup_code(s: &str) -> bool {
-    s.len() == 36
-        && s.starts_with("frs_")
-        && s[4..].bytes().all(|b| b.is_ascii_lowercase() || (b'2'..=b'7').contains(&b))
+    let rest = s.strip_prefix("frs_h_").or_else(|| s.strip_prefix("frs_")).unwrap_or_default();
+    rest.len() == 32 && rest.bytes().all(|b| b.is_ascii_lowercase() || (b'2'..=b'7').contains(&b))
 }
 
 impl Cell {
