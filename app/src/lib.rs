@@ -17,6 +17,7 @@ pub mod listeners;
 pub mod models;
 pub mod notify;
 pub mod plane_setup;
+pub mod plane_staff;
 pub mod planes;
 pub mod reporting;
 #[path = "../database/seeders/mod.rs"]

@@ -37,6 +37,8 @@ pub struct Organization {
     pub storage_packs: i32,
     /// When its subscription's payment started failing (`past_due` or `unpaid`), until it's paid or ends.
     pub payment_failing_since: Option<Timestamp>,
+    /// When `crate::billing::lapse` first saw it lapsed with a hosted plane, until it's in good standing again.
+    pub lapsed_at: Option<Timestamp>,
 }
 
 /// Paths an organization's slug can't take.

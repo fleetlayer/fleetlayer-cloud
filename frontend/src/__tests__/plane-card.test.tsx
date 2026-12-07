@@ -136,4 +136,20 @@ describe('the plane card', () => {
     )
     expect(mine.getByRole('button', { name: 'Get a setup code' })).toBeTruthy()
   })
+
+  it('says when a lapsed organization’s plane stops, and when a stopped one’s data goes', () => {
+    const stopping = {
+      ...plane('ready', { waiting_for_owner: true }),
+      lapse: { suspended: false, stops_at: '2026-12-14T10:00:00Z' },
+    }
+    const { container, getByRole } = render(<PlaneCard plane={stopping} org="acme" isAdmin />)
+    expect(getByRole('alert').textContent).toContain('It stops on 14 December 2026')
+    expect(getByRole('link', { name: 'Choose a plan' }).getAttribute('href')).toBe('/acme/billing')
+    expect(container.textContent).not.toContain('setup code')
+    cleanup()
+    const stopped = { ...plane('suspended'), lapse: { suspended: true, purge_at: '2027-01-13T10:00:00Z' } }
+    const done = render(<PlaneCard plane={stopped} org="acme" />)
+    expect(done.container.textContent).toContain('Its data is kept until 13 January 2027, then deleted.')
+    expect(done.container.textContent).not.toContain('support@')
+  })
 })

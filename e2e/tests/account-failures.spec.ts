@@ -1,7 +1,7 @@
 // What a customer hears when something goes wrong with their account: the billing emails (the subscription ending,
-// Stripe giving up on a payment, the trial ending and over). Staff review each one's copy on /staff/emails, which
-// renders every email with sample data; the tests that send them for real are in app/tests (billing.rs,
-// trial_notices.rs), until e2e/'s fake Postmark lets these read the sent ones.
+// Stripe giving up on a payment, the trial ending and over, and a lapsed organization's plane stopping). Staff review
+// each one's copy on /staff/emails, which renders every email with sample data; the tests that send them for real are
+// in app/tests (billing.rs, trial_notices.rs, plane_lapses.rs), until e2e/'s fake Postmark lets these read the sent ones.
 import { expect, test, type Locator } from '@playwright/test'
 import { shot } from './shots'
 
@@ -22,6 +22,14 @@ test.describe('the billing emails, as staff review them', () => {
     { label: 'Payment stopped', subject: "We couldn't take payment for Acme on Fleetlayer", name: 'email-payment-stopped' },
     { label: 'Trial ending', subject: "Acme's Fleetlayer trial ends in 3 days", name: 'email-trial-ending' },
     { label: 'Trial over', subject: "Acme's Fleetlayer trial is over", name: 'email-trial-over' },
+    // sc-10756: a lapsed organization's hosted plane
+    { label: 'Plane stops soon', subject: "Acme's hosted plane stops on 14 December 2026", name: 'email-plane-lapsing' },
+    { label: 'Plane suspended', subject: "Acme's hosted plane is suspended", name: 'email-plane-suspended' },
+    {
+      label: 'Plane deleted soon',
+      subject: "Acme's hosted plane will be deleted on 13 January 2027",
+      name: 'email-plane-deletion-soon',
+    },
   ]
 
   test('each says what happened and what to do, and none can be turned off', async ({ page }) => {

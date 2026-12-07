@@ -49,6 +49,13 @@ pub struct Heartbeats {
     /// The trial emails' token.
     #[env("FLEETLAYER_TRIAL_NOTICES_HEARTBEAT_TOKEN", secret)]
     pub trial_notices_token: Option<String>,
+    /// Lapsed organizations' planes (hourly): the emails, suspending and resuming. It fails when a step that's due
+    /// didn't happen (the provisioner refused or couldn't be reached, or an email wasn't queued).
+    #[env("FLEETLAYER_PLANE_LAPSES_HEARTBEAT_URL")]
+    pub plane_lapses_url: Option<String>,
+    /// The plane lapses job's token.
+    #[env("FLEETLAYER_PLANE_LAPSES_HEARTBEAT_TOKEN", secret)]
+    pub plane_lapses_token: Option<String>,
 }
 
 /// The jobs that push a heartbeat.
@@ -60,6 +67,7 @@ pub enum Heartbeat {
     WaitlistPrune,
     Cells,
     TrialNotices,
+    PlaneLapses,
 }
 
 impl Heartbeats {
@@ -73,6 +81,7 @@ impl Heartbeats {
             Heartbeat::WaitlistPrune => (&self.waitlist_prune_url, &self.waitlist_prune_token),
             Heartbeat::Cells => (&self.cells_url, &self.cells_token),
             Heartbeat::TrialNotices => (&self.trial_notices_url, &self.trial_notices_token),
+            Heartbeat::PlaneLapses => (&self.plane_lapses_url, &self.plane_lapses_token),
         };
         (url.as_deref(), token.as_deref())
     }

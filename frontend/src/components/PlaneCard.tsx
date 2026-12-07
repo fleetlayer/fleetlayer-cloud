@@ -40,7 +40,13 @@ export function PlaneCard({ plane, org, isAdmin = false }: { plane: Plane; org?:
         <Pill tone={waiting ? 'info' : s.tone}>{waiting ? 'Waiting for you' : s.label}</Pill>
       </div>
       <p className="mono plane-host">{plane.address}</p>
-      {waiting ? <SetUp plane={plane} org={org} isAdmin={isAdmin} /> : <p className="muted">{s.text}</p>}
+      {plane.lapse ? (
+        <Lapse lapse={plane.lapse} org={org} />
+      ) : waiting ? (
+        <SetUp plane={plane} org={org} isAdmin={isAdmin} />
+      ) : (
+        <p className="muted">{s.text}</p>
+      )}
       {plane.state === 'ready' && plane.hooks_url && (
         <div className="plane-setup">
           <h3>Webhooks</h3>
@@ -80,6 +86,31 @@ function Dashboard({ url }: { url: string }) {
         Pair a browser
       </a>
     </div>
+  )
+}
+
+const day = (iso: string) =>
+  new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' })
+
+// sc-10756: a lapsed organization's plane stops a week after the lapse, keeps its data 30 days, and paying starts it
+function Lapse({ lapse, org }: { lapse: NonNullable<Plane['lapse']>; org?: string }) {
+  const choose = org ? <a href={`/${org}/billing`}>Choose a plan</a> : 'Choose a plan'
+  if (lapse.suspended) {
+    return (
+      <p className="muted">
+        It’s stopped because the organization has no paid plan.{' '}
+        {lapse.purge_at
+          ? `Its data is kept until ${day(lapse.purge_at)}, then deleted. `
+          : 'Its data is kept for now. '}
+        {choose} to start it again.
+      </p>
+    )
+  }
+  return (
+    <p className="notice" role="alert">
+      It stops on {lapse.stops_at ? day(lapse.stops_at) : 'a date soon'}: the organization has no paid plan. {choose} to
+      keep it running.
+    </p>
   )
 }
 

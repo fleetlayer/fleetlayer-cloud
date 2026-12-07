@@ -162,7 +162,12 @@ Each organization records whose trial it shares when it's made (`organizations.t
 for a creator an organization's invitation admitted, their admitter's. Removing a membership doesn't change it. While
 an organization has no subscription, it can't ask for a plane when an organization sharing its trial, itself
 included, has one in its trial, counting planes deleted after they were sent (402, "Your trial includes one hosted
-plane, and … has it"). Paying lifts that for the organization. The organization's page shows the
+plane, and … has it"). Paying lifts that for the organization. **A lapsed organization's plane** (sc-10756, Nathan's
+decision; `app/src/billing/lapse.rs`, hourly, only while the plans can be bought): its admins hear at once that it stops
+in 7 days (`organizations.lapsed_at`), then its cell is suspended for `unpaid` (the provisioner's `POST
+/v1/cells/{name}/suspend`), they hear when its data is deleted (the provisioner's `purge_at`, 30 days after the
+suspension) and again a week before, and paying lifts the suspension (`/resume`). The card says when it stops and when
+its data goes. Deleting at `purge_at` waits for the provisioner's `DELETE` (sc-10772). The organization's page shows the
 address with its state. One plane per organization for now.
 
 **The customer API** (sc-9504) offers the same with a personal token on the API host: `GET`/`POST
@@ -225,4 +230,5 @@ Every scheduled task pushes its result to its own Gatus external endpoint (`FLEE
 | device_prune | daily | the prune failed |
 | waitlist_prune | hourly | the prune failed |
 | trial_notices | hourly | the run failed, or an organization due a trial email has none queued |
+| plane_lapses | hourly | the run failed, or a lapsed organization's plane wasn't suspended or resumed when due (the provisioner refused, couldn't be reached or isn't configured), or one of its emails wasn't queued |
 | cells | every minute | the provisioner can't be reached or refuses, a cell failed or is gone under a live plane, a plane waited over 10 minutes to be asked for or a cell over 30 to start |
