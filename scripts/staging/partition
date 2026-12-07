@@ -5,7 +5,7 @@
 # cell's requests to the cut-off copy, and how long until the cell is failed over and served from another node. The
 # ingress must stop first (or at once), or a customer's requests could reach the old copy while the new one runs.
 #
-# Run after load (it partitions the agent that runs the most load cells):
+# Run after load, with every node up (NODE_LOSS=0: #64 holds off when more than one node is lost):
 #   STAGING_WORK=… STAGING_ID=… [WATCH_SECS=600] scripts/staging/partition
 # On the real cluster the same check is the Hetzner load balancer's health checks; this covers Traefik and the
 # Kubernetes endpoints.
@@ -37,8 +37,10 @@ wait_until "https://$host answers through the ingress (waiting for its owner)" 9
 
 # Whether a comma-separated list of IPs names this one exactly (10.42.1.5 isn't 10.42.1.50).
 has_ip() { case ",$1," in *",$2,"*) return 0 ;; *) return 1 ;; esac; }
-last_eps() { tail -1 "$w/partition-probe.log" | cut -d' ' -f4; }
-last_by() { tail -1 "$w/partition-probe.log" | cut -d' ' -f3; }
+# The probe's last whole line: the one it's writing may be half there (r9 read a half line as "no endpoints" at once).
+last_line() { awk 'NF == 4' "$w/partition-probe.log" | tail -1; }
+last_eps() { last_line | cut -d' ' -f4; }
+last_by() { last_line | cut -d' ' -f3; }
 # Each second: what the ingress answered for the cell (a plane's JSON, or the ingress's own error), and which control
 # pod IPs the cell's endpoints list as ready.
 probe() {
@@ -86,7 +88,7 @@ while [ $((SECONDS - t0)) -lt "$watch_secs" ]; do
   if [ -z "$notready" ] && k get node "$victim" --no-headers 2>/dev/null | grep -q NotReady; then
     notready=$now && note "${now}s: $victim NotReady"
   fi
-  if [ -z "$old_gone" ] && [ -s "$w/partition-probe.log" ] && ! has_ip "$(last_eps)" "$old_ip"; then
+  if [ -z "$old_gone" ] && [ -n "$(last_line)" ] && ! has_ip "$(last_eps)" "$old_ip"; then
     old_gone=$now && note "${now}s: the old control pod left the cell's ready endpoints"
   fi
   node_now=$(k get cell "$cell" -o jsonpath='{.status.node}' 2>/dev/null)
@@ -132,4 +134,7 @@ elif [ -n "$failed_over" ] && [ "$old_gone" -gt "$failed_over" ]; then
   broke "sc-10875: $cell failed over $((old_gone - failed_over))s before the ingress stopped sending to the cut-off copy"
 fi
 [ -n "$failed_over" ] || broke "sc-10818: $cell wasn't failed over within ${watch_secs}s of the cut"
+# What the manager made of it: its failover decisions and guards, for the timings above.
+note "the cell manager's log about lost nodes and failovers:"
+k logs -n fleetlayer-cells deploy/manager --since=20m 2>&1 | grep -iE 'lost|failover|guard|notready' | tail -15 | cut -c1-300 | sed 's/^/     /'
 step "partition done"

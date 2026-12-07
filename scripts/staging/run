@@ -25,7 +25,7 @@ fi
 inner=$(cat <<SH
 set -uo pipefail
 export STAGING_ID=$id STAGING_WORK=$remote FL_REPO=$fl_repo FL_BIN=$fl_repo/target/debug CLOUD_DIR=$cloud_dir
-export AGENTS=${AGENTS:-1} KEEP=${KEEP:-} HOLD_MINUTES=${HOLD_MINUTES:-}
+export AGENTS=${AGENTS:-1} KEEP=${KEEP:-} HOLD_MINUTES=${HOLD_MINUTES:-} NODE_LOSS=${NODE_LOSS:-1} PLANES=${PLANES:-100}
 mkdir -p $remote
 [ -n "\$KEEP" ] || trap '$remote-scripts/down; rm -rf $remote-scripts' EXIT
 $remote-scripts/cluster-up || exit 1
