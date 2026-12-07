@@ -299,7 +299,10 @@ pub async fn invite(email: &str, by: Option<&User>) -> laravel::Result<Invited> 
     .ok_or_else(|| laravel::Error::msg("no beta invitation row"))?;
     let (id, sends): (i64, i32) = (row.try_get("id")?, row.try_get("sends")?);
     let base = laravel::config().section::<HostUrls>().app_url().to_string();
-    let kind = Kind::BetaInvite { join_url: format!("{base}/join?t={token}"), days: INVITE_DAYS };
+    let config = laravel::config();
+    let social = config.section::<laravel::config::social::Social>();
+    let forges = crate::auth::sign_in::forges(social).into_iter().map(String::from).collect();
+    let kind = Kind::BetaInvite { join_url: format!("{base}/join?t={token}"), days: INVITE_DAYS, forges };
     notify::queue(&kind, To::Address(email.clone()), None, &format!("beta_invite:{id}:{sends}")).await?;
     Ok(Invited { pid: row.try_get("pid")?, email, expires_at: row.try_get("expires_at")? })
 }

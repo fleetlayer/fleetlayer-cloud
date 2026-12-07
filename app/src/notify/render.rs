@@ -43,9 +43,6 @@ pub enum Kind {
         address: String,
         deleted_on: String,
     },
-    Welcome {
-        name: String,
-    },
     Invited {
         inviter: String,
         role: String,
@@ -102,6 +99,10 @@ pub enum Kind {
     BetaInvite {
         join_url: String,
         days: i32,
+        /// The providers sign-in offers here besides a link by email (`auth::sign_in::forges`): the email names only
+        /// those. Missing from an invitation queued before it existed, which then names none.
+        #[serde(default)]
+        forges: Vec<String>,
     },
     /// Someone asked for a sign-in link by email. Security: it can't be turned off.
     SignInLink {
@@ -137,7 +138,6 @@ impl Kind {
             Self::PlaneLapsing { .. } => "plane_lapsing",
             Self::PlaneSuspended { .. } => "plane_suspended",
             Self::PlaneDeletionSoon { .. } => "plane_deletion_soon",
-            Self::Welcome { .. } => "welcome",
             Self::Invited { .. } => "invited",
             Self::AddedToOrg { .. } => "added_to_org",
             Self::RemovedFromOrg => "removed_from_org",
@@ -348,11 +348,6 @@ pub fn render(kind: &Kind, about: &About<'_>) -> Rendered {
             ],
             ("Choose a plan".into(), billing),
         ),
-        Kind::Welcome { name } => (
-            "Welcome to Fleetlayer".to_string(),
-            vec![format!("Hi {name}, you're signed in to Fleetlayer.")],
-            ("Open Fleetlayer".into(), format!("{}/{}", about.app_url, about.org_slug).trim_end_matches('/').to_string()),
-        ),
         Kind::Invited { inviter, role } => (
             format!("{inviter} invited you to {org} on Fleetlayer"),
             vec![format!(
@@ -461,15 +456,16 @@ pub fn render(kind: &Kind, about: &About<'_>) -> Rendered {
             ],
             ("Confirm my address".into(), confirm_url.clone()),
         ),
-        Kind::BetaInvite { join_url, days } => (
+        Kind::BetaInvite { join_url, days, forges } => (
             "You're invited to hosted Fleetlayer".to_string(),
             vec![
                 "You're invited to the hosted Fleetlayer beta: we run the control plane for your agents, and \
                  Fleetlayer stays open source."
                     .to_string(),
                 format!(
-                    "Open the link to make your account: sign in with Google, GitHub or a link by email. It works once, \
-                     for {days} days. Not you, or not interested? Ignore this email."
+                    "Open the link to make your account: sign in with {}. It works once, for {days} days. Not you, or \
+                     not interested? Ignore this email.",
+                    super::sign_in_ways(forges)
                 ),
             ],
             ("Make my account".into(), join_url.clone()),

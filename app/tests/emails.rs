@@ -34,6 +34,19 @@ fn every_email_asks_for_a_reply() {
     }
 }
 
+#[test]
+fn a_beta_invitation_offers_only_the_sign_ins_set_up_here() {
+    let about = notify::About { org_name: "", org_slug: "", app_url: "https://app.fleetlayer.test" };
+    let invite = |forges: &[&str]| {
+        let forges = forges.iter().map(|f| (*f).to_string()).collect();
+        notify::render(&Kind::BetaInvite { join_url: "https://x.test/join".into(), days: 14, forges }, &about).text
+    };
+    assert!(invite(&["google", "github"]).contains("sign in with Google, GitHub or a link by email"));
+    assert!(invite(&["github"]).contains("sign in with GitHub or a link by email"));
+    assert!(invite(&[]).contains("sign in with a link by email"));
+    assert!(!invite(&["github"]).contains("Google"));
+}
+
 /// With `FLEETLAYER_EMAIL_SNAPSHOTS=<dir>`, every email as HTML and text, to look over by hand. CI doesn't set it yet:
 /// screenshot tests in VisualCI are on the CI checklist (sc-9621).
 fn write_the_emails_for_fleetlayers_own_review() {
