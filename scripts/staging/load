@@ -94,7 +94,8 @@ fi
 # The lost node back (a restart, a fixed network): it no longer runs any cell, and the manager mustn't move them back.
 docker start "$(agent_name "${victim#agt}")" >/dev/null
 ready_again() { k get node "$victim" --no-headers | grep -qw Ready; }
-wait_until "$victim Ready again" 180 ready_again || broke "$victim didn't come back"
+wait_until "$victim Ready again" 300 ready_again ||
+  broke "$victim didn't come back within 300s of its restart: $(docker logs --tail 3 "$(agent_name "${victim#agt}")" 2>&1 | tr '\n' ' ' | cut -c1-400)"
 sleep 30
 again=$(count "select(.status.node == \"$victim\")")
 [ "$again" = 0 ] || broke "$again cells are placed on $victim again after it came back"

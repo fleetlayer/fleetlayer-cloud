@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # A node cut off from the cluster, not stopped (sc-10875): its pods keep running, and the ingress can still reach them
-# over the cluster's network, but the node can't reach the k3s server. Times how long until the ingress stops sending a
+# over the cluster's network, but the node can't reach the k3s server (nft in its network namespace: run on the box as
+# root). Times how long until the ingress stops sending a
 # cell's requests to the cut-off copy, and how long until the cell is failed over and served from another node. The
 # ingress must stop first (or at once), or a customer's requests could reach the old copy while the new one runs.
 #
@@ -29,6 +30,10 @@ old_ip=${old_pod#* }
 note "$victim runs $on_victim cells; watching $cell (control pod ${old_pod% *} at $old_ip)"
 host=$cell.cells.test
 container=$(agent_name "${victim#agt}")
+# Load cells have no routes (sc-10767): make this one's, so the probe reaches it through Traefik.
+cell_ingress "$cell"
+answers() { [ "$(curl -s -o /dev/null -w '%{http_code}' --cacert "$w/tls/ca.crt" --resolve "$host:443:$srv_ip" "https://$host/.well-known/fleetlayer-plane")" = 503 ]; }
+wait_until "https://$host answers through the ingress (waiting for its owner)" 90 answers || { broke "partition: $host doesn't answer"; exit 1; }
 
 # Whether a comma-separated list of IPs names this one exactly (10.42.1.5 isn't 10.42.1.50).
 has_ip() { case ",$1," in *",$2,"*) return 0 ;; *) return 1 ;; esac; }
@@ -57,10 +62,18 @@ t0=$SECONDS
 probe "$t0" >"$w/partition-probe.log" 2>&1 &
 probe_pid=$!
 sleep 5
-for rule in "OUTPUT -d $srv_ip -p tcp --dport 6443 -j DROP" "INPUT -s $srv_ip -p tcp --dport 10250 -j DROP"; do
-  # shellcheck disable=SC2086 # the rule's words
-  docker exec "$container" iptables -I $rule || { broke "partition: iptables in $container"; kill "$probe_pid"; exit 1; }
-done
+# A table of its own in the node's network namespace, at raw priority: k3s's network policy rules (kube-router) accept
+# packets in the filter chains, and put their own jumps first, so a DROP added with iptables there never took effect (r7).
+pid=$(docker inspect -f '{{.State.Pid}}' "$container")
+cut() {
+  nsenter -t "$pid" -n nft -f - <<NFT
+table inet fl_partition {
+  chain out { type filter hook output priority -300; ip daddr $srv_ip tcp dport 6443 drop; }
+  chain in { type filter hook input priority -300; ip saddr $srv_ip tcp dport 10250 drop; }
+}
+NFT
+}
+cut || { broke "partition: nft in $container's network namespace"; kill "$probe_pid"; exit 1; }
 tp=$((SECONDS - t0))
 note "cut off at ${tp}s"
 
@@ -88,10 +101,7 @@ while [ $((SECONDS - t0)) -lt "$watch_secs" ]; do
 done
 
 step "partition: healed; the old copy must not come back into the endpoints"
-for rule in "OUTPUT -d $srv_ip -p tcp --dport 6443 -j DROP" "INPUT -s $srv_ip -p tcp --dport 10250 -j DROP"; do
-  # shellcheck disable=SC2086 # the rule's words
-  docker exec "$container" iptables -D $rule 2>/dev/null
-done
+nsenter -t "$pid" -n nft delete table inet fl_partition
 th=$((SECONDS - t0))
 wait_until "$victim Ready again" 180 sh -c "docker exec -i $srv kubectl get node $victim --no-headers | grep -qw Ready" || broke "partition: $victim not Ready after healing"
 sleep 30
@@ -105,7 +115,8 @@ if [ -n "$failed_over" ]; then
   [ -z "$late" ] || broke "sc-10875: the old copy of $cell was still in its ready endpoints after it failed over: $late"
 fi
 back=$(awk -v t="$th" -v ip="$old_ip" '$1 >= t && index("," $4 ",", "," ip ",")' "$w/partition-probe.log" | head -3)
-[ -z "$back" ] || broke "sc-10875: the old copy of $cell came back into its ready endpoints after healing: $back"
+# Only once it had left them: still listed because nothing happened is the failure below, not this one.
+[ -z "$old_gone" ] || [ -z "$back" ] || broke "sc-10875: the old copy of $cell came back into its ready endpoints after healing: $back"
 note "what the ingress answered (seconds from the start, status, by whom):"
 awk '{k = $2 " " $3; if (k != last) { printf "     %4ss %s\n", $1, k; last = k } }' "$w/partition-probe.log"
 
