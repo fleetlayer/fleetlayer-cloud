@@ -45,4 +45,16 @@ test('deleting an organization with a subscription says it ends at once, with no
   await expect(page.getByRole('note')).toContainText('Its Team subscription ends at once, with no refund')
   await page.getByLabel('Type paying to confirm').fill('paying')
   await shot(page, 'org-delete-subscription')
+
+  // Another admin is told only the billing owner can end it
+  const other = await page.request.post('/auth/dev-login', { data: { email: 'co-admin@e2e.test' } })
+  expect(other.ok(), `dev-login answered ${other.status()}`).toBeTruthy()
+  await sql(
+    `INSERT INTO memberships (organization_id, user_id, role, source, created_at, updated_at)
+     SELECT o.id, u.id, 'admin', 'invite', now(), now() FROM organizations o, users u
+     WHERE o.slug = 'paying' AND u.email = 'co-admin@e2e.test'`,
+  )
+  await page.goto('/paying')
+  await expect(page.getByText(/only its billing owner \(subscriber\) can delete it/)).toBeVisible()
+  await shot(page, 'org-delete-subscription-not-owner')
 })

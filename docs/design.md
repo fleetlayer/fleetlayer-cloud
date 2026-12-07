@@ -110,7 +110,8 @@ Carried over from VisualCI and kept working, though only staff use them while th
   invitations by email or GitHub login.
 - An admin deletes an organization (`app/src/auth/org_delete.rs`, slug typed to confirm) unless a hosted plane was
   ever sent to the provisioner, or it's someone's own organization (that goes with the account, sc-10770). A live
-  subscription ends at once with no refund for the rest of the period, as the terms say (`billing::orphans::
+  subscription ends with it, so only the billing owner deletes one that has it (other admins are told who that is).
+  It ends at once with no refund for the rest of the period, as the terms draft says (`billing::orphans::
   end_with_org`, the one place to change if that rule does): the confirmation says so, its comment keeps the orphan
   handler from refunding it, and whoever gets the billing emails has a receipt (`subscription_ended_with_org`). The
   other members are emailed; its Stripe customer and invoices stay in Stripe. A person deleting their account must

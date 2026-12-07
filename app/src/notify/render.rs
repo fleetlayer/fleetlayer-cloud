@@ -79,6 +79,7 @@ pub enum Kind {
         org: String,
         plan: String,
         by: String,
+        ended_on: String,
     },
     /// An admin, `by`, deleted organization `org` the person was a member of. Can't be turned off.
     OrgDeleted {
@@ -401,12 +402,12 @@ pub fn render(kind: &Kind, about: &About<'_>) -> Rendered {
             ],
             ("Email support".into(), "mailto:support@fleetlayer.ai".to_string()),
         ),
-        Kind::SubscriptionEndedWithOrg { org, plan, by } => (
+        Kind::SubscriptionEndedWithOrg { org, plan, by, ended_on } => (
             format!("{org}'s {plan} subscription has ended"),
             vec![
                 format!(
-                    "{by} deleted {org} from Fleetlayer, which ended its {plan} subscription at once. You won't be \
-                     charged again, and as our terms say, the rest of the period isn't refunded."
+                    "{by} deleted {org} from Fleetlayer, which ended its {plan} subscription on {ended_on}. You won't \
+                     be charged again. The rest of the period isn't refunded."
                 ),
                 "Past invoices stay available from Stripe's receipts. If you didn't expect this, email \
                  support@fleetlayer.ai."

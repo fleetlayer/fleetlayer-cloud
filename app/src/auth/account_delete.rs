@@ -57,7 +57,7 @@ pub async fn blockers(tx: &mut db::AnyTransaction<'_>, user_id: i64) -> laravel:
         let (id, name) = (row.try_get::<i64>("id")?, row.try_get::<String>("name")?);
         let admin = row.try_get::<String>("role")? == "admin";
         if !row.try_get::<bool>("others")? {
-            match super::org_delete::blocked_for(tx, id, true).await? {
+            match super::org_delete::blocked_for(tx, id, true, user_id).await? {
                 Some(reason) => why.push(format!("{name} would be deleted with it, but {reason}")),
                 None => sole.push(id),
             }

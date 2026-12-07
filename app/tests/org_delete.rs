@@ -140,7 +140,7 @@ async fn open_checkouts_are_expired_first_and_stripe_down_keeps_it(app: Applicat
 /// and whoever gets the billing emails has a receipt; a Stripe that refuses keeps the organization and its plan.
 #[laravel::test(app = with_stripe)]
 async fn a_live_subscription_ends_with_its_organization(app: Application) -> laravel::Result<()> {
-    let (id, grace, _) = acme().await?;
+    let (id, grace, ada) = acme().await?;
     db::query!(
         "UPDATE organizations SET stripe_subscription_id = 'sub_1', subscription_status = 'active', plan = 'team' \
          WHERE id = {id}"
@@ -149,6 +149,12 @@ async fn a_live_subscription_ends_with_its_organization(app: Application) -> lar
     .await?;
     let page = app.get("/api/ui/orgs/acme").acting_as(&grace).await;
     assert_eq!(page.json()["delete_blocked"], serde_json::Value::Null, "{}", page.json());
+    // Another admin can't end the billing owner's subscription
+    db::query!("UPDATE memberships SET role = 'admin' WHERE organization_id = {id}").update().await?;
+    let other = app.get("/api/ui/orgs/acme").acting_as(&ada).await;
+    let why = other.json()["delete_blocked"].as_str().unwrap_or_default().to_string();
+    assert!(why.contains("only its billing owner (Grace)"), "{why}");
+    delete(&app, &ada, "acme").await.assert_status(422);
     let stripe = client::fake().with(
         "api.stripe.com/v1/subscriptions/sub_1*",
         client::sequence()
