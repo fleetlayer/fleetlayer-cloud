@@ -53,6 +53,7 @@ Email through Postmark's API. Without a token nothing is sent, and the outbox ke
 | `FLEETLAYER_POSTMARK_SERVER_TOKEN` | string |  | **Required in production.** Secret. The Postmark server's API token. |
 | `FLEETLAYER_MAIL_FROM` | string | `Fleetlayer <support@fleetlayer.ai>` | Who emails come from. |
 | `FLEETLAYER_MAIL_REPLY_TO` | string | `support@fleetlayer.ai` | Where replies go. |
+| `FLEETLAYER_POSTMARK_API_URL` | string |  | Tests only: a stand-in for Postmark's API that the end-to-end tests read the emails from. Only where `APP_ENV` is `local` or `testing`: anywhere else the app refuses to start with it set, because every email, sign-in links included, would go there. Example: `http://127.0.0.1:5161/postmark`. |
 
 ## Team
 

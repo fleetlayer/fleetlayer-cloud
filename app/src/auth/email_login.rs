@@ -116,8 +116,14 @@ pub async fn request_link(
 ) -> laravel::Result<laravel::http::Response> {
     let email = p.email.as_deref().unwrap_or_default().trim().to_lowercase();
     if !crate::waitlist::valid_email(&email) {
+        // The form again with what they typed, and the page they were on kept for the next try
+        if let Some(to) = p.return_to.as_deref().and_then(super::sign_in::safe_return) {
+            session.put(super::sign_in::RETURN_TO, to);
+        }
         let social = laravel::config().social.clone();
-        return Ok(sign_in_again(&session, &social, "That doesn't look like an email address.").with_status(422));
+        return Ok(
+            sign_in_again(&session, &social, "That doesn't look like an email address.", &email).with_status(422)
+        );
     }
     let email_hash = crate::waitlist::keyed_hash(&format!("email:{email}"));
     let counts = db::query!(
@@ -172,18 +178,19 @@ pub async fn request_link(
     ))
 }
 
-/// The sign-in page again, with a message.
+/// The sign-in page again, with a message and the address they typed.
 fn sign_in_again(
     session: &Session,
     social: &laravel::config::social::Social,
     message: &str,
+    email: &str,
 ) -> laravel::http::Response {
     super::sign_in::sign_in_page(
         session,
         social,
         "Sign in",
         &format!("<span class=\"error\">{}</span>", escape(message)),
-        None,
+        Some(email),
     )
 }
 

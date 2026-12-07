@@ -114,6 +114,11 @@ pub struct Postmark {
     /// Where replies go.
     #[env("FLEETLAYER_MAIL_REPLY_TO", default = "support@fleetlayer.ai")]
     pub reply_to: String,
+    /// Tests only: a stand-in for Postmark's API that the end-to-end tests read the emails from. Only where `APP_ENV`
+    /// is `local` or `testing`: anywhere else the app refuses to start with it set, because every email, sign-in
+    /// links included, would go there.
+    #[env("FLEETLAYER_POSTMARK_API_URL", example = "http://127.0.0.1:5161/postmark")]
+    pub api_url: Option<String>,
 }
 
 /// The people running this Fleetlayer.

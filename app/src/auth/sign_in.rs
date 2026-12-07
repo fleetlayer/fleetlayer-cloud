@@ -18,6 +18,7 @@ use laravel::prelude::*;
 use laravel::session::Session;
 
 use crate::config::{DevLogin, SignUps};
+use crate::development::development;
 use crate::forge::{self, ForgeKind, Identity};
 use crate::models::User;
 
@@ -29,7 +30,7 @@ pub struct SignedUp {
     pub via: String,
 }
 
-const RETURN_TO: &str = "auth.return_to";
+pub(crate) const RETURN_TO: &str = "auth.return_to";
 
 #[laravel::query]
 pub struct StartQuery {
@@ -292,11 +293,6 @@ pub async fn providers(
 ) -> Json<serde_json::Value> {
     // `email`: the sign-in link by email, always offered
     Json(serde_json::json!({ "forges": forges(&social), "email": true, "dev_login": dev.allowed() }))
-}
-
-/// Whether `env` is a development one (`local` or `testing`), where the development sign-in may run.
-fn development(env: &Environment) -> bool {
-    matches!(env, Environment::Local | Environment::Testing)
 }
 
 impl DevLogin {
