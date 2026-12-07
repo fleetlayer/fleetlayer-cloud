@@ -32,6 +32,11 @@ for try in $(seq 1 12); do
   victim=""
   sleep 5
 done
+if [ -z "$victim" ]; then
+  broke "partition: no Ready agent runs load cells (run load first)"
+  k get nodes --no-headers </dev/null | sed 's/^/     /'
+  exit 1
+fi
 cell=$(cells_json | jq -r --arg v "$victim" '[.items[] | select(.status.node == $v and .status.healthy == true) | .metadata.name] | first // empty')
 [ -n "$cell" ] || { broke "partition: no healthy cell on $victim"; exit 1; }
 on_victim=$(cells_json | jq --arg v "$victim" '[.items[] | select(.status.node == $v)] | length')
