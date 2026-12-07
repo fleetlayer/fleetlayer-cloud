@@ -166,6 +166,10 @@ Carried over from VisualCI and kept working, though only staff use them while th
   (with a heartbeat) comes with the first metered item.
 - VisualCI's credits are gone: the code in sc-9503, their tables and columns in sc-9596 (production had none).
 - Staff pages: sign-ups, the email outbox, feedback and the waitlist.
+- Feedback (an agent's report through the API, the app's "What do you need from Fleetlayer?") emails the team once
+  (`app/src/domain/feedback_email.rs`, sc-10884): `FeedbackReceived` queues the job, which also runs every minute and
+  sends whatever has `notified_at` unset. A request sent before its sender's sign-up email goes in that email instead,
+  which marks it sent. `/status`'s `feedback_unemailed` counts feedback still unsent after 30 minutes (alert above 0).
 
 ## Hosted planes: getting started (`app/src/planes.rs`, sc-9535)
 

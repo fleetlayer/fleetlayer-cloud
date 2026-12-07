@@ -327,13 +327,16 @@ pub async fn queue_signups(team: &Team, app_url: &str) -> laravel::Result<usize>
         .iter()
         .map(|r| r.try_get("slug"))
         .collect::<Result<_, _>>()?;
-        let requests: Vec<String> =
-            db::query!("SELECT description FROM feedback WHERE user_id = {id} AND kind = 'request' ORDER BY id")
+        // Its requests so far go in this email, and count as sent (`crate::domain::feedback_email`)
+        let (ids, requests): (Vec<i64>, Vec<String>) =
+            db::query!("SELECT id, description FROM feedback WHERE user_id = {id} AND kind = 'request' ORDER BY id")
                 .select()
                 .await?
                 .iter()
-                .map(|r| r.try_get("description"))
-                .collect::<Result<_, _>>()?;
+                .map(|r| Ok((r.try_get::<i64>("id")?, r.try_get::<String>("description")?)))
+                .collect::<laravel::Result<Vec<_>>>()?
+                .into_iter()
+                .unzip();
         let who = match &login {
             Some(l) => format!("{name} (@{l}) <{email}>"),
             None => format!("{name} <{email}>"),
@@ -344,6 +347,14 @@ pub async fn queue_signups(team: &Team, app_url: &str) -> laravel::Result<usize>
         let kind = Kind::NewSignup { subject, text, reply_to: email };
         notify::queue(&kind, To::Address(team.email.clone()), None, &format!("new_signup:{id}")).await?;
         db::query!("UPDATE users SET signup_notified_at = now() WHERE id = {id}").update().await?;
+        if let Some(&last) = ids.last() {
+            db::query!(
+                "UPDATE feedback SET notified_at = now() \
+                 WHERE user_id = {id} AND kind = 'request' AND id <= {last} AND notified_at IS NULL"
+            )
+            .update()
+            .await?;
+        }
         queued += 1;
     }
     Ok(queued)

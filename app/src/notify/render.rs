@@ -114,6 +114,13 @@ pub enum Kind {
         text: String,
         reply_to: String,
     },
+    /// To the team: an agent or a person sent feedback (`crate::domain::feedback_email`). Plain text; replying
+    /// reaches the sender when they have an account.
+    Feedback {
+        subject: String,
+        text: String,
+        reply_to: Option<String>,
+    },
 }
 
 impl Kind {
@@ -145,6 +152,7 @@ impl Kind {
             Self::BetaInvite { .. } => "beta_invite",
             Self::SignInLink { .. } => "sign_in_link",
             Self::NewSignup { .. } => "new_signup",
+            Self::Feedback { .. } => "feedback",
         }
     }
 
@@ -153,6 +161,7 @@ impl Kind {
     pub fn reply_to(&self) -> Option<&str> {
         match self {
             Self::NewSignup { reply_to, .. } => Some(reply_to),
+            Self::Feedback { reply_to, .. } => reply_to.as_deref(),
             _ => None,
         }
     }
@@ -244,7 +253,7 @@ fn text(paragraphs: &[String], button: (&str, &str), footer: bool) -> String {
 /// Render an email.
 #[must_use]
 pub fn render(kind: &Kind, about: &About<'_>) -> Rendered {
-    if let Kind::NewSignup { subject, text, .. } = kind {
+    if let Kind::NewSignup { subject, text, .. } | Kind::Feedback { subject, text, .. } = kind {
         let html = format!("<pre style=\"font: 14px/1.5 sans-serif; white-space: pre-wrap\">{}</pre>", escape(text));
         return Rendered { subject: subject.clone(), text: text.clone(), html };
     }
@@ -371,7 +380,9 @@ pub fn render(kind: &Kind, about: &About<'_>) -> Rendered {
             ("Account".into(), format!("{}/account", about.app_url)),
         ),
         // Rendered as plain text above.
-        Kind::NewSignup { subject, text, .. } => (subject.clone(), vec![text.clone()], (String::new(), String::new())),
+        Kind::NewSignup { subject, text, .. } | Kind::Feedback { subject, text, .. } => {
+            (subject.clone(), vec![text.clone()], (String::new(), String::new()))
+        }
         Kind::TokenCreated { name } => (
             format!("A new Fleetlayer token: {name}"),
             vec![

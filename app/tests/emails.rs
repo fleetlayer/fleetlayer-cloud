@@ -18,12 +18,13 @@ fn every_email_renders() {
     write_the_emails_for_fleetlayers_own_review();
 }
 
-/// Every customer email ends by asking for a reply to questions (the team's sign-up notice is plain text, not one).
+/// Every customer email ends by asking for a reply to questions (the team's sign-up and feedback notices are plain
+/// text, not customer emails).
 #[test]
 fn every_email_asks_for_a_reply() {
     let about = notify::About { org_name: "Acme", org_slug: "acme", app_url: "https://app.fleetlayer.test" };
     for (label, kind) in notify::render::samples() {
-        if matches!(kind, Kind::NewSignup { .. }) {
+        if matches!(kind, Kind::NewSignup { .. } | Kind::Feedback { .. }) {
             continue;
         }
         let r = notify::render(&kind, &about);
