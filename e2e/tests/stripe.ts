@@ -40,3 +40,22 @@ export async function stripe(): Promise<State> {
 export async function subscriptionsOf(orgId: number): Promise<Subscription[]> {
   return (await stripe()).subscriptions.filter((s) => s.metadata.organization_id === String(orgId))
 }
+
+async function control(body: Record<string, unknown>) {
+  const res = await fetch(`${fakes}/_fake/stripe`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+  if (!res.ok) throw new Error(`the fake Stripe answered ${JSON.stringify(body)} with ${res.status}: ${await res.text()}`)
+}
+
+/** From now on the customer's cards are declined (`on`), or work again. */
+export const declining = (customer: string, on = true) => control({ action: 'declining', customer, on })
+
+/** The subscription's period ends and Stripe charges for the next: paid, past due when the card is declined, or with
+ * `final` (Stripe's last retry failing) unpaid. Its webhooks have reached the app when this returns. */
+export const renew = (subscription: string, final = false) => control({ action: 'renew', subscription, final })
+
+/** The subscription ends (its period ran out with renewal cancelled). */
+export const end = (subscription: string) => control({ action: 'end', subscription })
