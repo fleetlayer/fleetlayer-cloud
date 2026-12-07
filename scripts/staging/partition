@@ -62,7 +62,7 @@ sleep 5
 # A table of its own in the node's network namespace, at raw priority: k3s's network policy rules (kube-router) accept
 # packets in the filter chains, and put their own jumps first, so a DROP added with iptables there never took effect (r7).
 pid=$(docker inspect -f '{{.State.Pid}}' "$container")
-cut() {
+cut_off() {
   nsenter -t "$pid" -n nft -f - <<NFT
 table inet fl_partition {
   chain out { type filter hook output priority -300; ip daddr $srv_ip tcp dport 6443 drop; }
@@ -70,7 +70,7 @@ table inet fl_partition {
 }
 NFT
 }
-cut || { broke "partition: nft in $container's network namespace"; kill "$probe_pid"; exit 1; }
+cut_off || { broke "partition: nft in $container's network namespace"; kill "$probe_pid"; exit 1; }
 tp=$((SECONDS - t0))
 note "cut off at ${tp}s"
 # Every cell as the manager sees it at the cut, for working out a failover that doesn't come (a cell still placed on an
