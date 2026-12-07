@@ -36,6 +36,8 @@ export type Invitation = {
   expires_at?: string
   /** Past `expires_at`: it no longer works until an admin sends it again. */
   expired?: boolean
+  /** It names nobody with an account, and its sender can't let someone new into the beta: they wait for staff. */
+  waits_for_staff?: boolean
 }
 
 /** An open invitation to an organization, for staff (`GET /api/ui/staff/invitations`). */

@@ -162,8 +162,10 @@ pub async fn request_link(
             notify::queue(&kind, To::Address(email.clone()), None, &format!("sign_in_link:{id}")).await?;
         }
         // Nothing goes, but the try counts like a sent one, for the address and the network. The address itself isn't
-        // kept: its HMAC stands in.
+        // kept: its HMAC stands in. Someone an organization invited joins the waitlist instead.
         None => {
+            let base = laravel::config().section::<HostUrls>().app_url().to_string();
+            beta::email_to_waitlist(&email, &base).await?;
             db::query!(
                 "INSERT INTO email_logins (email_hash, token_hash, address_hash, expires_at, used_at) \
                  VALUES ({email_hash}, {hash}, {address}, now(), now())"

@@ -46,6 +46,14 @@ describe('pending invitations on the members list', () => {
     expect(within(rows[0] as HTMLElement).getByText('Resend')).toBeTruthy()
   })
 
+  it('says when someone new it invites waits for staff', () => {
+    const waiting = [{ ...invitations[0], waits_for_staff: true }, invitations[1]]
+    const { container } = render(<Members org="acme" members={[]} invitations={waiting} isAdmin />)
+    const rows = container.querySelectorAll('tbody tr')
+    expect(rows[0].textContent).toContain('they wait on the waitlist until we let them in')
+    expect(rows[1].textContent).not.toContain('waitlist')
+  })
+
   it('shows members no buttons', () => {
     const { container } = render(<Members org="acme" members={[]} invitations={invitations} isAdmin={false} />)
     expect(within(container).queryByText('Resend')).toBeNull()
