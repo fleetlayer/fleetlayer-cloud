@@ -225,6 +225,12 @@ async fn an_unpaid_subscription_lapses(app: Application) -> laravel::Result<()> 
     assert_eq!(standing(&o, now), Standing::Lapsed, "Stripe gave up retrying");
     o.subscription_status = Some("past_due".into());
     assert_eq!(standing(&o, now), Standing::PastDue);
+    // Past due counts as paid up for FLEETLAYER_PAST_DUE_DAYS (14) from the first failure (sc-10760)
+    o.payment_failing_since = Some(now - laravel::time::SignedDuration::from_hours(24 * 13));
+    assert_eq!(standing(&o, now), Standing::PastDue);
+    o.payment_failing_since = Some(now - laravel::time::SignedDuration::from_hours(24 * 14));
+    assert_eq!(standing(&o, now), Standing::Lapsed, "failing for two weeks");
+    o.payment_failing_since = None;
     o.subscription_status = Some("incomplete".into());
     assert_eq!(standing(&o, now), Standing::Lapsed, "never paid");
     let _ = app;
@@ -240,12 +246,22 @@ async fn stripe_giving_up_on_a_payment_emails_once(app: Application) -> laravel:
     post(&app, subscription("created", org, "sub_1", "active", "solo", 100)).await.assert_ok();
     post(&app, subscription("updated", org, "sub_1", "past_due", "solo", 200)).await.assert_ok();
     assert_eq!(stopped().await?, Some(0), "Stripe still retries, and emails the failure itself");
+    let since = || async {
+        db::query!("SELECT payment_failing_since FROM organizations WHERE id = {org}")
+            .scalar::<Option<laravel::time::Timestamp>>()
+            .await
+            .map(Option::flatten)
+    };
+    let first = since().await?.expect("the first failure is recorded");
     post(&app, subscription("updated", org, "sub_1", "unpaid", "solo", 300)).await.assert_ok();
     assert_eq!(stopped().await?, Some(1), "Stripe gave up: we say so");
     // Stripe retries its events, and sends another update for the same unpaid subscription
     post(&app, subscription("updated", org, "sub_1", "unpaid", "solo", 300)).await.assert_ok();
     post(&app, subscription("updated", org, "sub_1", "unpaid", "solo", 400)).await.assert_ok();
     assert_eq!(stopped().await?, Some(1), "once per subscription");
+    assert_eq!(since().await?, Some(first), "counted from the first failure, not the latest");
+    post(&app, subscription("updated", org, "sub_1", "active", "solo", 500)).await.assert_ok();
+    assert_eq!(since().await?, None, "paid: over");
     let recipient: Option<String> =
         db::query!("SELECT recipient FROM emails WHERE kind = 'payment_stopped'").scalar().await?;
     assert_eq!(recipient.as_deref(), Some("admin@example.com"), "to the billing contact");
@@ -419,14 +435,17 @@ async fn a_trial_is_the_persons_and_then_the_organization_lapses(app: Applicatio
 
 #[test]
 fn production_never_runs_on_a_test_key() {
-    let stripe =
-        |key: &str| app::config::Stripe { secret_key: Some(key.into()), webhook_secret: Some("whsec_x".into()) };
+    let stripe = |key: &str| app::config::Stripe {
+        secret_key: Some(key.into()),
+        webhook_secret: Some("whsec_x".into()),
+        past_due_days: 14,
+    };
     assert!(app::billing::check(&stripe("sk_test_x"), true).is_err());
     assert!(app::billing::check(&stripe("rk_test_x"), true).is_err());
     assert!(app::billing::check(&stripe("rk_live_x"), true).is_ok());
     assert!(app::billing::check(&stripe("sk_test_x"), false).is_ok());
     // Unset, production doesn't start at all (tests/hosts.rs): there's no key to check
-    let unset = app::config::Stripe { secret_key: None, webhook_secret: None };
+    let unset = app::config::Stripe { secret_key: None, webhook_secret: None, past_due_days: 14 };
     assert!(app::billing::check(&unset, false).is_ok());
 }
 

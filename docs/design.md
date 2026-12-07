@@ -118,7 +118,8 @@ Carried over from VisualCI and kept working, though only staff use them while th
   and Staff for DocSpring's own; no free plan. An organization's trial ends 14 days after its creator signed up, with
   no card (it's the person's trial: organizations made later share its end). Subscribing in the trial starts the
   subscription with the trial's remaining days. `billing::standing` says trial, active, past due, lapsed or staff;
-  anything new that costs money checks it. The billing owner or an admin cancels renewal with the login alone
+  anything new that costs money checks it. Past due (Stripe retrying a failed payment) counts as paid up for
+  `FLEETLAYER_PAST_DUE_DAYS` (14) from the first failure (`organizations.payment_failing_since`), then as lapsed. The billing owner or an admin cancels renewal with the login alone
   (design §2). Switching plans and storage packs are our own endpoints (Stripe's portal can't change a subscription
   with more than one item), charged or credited at once (`always_invoice`). Anything that charges uses
   `error_if_incomplete`, so a declined card changes nothing, and a subscription whose payment failed takes no

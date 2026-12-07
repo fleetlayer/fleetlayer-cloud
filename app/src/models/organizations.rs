@@ -35,6 +35,8 @@ pub struct Organization {
     /// Storage add-ons on the subscription (`crate::billing::STORAGE_PACK` each).
     #[default]
     pub storage_packs: i32,
+    /// When its subscription's payment started failing (`past_due` or `unpaid`), until it's paid or ends.
+    pub payment_failing_since: Option<Timestamp>,
 }
 
 /// Paths an organization's slug can't take.

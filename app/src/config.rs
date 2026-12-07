@@ -147,6 +147,10 @@ pub struct Stripe {
     /// The webhook's signing secret. Stripe's endpoint is `/webhooks/stripe` on the API host.
     #[env("FLEETLAYER_STRIPE_WEBHOOK_SECRET", secret)]
     pub webhook_secret: Option<String>,
+    /// Days a subscription whose payment failed (Stripe's `past_due`, while it retries) still counts as paid up, from
+    /// the first failure. After that the organization counts as lapsed, as it does once Stripe stops retrying.
+    #[env("FLEETLAYER_PAST_DUE_DAYS", default = 14)]
+    pub past_due_days: i64,
 }
 
 /// Hosted control planes (sc-9535), while they're built.
