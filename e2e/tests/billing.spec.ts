@@ -132,7 +132,8 @@ test('the invoices list what Stripe billed, and Manage billing opens Stripe’s 
   await expect(invoice).toContainText('paid')
   await expect(invoice.getByRole('link', { name: 'View' })).toBeVisible()
   await expect(invoice.getByRole('link', { name: 'PDF' })).toBeVisible()
-  await shot(page, 'billing-invoices', [invoice.locator('td').first()])
+  // The date, and the number, which counts every invoice the fake Stripe made in earlier specs
+  await shot(page, 'billing-invoices', [invoice.locator('td').nth(0), invoice.locator('td').nth(1)])
 
   await page.getByRole('link', { name: 'Plan', exact: true }).click()
   await page.getByRole('button', { name: 'Manage billing' }).click()
