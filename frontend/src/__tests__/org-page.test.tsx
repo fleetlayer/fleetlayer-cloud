@@ -41,6 +41,7 @@ const planes = (over: Partial<Planes> = {}): Planes => ({
   planes: [],
   can_create: true,
   self_hosted: false,
+  hosted_open: false,
   domain: 'fleetlayer.cloud',
   regions: [{ key: 'eu', label: 'EU (Germany)' }],
   ...over,

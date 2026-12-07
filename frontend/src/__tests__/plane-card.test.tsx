@@ -44,6 +44,15 @@ describe('the plane card', () => {
     }
   })
 
+  it('says a kept name starts soon only where hosted planes start (sc-10922)', () => {
+    const closed = render(<PlaneCard plane={plane('requested')} />)
+    expect(closed.container.textContent).toContain('Hosted planes aren’t running yet.')
+    cleanup()
+    const open = render(<PlaneCard plane={plane('requested')} open />)
+    expect(open.container.textContent).toContain('Yours starts at this address within a few minutes.')
+    expect(open.container.textContent).not.toContain('aren’t running yet')
+  })
+
   it('shows a running plane its webhook address to copy, and only a running one', () => {
     const url = 'https://hooks-acme.fleetlayer.cloud'
     const { container, getByRole } = render(<PlaneCard plane={plane('ready', {}, url)} />)

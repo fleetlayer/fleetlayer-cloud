@@ -33,7 +33,7 @@ use laravel::prelude::*;
 use serde_json::{Value, json};
 
 use crate::auth::Role;
-use crate::config::Onboarding;
+use crate::config::{Config, Onboarding};
 use crate::models::User;
 
 pub fn routes(route: &mut Router) {
@@ -312,11 +312,14 @@ pub async fn request_plane(
 pub async fn list(
     Authenticated(user): Authenticated<User>,
     onboarding: Section<Onboarding>,
+    config: Section<Config>,
     Params(org): Params<String>,
 ) -> laravel::Result<Json<Value>> {
     enabled(&onboarding)?;
     let (org_id, _, role) = crate::auth::invitations::org_role(&user, &org).await?;
     let planes = planes_json(org_id, None, user.id).await?;
+    // Hosted planes start once a provisioner is set: the cells sync asks for a kept name within a minute
+    let open = config.cells.url.as_deref().is_some_and(|url| !url.trim().is_empty());
     let self_hosted: bool = db::query!("SELECT self_hosted_at IS NOT NULL FROM organizations WHERE id = {org_id}")
         .scalar()
         .await?
@@ -326,6 +329,7 @@ pub async fn list(
         // One plane per organization for now, asked for by an admin
         "can_create": role == Role::Admin && planes.is_empty(),
         "self_hosted": self_hosted,
+        "hosted_open": open,
         "domain": DOMAIN,
         "regions": REGIONS.iter().map(|(key, label)| json!({ "key": key, "label": label })).collect::<Vec<_>>(),
     })))
