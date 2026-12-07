@@ -81,6 +81,8 @@ export type BillingSummary = {
   trialing: boolean
   /** A failed payment, to fix in Stripe's portal. */
   billing_problem: string | null
+  /** While a payment fails (`past_due`): when the organization lapses unless it's paid. */
+  payment_due_by?: string | null
   /** Sync and backup storage: the plan's (the base plan's in the trial, none once lapsed), plus storage packs. */
   storage: { included_gb: number; packs: number; pack_gb: number; total_gb: number }
   /** The most metered usage may cost in a calendar month (UTC); null is no cap. */

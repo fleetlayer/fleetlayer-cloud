@@ -3,6 +3,7 @@ import { Link, getRouteApi } from '@tanstack/react-router'
 import { useMe, useOrg, usePlanes } from '../api/hooks'
 import { PlaneCard } from '../components/PlaneCard'
 import { HeardAboutCard } from '../components/HeardAboutCard'
+import { PaymentFailing } from '../components/PaymentFailing'
 import { Members } from '../components/Members'
 import { QueryState } from '../components/QueryState'
 import { billingLabel } from '../lib/billing'
@@ -46,6 +47,15 @@ export function OrgPage() {
           <span className="balance-chip-num">{billingLabel(o.billing)}</span>
         </Link>
       </div>
+
+      <PaymentFailing
+        org={org}
+        name={o.name}
+        billing={o.billing}
+        members={o.members}
+        canPay={o.can_manage_billing ?? o.role === 'admin'}
+        hostedPlane={Boolean(planes.data?.planes[0])}
+      />
 
       {me.data?.heard_about_pending && me.data.heard_about_options && (
         <HeardAboutCard options={me.data.heard_about_options} />

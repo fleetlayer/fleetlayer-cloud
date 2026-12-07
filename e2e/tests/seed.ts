@@ -31,3 +31,13 @@ export async function expireInvitations(email: string) {
 export async function expireSignInLinks(email: string) {
   await sql("UPDATE email_logins SET expires_at = now() - interval '1 minute' WHERE lower(email) = $1", [email])
 }
+
+/** Organization `slug` has the Team plan and its payment has been failing for 13 days: one day before it lapses. */
+export async function paymentFailing(slug: string) {
+  await sql(
+    "UPDATE organizations SET plan = 'team', stripe_subscription_id = 'sub_e2e_' || slug, subscription_status = 'past_due', " +
+      "billing_problem = 'The subscription''s last payment failed. Update the card in Manage billing.', " +
+      "payment_failing_since = now() - interval '13 days' WHERE slug = $1",
+    [slug],
+  )
+}
