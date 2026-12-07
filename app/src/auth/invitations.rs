@@ -24,8 +24,8 @@ pub fn routes(route: &mut Router) {
     route.post("/api/ui/orgs/{org}/invitations", invite);
     route.delete("/api/ui/orgs/{org}/invitations/{id}", withdraw);
     route.post("/api/ui/orgs/{org}/invitations/{id}/resend", resend);
-    route.get("/api/ui/staff/invitations", staff_list);
-    route.delete("/api/ui/staff/invitations/{id}", staff_revoke);
+    route.get("/api/ui/staff/invitations", super::invitation_admin::staff_list);
+    route.delete("/api/ui/staff/invitations/{id}", super::invitation_admin::staff_revoke);
     route.patch("/api/ui/orgs/{org}/members/{id}", update_member);
     route.delete("/api/ui/orgs/{org}/members/{id}", remove_member);
 }
@@ -168,11 +168,11 @@ async fn admin_org(user: &User, slug: &str, action: &str) -> laravel::Result<(i6
     Ok((id, name))
 }
 
-fn json_of(text: &str) -> laravel::Result<Value> {
+pub(super) fn json_of(text: &str) -> laravel::Result<Value> {
     serde_json::from_str(text).map_err(|e| laravel::Error::msg(e.to_string()))
 }
 
-fn uuid(s: &str) -> laravel::Result<String> {
+pub(super) fn uuid(s: &str) -> laravel::Result<String> {
     laravel::str::Uuid::parse_str(s).map(|u| u.to_string()).map_err(|_| laravel::abort(404))
 }
 
@@ -230,8 +230,9 @@ pub async fn members(
     Ok(Json(json!({ "members": members_json(org_id, admin).await?, "invitations": invitations })))
 }
 
-/// The pending, unexpired invitations for a person: recorded for them, or to their verified email, or to one of their logins on
-/// github.com or gitlab.com. Newest first, each with its organization and who invited them.
+/// The pending, unexpired invitations for a person: recorded for them, or (when it names no account) to their verified
+/// email or one of their logins on github.com or gitlab.com. One recorded for an account is that account's alone: a
+/// login or address someone else holds now doesn't take it. Newest first, each with its organization and who invited them.
 ///
 /// # Errors
 /// On a database error.
@@ -245,9 +246,9 @@ pub async fn pending_for(user: &User) -> laravel::Result<Vec<Value>> {
          FROM invitations i JOIN organizations o ON o.id = i.organization_id \
          LEFT JOIN users inviter ON inviter.id = i.invited_by \
          WHERE i.accepted_at IS NULL AND i.expires_at > now() AND (i.for_user_id = {user_id} \
-           OR (i.email IS NOT NULL AND lower(i.email) = {email}) \
-           OR EXISTS (SELECT 1 FROM identities d WHERE d.user_id = {user_id} AND d.site = '' \
-                      AND d.forge = i.forge AND lower(d.login) = lower(i.login))) \
+           OR (i.for_user_id IS NULL AND ((i.email IS NOT NULL AND lower(i.email) = {email}) \
+             OR EXISTS (SELECT 1 FROM identities d WHERE d.user_id = {user_id} AND d.site = '' \
+                        AND d.forge = i.forge AND lower(d.login) = lower(i.login))))) \
          ORDER BY i.id DESC"
     )
     .select()
@@ -263,9 +264,9 @@ async fn theirs(user: &User, pid: &str) -> laravel::Result<(i64, i64, Role)> {
     let row = db::query!(
         "SELECT i.id, i.organization_id, i.role FROM invitations i \
          WHERE i.pid = {pid}::uuid AND i.accepted_at IS NULL AND i.expires_at > now() AND (i.for_user_id = {user_id} \
-           OR (i.email IS NOT NULL AND lower(i.email) = {email}) \
-           OR EXISTS (SELECT 1 FROM identities d WHERE d.user_id = {user_id} AND d.site = '' \
-                      AND d.forge = i.forge AND lower(d.login) = lower(i.login)))"
+           OR (i.for_user_id IS NULL AND ((i.email IS NOT NULL AND lower(i.email) = {email}) \
+             OR EXISTS (SELECT 1 FROM identities d WHERE d.user_id = {user_id} AND d.site = '' \
+                        AND d.forge = i.forge AND lower(d.login) = lower(i.login)))))"
     )
     .select_one()
     .await?
@@ -347,13 +348,14 @@ async fn send(org_id: i64, by: &User, invitee: &str, role: Option<&str>, again: 
         return Err(laravel::abort_with(429, e));
     }
     let (role_name, inviter, pid, days) = (role.as_str(), user.id, laravel::str::uuid7().to_string(), DAYS);
+    // The admin who last sends or changes an invitation vouches for it: it counts while they're an admin
     let (id, sends): (i64, i32) = match existing {
         Some(r) => {
             let id: i64 = r.try_get("id")?;
             let row = db::query!(
                 "UPDATE invitations SET role = {role_name}, for_user_id = COALESCE({account}, for_user_id), \
                  sends = sends + CASE WHEN {fresh} THEN 1 ELSE 0 END, \
-                 invited_by = CASE WHEN {fresh} THEN {inviter} ELSE invited_by END, \
+                 invited_by = {inviter}, \
                  expires_at = CASE WHEN {fresh} THEN now() + make_interval(days => {days}) ELSE expires_at END, \
                  updated_at = now() WHERE id = {id} RETURNING sends"
             )
@@ -414,7 +416,9 @@ pub async fn resend(
 }
 
 /// `POST /api/ui/invitations/{id}/accept`: join with its role, or keep a higher one already held (an invitation
-/// never lowers a role: otherwise an admin could demote the last admin by inviting downwards).
+/// never lowers a role: otherwise an admin could demote the last admin by inviting downwards). It counts only while
+/// whoever sent it is still an admin there, or staff: an admin who's removed or demoted can't come back through an
+/// invitation they sent beforehand (sc-10758).
 pub async fn accept(
     Authenticated(user): Authenticated<User>,
     Params(id): Params<String>,
@@ -425,8 +429,11 @@ pub async fn accept(
         // Still pending? Withdrawn, expired or revoked meanwhile, or accepted by a double click: nothing to do.
         let pending: Option<i64> = db::query!(
             tx,
-            "SELECT id FROM invitations WHERE id = {invitation} AND accepted_at IS NULL AND expires_at > now() \
-             FOR UPDATE"
+            "SELECT i.id FROM invitations i JOIN users inviter ON inviter.id = i.invited_by \
+             WHERE i.id = {invitation} AND i.accepted_at IS NULL AND i.expires_at > now() \
+               AND (inviter.staff OR EXISTS (SELECT 1 FROM memberships m WHERE m.organization_id = i.organization_id \
+                      AND m.user_id = i.invited_by AND m.role = 'admin')) \
+             FOR UPDATE OF i"
         )
         .scalar()
         .await?;
@@ -506,65 +513,6 @@ pub async fn withdraw(
     Ok(Json(json!({ "ok": true })))
 }
 
-/// `GET /api/ui/staff/invitations` (staff): every invitation to an organization that's still open (pending and
-/// unexpired), newest first, with its organization and who sent it.
-pub async fn staff_list(Authenticated(user): Authenticated<User>) -> laravel::Result<Json<Value>> {
-    if !user.staff {
-        return Err(laravel::abort(404));
-    }
-    let rows = db::query!(
-        "SELECT json_build_object('id', i.pid, \
-           'invitee', COALESCE(i.email, '@' || i.login || CASE i.forge WHEN 'github' THEN ' (GitHub)' \
-             WHEN 'gitlab' THEN ' (GitLab)' ELSE '' END), \
-           'role', i.role, 'organization', json_build_object('slug', o.slug, 'name', o.name), \
-           'invited_by', inviter.name, 'sends', i.sends, \
-           'created_at', to_char(i.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), \
-           'expires_at', to_char(i.expires_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'))::text AS j \
-         FROM invitations i JOIN organizations o ON o.id = i.organization_id \
-         LEFT JOIN users inviter ON inviter.id = i.invited_by \
-         WHERE i.accepted_at IS NULL AND i.expires_at > now() ORDER BY i.id DESC LIMIT 500"
-    )
-    .select()
-    .await?;
-    let list: Vec<Value> = rows.iter().map(|r| json_of(&r.try_get::<String>("j")?)).collect::<laravel::Result<_>>()?;
-    Ok(Json(json!({ "invitations": list })))
-}
-
-/// `DELETE /api/ui/staff/invitations/{id}` (staff): revoke an open invitation, as if its admin had withdrawn it.
-pub async fn staff_revoke(
-    Authenticated(user): Authenticated<User>,
-    Params(id): Params<String>,
-) -> laravel::Result<Json<Value>> {
-    if !user.staff {
-        return Err(laravel::abort(404));
-    }
-    let pid = uuid(&id)?;
-    let gone = db::query!("DELETE FROM invitations WHERE pid = {pid}::uuid AND accepted_at IS NULL").delete().await?;
-    if gone == 0 {
-        return Err(laravel::abort(404));
-    }
-    Ok(Json(json!({ "ok": true })))
-}
-
-/// Hourly, with the waitlist's prune: invitations nobody accepted go a week after they expire, with their emails.
-///
-/// # Errors
-/// On a database error.
-pub async fn prune() -> laravel::Result<u64> {
-    let gone: Vec<i64> = db::query!(
-        "DELETE FROM invitations WHERE accepted_at IS NULL AND expires_at < now() - interval '7 days' RETURNING id"
-    )
-    .select_as::<i64>()
-    .await?;
-    for id in &gone {
-        let (key, prefix) = (format!("invited:{id}"), format!("invited:{id}:%"));
-        db::query!("DELETE FROM emails WHERE kind = 'invited' AND (dedupe_key = {key} OR dedupe_key LIKE {prefix})")
-            .delete()
-            .await?;
-    }
-    Ok(gone.len() as u64)
-}
-
 /// The membership of user `pid` in an organization the person administers: its organization and user IDs.
 async fn managed(user: &User, org: &str, pid: &str) -> laravel::Result<(i64, i64)> {
     let (org_id, _) = admin_org(user, org, "manage members").await?;
@@ -580,6 +528,7 @@ async fn managed(user: &User, org: &str, pid: &str) -> laravel::Result<(i64, i64
 }
 
 /// Change (`Some(role)`) or remove (`None`) a membership, unless that would leave the organization without an admin.
+/// Someone who stops being an admin loses the pending invitations they sent; someone removed, those sent to them.
 /// The admin memberships are locked first, so two admins demoting or removing each other at once can't both succeed.
 /// `false` when it would leave no admin.
 async fn change_member(org_id: i64, member: i64, role: Option<Role>) -> laravel::Result<bool> {
@@ -593,6 +542,18 @@ async fn change_member(org_id: i64, member: i64, role: Option<Role>) -> laravel:
         let others = admins.iter().filter(|r| r.try_get::<i64>("user_id").is_ok_and(|id| id != member)).count();
         if role != Some(Role::Admin) && others == 0 {
             return Ok(false);
+        }
+        if role != Some(Role::Admin) {
+            // No longer an admin: what they sent while they were goes with it, and on removal so does what was sent
+            // to them (sc-10758)
+            let removed = role.is_none();
+            db::query!(
+                tx,
+                "DELETE FROM invitations WHERE organization_id = {org_id} AND accepted_at IS NULL \
+                   AND (invited_by = {member} OR ({removed} AND for_user_id = {member}))"
+            )
+            .delete()
+            .await?;
         }
         match role {
             Some(role) => {

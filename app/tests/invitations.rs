@@ -4,6 +4,7 @@
 use app::models::User;
 use laravel::db;
 use laravel::model::create;
+use laravel::testing::TestResponse;
 use laravel::testing::prelude::*;
 
 async fn person(name: &str, email: &str) -> laravel::Result<User> {
@@ -426,5 +427,133 @@ async fn expired_invitations_go_a_week_later_with_their_emails(app: Application)
     assert_eq!(left, vec!["recent@example.com".to_string()]);
     assert_eq!(invited_emails("ada@example.com").await?, 0, "its email went too");
     assert_eq!(invited_emails("recent@example.com").await?, 1);
+    Ok(())
+}
+
+async fn invite(app: &Application, by: &User, invitee: &str, role: &str) -> String {
+    let sent = app
+        .post("/api/ui/orgs/acme/invitations")
+        .acting_as(by)
+        .header("sec-fetch-site", "same-origin")
+        .json(json!({ "invitee": invitee, "role": role }))
+        .await;
+    sent.assert_ok();
+    sent.json()["id"].as_str().expect("an invitation id").to_string()
+}
+
+async fn accept(app: &Application, user: &User, id: &str) -> TestResponse {
+    app.post(format!("/api/ui/invitations/{id}/accept")).acting_as(user).header("sec-fetch-site", "same-origin").await
+}
+
+/// sc-10758: an admin who's removed or demoted can't come back through an invitation they sent while they were one.
+#[laravel::test]
+async fn an_invitation_counts_only_while_its_sender_is_an_admin(app: Application) -> laravel::Result<()> {
+    let acme = org("acme").await?;
+    let grace = person("Grace", "grace@example.com").await?;
+    let mallory = person("Mallory", "mallory@example.com").await?;
+    let ada = person("Ada", "ada@example.com").await?;
+    join(acme, &grace, "admin", "created").await?;
+    join(acme, &mallory, "admin", "invite").await?;
+    // While an admin, Mallory invites a second address of theirs, and a friend
+    let alt = person("Mallory again", "mallory.alt@example.com").await?;
+    let back_door = invite(&app, &mallory, "mallory.alt@example.com", "admin").await;
+    let friend = invite(&app, &mallory, "ada@example.com", "member").await;
+
+    app.delete(format!("/api/ui/orgs/acme/members/{}", mallory.pid))
+        .acting_as(&grace)
+        .header("sec-fetch-site", "same-origin")
+        .await
+        .assert_ok();
+    let left: Option<i64> =
+        db::query!("SELECT count(*) FROM invitations WHERE organization_id = {acme}").scalar().await?;
+    assert_eq!(left, Some(0), "what a removed admin sent goes with them");
+    accept(&app, &alt, &back_door).await.assert_status(404);
+    accept(&app, &ada, &friend).await.assert_status(404);
+    assert_eq!(role_of(acme, &alt).await?, None);
+    assert_eq!(role_of(acme, &ada).await?, None);
+
+    // Demoted rather than removed: an invitation sent before stops counting, even one that escaped the sweep
+    join(acme, &mallory, "admin", "invite").await?;
+    let sent_before = invite(&app, &mallory, "ada@example.com", "admin").await;
+    let mallory_id = mallory.id;
+    db::query!("UPDATE memberships SET role = 'member' WHERE organization_id = {acme} AND user_id = {mallory_id}")
+        .update()
+        .await?;
+    accept(&app, &ada, &sent_before).await.assert_status(404);
+    assert_eq!(role_of(acme, &ada).await?, None, "the sender is no admin any more");
+
+    // One from an admin still counts
+    let welcome = invite(&app, &grace, "ada@example.com", "member").await;
+    accept(&app, &ada, &welcome).await.assert_ok();
+    assert_eq!(role_of(acme, &ada).await?.as_deref(), Some("member"));
+    Ok(())
+}
+
+/// sc-10758: demoting an admin through the members page withdraws what they sent; removing someone withdraws what was
+/// sent to them.
+#[laravel::test]
+async fn changing_a_member_withdraws_their_invitations(app: Application) -> laravel::Result<()> {
+    let acme = org("acme").await?;
+    let grace = person("Grace", "grace@example.com").await?;
+    let bob = person("Bob", "bob@example.com").await?;
+    let ada = person("Ada", "ada@example.com").await?;
+    join(acme, &grace, "admin", "created").await?;
+    join(acme, &bob, "admin", "invite").await?;
+    join(acme, &ada, "member", "invite").await?;
+    invite(&app, &bob, "someone@example.com", "member").await;
+    // An admin invitation for Ada (who has an account) waits for her
+    invite(&app, &grace, "ada@example.com", "admin").await;
+    let pending = || async {
+        db::query!("SELECT string_agg(email, ',' ORDER BY email) FROM invitations WHERE organization_id = {acme}")
+            .scalar::<Option<String>>()
+            .await
+    };
+    app.patch(format!("/api/ui/orgs/acme/members/{}", bob.pid))
+        .acting_as(&grace)
+        .header("sec-fetch-site", "same-origin")
+        .json(json!({ "role": "member" }))
+        .await
+        .assert_ok();
+    assert_eq!(pending().await?.flatten().as_deref(), Some("ada@example.com"), "Bob's went with his admin role");
+    app.delete(format!("/api/ui/orgs/acme/members/{}", ada.pid))
+        .acting_as(&grace)
+        .header("sec-fetch-site", "same-origin")
+        .await
+        .assert_ok();
+    assert_eq!(pending().await?.flatten(), None, "removing Ada withdraws the one waiting for her");
+    Ok(())
+}
+
+/// sc-10758: an invitation recorded for an account is that account's alone, even if someone else now holds the GitHub
+/// login or the address it was sent to.
+#[laravel::test]
+async fn an_invitation_for_an_account_is_that_accounts_alone(app: Application) -> laravel::Result<()> {
+    let acme = org("acme").await?;
+    let grace = person("Grace", "grace@example.com").await?;
+    let ada = person("Ada", "ada@example.com").await?;
+    join(acme, &grace, "admin", "created").await?;
+    let ada_id = ada.id;
+    db::query!(
+        "INSERT INTO identities (user_id, forge, site, forge_user_id, login, created_at, updated_at) \
+         VALUES ({ada_id}, 'github', '', 'gh-1', 'ada-gh', now(), now())"
+    )
+    .insert()
+    .await?;
+    let id = invite(&app, &grace, "@ada-gh", "member").await;
+    // Ada renames her GitHub account, and someone else signs up holding her old login
+    db::query!("UPDATE identities SET login = 'ada-new' WHERE user_id = {ada_id}").update().await?;
+    let eve = person("Eve", "eve@example.com").await?;
+    let eve_id = eve.id;
+    db::query!(
+        "INSERT INTO identities (user_id, forge, site, forge_user_id, login, created_at, updated_at) \
+         VALUES ({eve_id}, 'github', '', 'gh-2', 'ada-gh', now(), now())"
+    )
+    .insert()
+    .await?;
+    let eves = app.get("/api/ui/invitations").acting_as(&eve).await;
+    eves.assert_ok().assert_json_path("invitations", json!([]));
+    accept(&app, &eve, &id).await.assert_status(404);
+    accept(&app, &ada, &id).await.assert_ok();
+    assert_eq!(role_of(acme, &ada).await?.as_deref(), Some("member"));
     Ok(())
 }
