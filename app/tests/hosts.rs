@@ -34,6 +34,18 @@ async fn each_host_serves_only_its_own_paths(app: Application) {
     app.get("/api/v1/version").header("host", "10.0.0.7").await.assert_ok();
 }
 
+#[laravel::test(app = hosts)]
+async fn the_app_host_says_who_to_tell_about_a_vulnerability(app: Application) {
+    app.get("/.well-known/security.txt")
+        .header("host", "app.fleetlayer.test")
+        .await
+        .assert_ok()
+        .assert_header_contains("content-type", "text/plain")
+        .assert_see("Contact: mailto:security@fleetlayer.ai")
+        .assert_see("Canonical: https://app.fleetlayer.ai/.well-known/security.txt");
+    app.get("/.well-known/security.txt").header("host", "api.fleetlayer.test").await.assert_status(404);
+}
+
 /// The app in production, without the test database (nothing here needs it, and tests only refresh one in testing).
 fn in_production() -> laravel::foundation::ApplicationBuilder {
     in_production_with_no_sign_ups_setting().with_env("FLEETLAYER_WAITLIST", "true")

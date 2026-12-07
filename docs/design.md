@@ -25,7 +25,7 @@ Production sets three hosts, or none (a single-host install serves everything on
 | Host | Serves |
 |---|---|
 | `fleetlayer.ai` (`FLEETLAYER_SITE_URL`) | nothing here: the marketing site is the public Fleetlayer repo's Astro site |
-| `app.fleetlayer.ai` (`FLEETLAYER_APP_URL`) | the waitlist pages, sign-in, the React app, `/staff/waitlist.csv` |
+| `app.fleetlayer.ai` (`FLEETLAYER_APP_URL`) | the waitlist pages, sign-in, the React app, `/staff/waitlist.csv`, `/.well-known/security.txt` |
 | `api.fleetlayer.ai` (`FLEETLAYER_API_URL`) | `/api/v1/*`, the Stripe webhook, `/status` |
 
 Only `/up` answers an unknown host. Nothing builds a URL from the Host header.
@@ -61,7 +61,8 @@ Staff see the list at `/staff/waitlist` in the React app (`GET /api/ui/staff/wai
 inert.
 
 `/status` reports the waitlist's size, how many confirmed, and the oldest unconfirmed row's age, next to the job
-queue's and the email outbox's.
+queue's and the email outbox's, and the days until the app's security.txt expires (`app/src/http/security.txt`,
+the site's text with the app's Canonical; `scripts/ci/check-security-txt` fails 60 days before).
 
 ## The invite-only beta and sign-in (`app/src/auth/beta.rs`, `email_login.rs`, `sign_in.rs`)
 

@@ -38,6 +38,7 @@ check oxlint sh -c 'cd frontend && oxlint -c .oxlintrc.json --report-unused-disa
 check suppressions scripts/ci/check-suppressions
 check file-length scripts/ci/check-file-length
 check jscpd jscpd --silent
+check security-txt scripts/ci/check-security-txt
 check migrations scripts/ci/check-migrations "$base"
 check migration-safety-tests env PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -q scripts/ci/test_migration_safety.py
 # Migrations run before the rollout: a new one mustn't drop, rename or retype what the release serving still reads.

@@ -86,6 +86,7 @@ pub fn configure() -> ApplicationBuilder {
                 .routes(|route| {
                     route.post("/webhooks/stripe", billing::webhook::handle);
                     route.get("/status", http::status::status);
+                    route.get("/.well-known/security.txt", http::security_txt::security_txt);
                 })
                 .health("/up");
         })
