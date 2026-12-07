@@ -248,13 +248,53 @@ impl Stripe {
     }
 }
 
+/// Stripe's API.
+pub const API: &str = "https://api.stripe.com/v1";
+
+impl Stripe {
+    /// The stand-in `FLEETLAYER_STRIPE_API_URL` names, if set.
+    fn stand_in(&self) -> Option<&str> {
+        self.api_url.as_deref().map(str::trim).filter(|u| !u.is_empty())
+    }
+
+    /// Where every API call goes: Stripe's API, or in development, with a test key, the end-to-end tests' stand-in.
+    #[must_use]
+    pub fn api(&self, env: &laravel::config::app::Environment) -> &str {
+        match self.stand_in() {
+            Some(url) if crate::development::development(env) && self.live() != Some(true) => url.trim_end_matches('/'),
+            _ => API,
+        }
+    }
+
+    /// At boot: `FLEETLAYER_STRIPE_API_URL` runs only in development, and never with a live key, which would go to it.
+    ///
+    /// # Errors
+    /// When it's set anywhere else, or beside a live key.
+    pub fn check_stand_in(&self, env: &laravel::config::app::Environment) -> laravel::Result<()> {
+        crate::development::development_only(
+            "FLEETLAYER_STRIPE_API_URL",
+            self.api_url.as_deref(),
+            env,
+            "every Stripe call, with the secret key, would go there instead of Stripe",
+        )?;
+        if self.stand_in().is_some() && self.live() == Some(true) {
+            return Err(laravel::Error::msg(
+                "FLEETLAYER_STRIPE_API_URL is set beside a live Stripe key: the key would go to the stand-in. Use a test \
+                 key (sk_test_) with it, or remove it.",
+            ));
+        }
+        Ok(())
+    }
+}
+
 /// At boot: production never runs on a test key (`sk_test_`, `rk_test_`), which would take no real payments while
 /// granting real plans. (Production can't start without the key and the webhook secret at all: `config::Stripe`.)
 ///
 /// # Errors
 /// In production, when the key isn't a live one.
-pub fn check(stripe: &Stripe, production: bool) -> laravel::Result<()> {
-    if production && stripe.live() == Some(false) {
+pub fn check(stripe: &Stripe, env: &laravel::config::app::Environment) -> laravel::Result<()> {
+    stripe.check_stand_in(env)?;
+    if env.is_production() && stripe.live() == Some(false) {
         return Err(laravel::Error::msg(
             "FLEETLAYER_STRIPE_SECRET_KEY is a test key; production needs a live one (sk_live_ or rk_live_)",
         ));

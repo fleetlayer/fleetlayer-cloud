@@ -35,7 +35,9 @@ pub async fn request(
     form: &[(&str, String)],
     idempotency_key: Option<&str>,
 ) -> laravel::Result<Value> {
-    let url = format!("https://api.stripe.com/v1/{path}");
+    // Every call comes through here: Stripe's API, or the end-to-end tests' stand-in (`Stripe::api`)
+    let config = laravel::config();
+    let url = format!("{}/{path}", config.section::<crate::config::Stripe>().api(&config.app.env));
     let pending = match method {
         Method::Get => client::get(url).query(form),
         Method::Post => client::post(url).form(form),

@@ -438,20 +438,52 @@ async fn a_trial_is_the_persons_and_then_the_organization_lapses(app: Applicatio
     Ok(())
 }
 
-#[test]
-fn production_never_runs_on_a_test_key() {
-    let stripe = |key: &str| app::config::Stripe {
-        secret_key: Some(key.into()),
+fn stripe_settings(key: Option<&str>, api_url: Option<&str>) -> app::config::Stripe {
+    app::config::Stripe {
+        secret_key: key.map(str::to_string),
         webhook_secret: Some("whsec_x".into()),
         past_due_days: 14,
-    };
-    assert!(app::billing::check(&stripe("sk_test_x"), true).is_err());
-    assert!(app::billing::check(&stripe("rk_test_x"), true).is_err());
-    assert!(app::billing::check(&stripe("rk_live_x"), true).is_ok());
-    assert!(app::billing::check(&stripe("sk_test_x"), false).is_ok());
+        api_url: api_url.map(str::to_string),
+    }
+}
+
+#[test]
+fn production_never_runs_on_a_test_key() {
+    use laravel::config::app::Environment::{Local, Production};
+    let stripe = |key: &str| stripe_settings(Some(key), None);
+    assert!(app::billing::check(&stripe("sk_test_x"), &Production).is_err());
+    assert!(app::billing::check(&stripe("rk_test_x"), &Production).is_err());
+    assert!(app::billing::check(&stripe("rk_live_x"), &Production).is_ok());
+    assert!(app::billing::check(&stripe("sk_test_x"), &Local).is_ok());
     // Unset, production doesn't start at all (tests/hosts.rs): there's no key to check
-    let unset = app::config::Stripe { secret_key: None, webhook_secret: None, past_due_days: 14 };
-    assert!(app::billing::check(&unset, false).is_ok());
+    assert!(app::billing::check(&stripe_settings(None, None), &Local).is_ok());
+}
+
+/// The end-to-end tests' stand-in for Stripe (`FLEETLAYER_STRIPE_API_URL`) runs only in development with a test key:
+/// anywhere else, or beside a live key, the app won't boot, and calls go to Stripe whatever the setting says.
+#[test]
+fn the_stripe_stand_in_is_for_development_with_a_test_key_only() {
+    use laravel::config::app::Environment::{Local, Other, Production, Staging, Testing};
+    let fake = Some(" http://127.0.0.1:5161/stripe/v1/ ");
+    let test_key = stripe_settings(Some("sk_test_x"), fake);
+    assert_eq!(test_key.api(&Local), "http://127.0.0.1:5161/stripe/v1");
+    assert_eq!(test_key.api(&Testing), "http://127.0.0.1:5161/stripe/v1");
+    assert!(app::billing::check(&test_key, &Local).is_ok());
+    for env in [Production, Staging, Other("preview".into())] {
+        assert_eq!(test_key.api(&env), app::billing::API, "{env:?}");
+        let refused = app::billing::check(&test_key, &env).expect_err("not outside development");
+        assert!(refused.to_string().contains("FLEETLAYER_STRIPE_API_URL"), "{refused}");
+    }
+    // A live key never goes to a stand-in, even in development
+    for live in ["sk_live_x", "rk_live_x"] {
+        let settings = stripe_settings(Some(live), fake);
+        assert_eq!(settings.api(&Local), app::billing::API);
+        let refused = app::billing::check(&settings, &Local).expect_err("not with a live key");
+        assert!(refused.to_string().contains("live Stripe key"), "{refused}");
+    }
+    // Empty is unset
+    assert_eq!(stripe_settings(Some("sk_test_x"), Some("  ")).api(&Local), app::billing::API);
+    assert!(app::billing::check(&stripe_settings(Some("rk_live_x"), Some("")), &Production).is_ok());
 }
 
 fn stripe_test_key() -> Application {

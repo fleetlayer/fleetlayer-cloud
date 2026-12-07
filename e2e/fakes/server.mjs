@@ -6,9 +6,14 @@
 // - Postmark (`FLEETLAYER_POSTMARK_API_URL=http://127.0.0.1:<port>/postmark`): `POST /postmark/email` takes a
 //   message as Postmark does, refusing a wrong server token (401) and a message without the fields Postmark needs
 //   (422), and keeps it.
+// - Stripe (`FLEETLAYER_STRIPE_API_URL=http://127.0.0.1:<port>/stripe/v1`, e2e/fakes/stripe.mjs): the API calls the app
+//   makes, the Checkout page it sends people to (`/stripe/checkout/<id>`), the portal and invoice pages, and signed
+//   webhooks to the app (`E2E_APP_URL`).
 // - For the tests: `GET /_fake/emails` lists the messages kept, oldest first; `POST /_fake/postmark` with
-//   `{"fail": true}` makes Postmark refuse every message (HTTP 500) until `{"fail": false}`; `GET /_fake/up`.
+//   `{"fail": true}` makes Postmark refuse every message (HTTP 500) until `{"fail": false}`; `GET /_fake/stripe` is
+//   Stripe's state, and `POST /_fake/stripe` makes something happen there (e2e/tests/stripe.ts); `GET /_fake/up`.
 import { createServer } from 'node:http'
+import * as stripe from './stripe.mjs'
 
 const port = Number(process.env.E2E_FAKES_PORT ?? 5161)
 // The server token the app must send, as scripts/ci/e2e sets FLEETLAYER_POSTMARK_SERVER_TOKEN.
@@ -22,11 +27,62 @@ function json(res, status, body) {
   res.end(JSON.stringify(body))
 }
 
-async function body(req) {
+async function text(req) {
   const chunks = []
   for await (const chunk of req) chunks.push(chunk)
-  const text = Buffer.concat(chunks).toString('utf8')
-  return text ? JSON.parse(text) : {}
+  return Buffer.concat(chunks).toString('utf8')
+}
+
+async function body(req) {
+  const t = await text(req)
+  return t ? JSON.parse(t) : {}
+}
+
+function html(res, status, page) {
+  res.writeHead(status, { 'content-type': 'text/html; charset=utf-8' })
+  res.end(page)
+}
+
+/** `/stripe/...`: the API, and the pages Stripe would show the person. */
+async function stripeRoute(req, res, url) {
+  const path = url.pathname.slice('/stripe/'.length)
+  if (path.startsWith('v1/')) {
+    const form = stripe.parseForm(req.method === 'GET' ? url.search.slice(1) : await text(req))
+    const { status, body: answer } = await stripe.api(req.method, path.slice(3), form, req.headers)
+    return json(res, status, answer)
+  }
+  const checkout = path.match(/^checkout\/([\w]+)$/)
+  if (checkout && req.method === 'GET') {
+    const page = stripe.checkoutPageFor(checkout[1])
+    return html(res, page.status, page.html)
+  }
+  if (checkout && req.method === 'POST') {
+    const outcome = new URLSearchParams(await text(req)).get('outcome')
+    const done = await stripe.finishCheckout(checkout[1], outcome)
+    if (done.redirect) {
+      res.writeHead(303, { location: done.redirect })
+      return res.end()
+    }
+    return html(res, done.status, done.html)
+  }
+  if (path === 'portal') {
+    const back = url.searchParams.get('return_url') ?? '/'
+    return html(res, 200, `<!doctype html><title>Fake Stripe portal</title><h1>Fake Stripe customer portal</h1>
+<p><a href="${back.replace(/"/g, '&quot;')}">Return to Fleetlayer</a></p>`)
+  }
+  if (path.startsWith('invoices/')) return html(res, 200, '<!doctype html><title>Invoice</title><h1>Fake invoice</h1>')
+  return json(res, 404, { error: `the fake Stripe has no ${req.method} ${url.pathname}` })
+}
+
+/** `POST /_fake/stripe`: `{action: "declining", customer, on}`, `{action: "renew", subscription, final?}` or
+ * `{action: "end", subscription}`. */
+async function stripeControl(req, res) {
+  const b = await body(req)
+  if (b.action === 'declining') stripe.setDeclining(b.customer, b.on !== false)
+  else if (b.action === 'renew') await stripe.renew(b.subscription, { final: Boolean(b.final) })
+  else if (b.action === 'end') await stripe.end(b.subscription)
+  else return json(res, 400, { error: `no action ${b.action}` })
+  return json(res, 200, { ok: true })
 }
 
 async function postmarkEmail(req, res) {
@@ -59,10 +115,16 @@ const routes = {
     json(res, 200, { fail: postmarkFails })
   },
   'POST /postmark/email': postmarkEmail,
+  'GET /_fake/stripe': (_req, res) => json(res, 200, stripe.state()),
+  'POST /_fake/stripe': stripeControl,
 }
 
 createServer((req, res) => {
-  const route = routes[`${req.method} ${new URL(req.url, 'http://fake').pathname}`]
+  const url = new URL(req.url, 'http://fake')
+  if (url.pathname.startsWith('/stripe/')) {
+    return void stripeRoute(req, res, url).catch((e) => json(res, 500, { error: String(e) }))
+  }
+  const route = routes[`${req.method} ${url.pathname}`]
   if (!route) return json(res, 404, { error: `the fakes have no ${req.method} ${req.url}` })
   Promise.resolve(route(req, res)).catch((e) => json(res, 500, { error: String(e) }))
 }).listen(port, '127.0.0.1', () => console.log(`fakes on http://127.0.0.1:${port}`))
