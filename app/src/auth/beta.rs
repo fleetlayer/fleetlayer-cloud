@@ -100,7 +100,7 @@ pub async fn admission(
            AND (s.staff OR (EXISTS (SELECT 1 FROM memberships m WHERE m.organization_id = i.organization_id \
                                      AND m.user_id = s.id AND m.role = 'admin') \
              AND EXISTS (SELECT 1 FROM beta_invites b WHERE b.accepted_by = s.id) \
-             AND (SELECT count(*) FROM users a WHERE a.admitted_by = s.id) < {limit})) \
+             AND s.beta_admissions < {limit})) \
          ORDER BY i.id LIMIT 1"
     )
     .scalar()
@@ -154,7 +154,8 @@ pub async fn admits(id: &Identity, session: &Session) -> laravel::Result<Option<
 }
 
 /// Claim what admits someone, just before their account is made: a beta invitation is marked accepted unless it was
-/// claimed, or expired, meanwhile (then `None`: admit nobody). An organization's invitation needs no claim.
+/// claimed, or expired, meanwhile; an organization's invitation takes one of its sender's admissions unless they've
+/// used them all meanwhile. Either way, `None` then: admit nobody.
 ///
 /// # Errors
 /// On a database error.
@@ -169,7 +170,18 @@ pub async fn claim(admission: Option<Admission>) -> laravel::Result<Option<Admis
             .await?;
             Ok(claimed.map(Admission::Invite))
         }
-        other => Ok(other),
+        Some(Admission::OrgInvitation(sender)) => {
+            // One statement, so sign-ins at the same moment take turns on the sender's row and stop at the limit
+            let limit = laravel::config().section::<crate::config::SignUps>().admissions_per_person;
+            let claimed: Option<i64> = db::query!(
+                "UPDATE users SET beta_admissions = beta_admissions + 1 \
+                 WHERE id = {sender} AND (staff OR beta_admissions < {limit}) RETURNING id"
+            )
+            .scalar()
+            .await?;
+            Ok(claimed.map(Admission::OrgInvitation))
+        }
+        None => Ok(None),
     }
 }
 
@@ -178,10 +190,20 @@ pub async fn claim(admission: Option<Admission>) -> laravel::Result<Option<Admis
 /// # Errors
 /// On a database error.
 pub async fn release(admission: Option<Admission>) -> laravel::Result<()> {
-    if let Some(Admission::Invite(id)) = admission {
-        db::query!("UPDATE beta_invites SET accepted_at = NULL WHERE id = {id} AND accepted_by IS NULL")
+    match admission {
+        Some(Admission::Invite(id)) => {
+            db::query!("UPDATE beta_invites SET accepted_at = NULL WHERE id = {id} AND accepted_by IS NULL")
+                .update()
+                .await?;
+        }
+        Some(Admission::OrgInvitation(sender)) => {
+            db::query!(
+                "UPDATE users SET beta_admissions = beta_admissions - 1 WHERE id = {sender} AND beta_admissions > 0"
+            )
             .update()
             .await?;
+        }
+        None => {}
     }
     Ok(())
 }

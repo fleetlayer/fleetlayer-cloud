@@ -245,9 +245,9 @@ pub async fn request_plane(
         if has.is_some() {
             return Ok(Err(Refused::Conflict("the organization already has its plane")));
         }
-        // Under the organization's lock, so two of its admins can't both take the trial's plane
+        // Under the creator's lock too, so their other organizations' requests can't both take the trial's plane
         if standing == crate::billing::Standing::Trial
-            && let Some(other) = crate::billing::trial_plane_elsewhere(org_id).await?
+            && let Some(other) = crate::billing::trial_plane_elsewhere(tx, org_id).await?
         {
             return Ok(Err(Refused::TrialPlaneTaken(other)));
         }

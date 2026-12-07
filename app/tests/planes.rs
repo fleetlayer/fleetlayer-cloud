@@ -524,3 +524,23 @@ async fn a_trial_includes_one_plane_per_person(app: Application) -> laravel::Res
     ask(&second, "second-plane").await.assert_ok();
     Ok(())
 }
+
+#[laravel::test(app = onboarding)]
+async fn two_trial_organizations_asking_at_once_get_one_plane(app: Application) -> laravel::Result<()> {
+    use std::future::IntoFuture as _;
+    let ada = user("Ada").await?;
+    let first = app::auth::orgs::create_org(&ada, "first", "First").await?;
+    let second = app::auth::orgs::create_org(&ada, "second", "Second").await?;
+    let ask = |org: &str, name: &str| {
+        app.post(format!("/api/ui/orgs/{org}/planes"))
+            .acting_as(&ada)
+            .header("sec-fetch-site", "same-origin")
+            .json(json!({ "name": name, "region": "eu" }))
+            .into_future()
+    };
+    let (a, b) = tokio::join!(ask(&first, "first-plane"), ask(&second, "second-plane"));
+    let mut statuses = [a.status().as_u16(), b.status().as_u16()].map(|s| if s < 300 { 200 } else { s });
+    statuses.sort_unstable();
+    assert_eq!(statuses, [200, 402], "{} / {}", a.text(), b.text());
+    Ok(())
+}

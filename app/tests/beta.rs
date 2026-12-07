@@ -306,6 +306,23 @@ async fn invitations_admit_a_bounded_number_and_never_in_chains(app: Application
     Ok(())
 }
 
+#[laravel::test(app = closed_with_two)]
+async fn sign_ins_at_the_same_moment_cant_pass_the_admission_limit(_app: Application) -> laravel::Result<()> {
+    use app::auth::beta::{Admission, claim, release};
+    let (member, _) = beta_member("lead@example.com", "acme").await?;
+    let mid = member.id;
+    db::query!("UPDATE users SET beta_admissions = 1 WHERE id = {mid}").update().await?;
+    let admission = Some(Admission::OrgInvitation(mid));
+    let (a, b, c) = tokio::join!(claim(admission), claim(admission), claim(admission));
+    let claimed: Vec<_> = [a?, b?, c?].into_iter().flatten().collect();
+    assert_eq!(claimed, vec![Admission::OrgInvitation(mid)], "one place was left");
+
+    // An account that couldn't be made gives its place back
+    release(admission).await?;
+    assert_eq!(claim(admission).await?, admission);
+    Ok(())
+}
+
 #[laravel::test(app = closed)]
 async fn an_invitation_admits_only_while_its_sender_is_an_admin_and_never_for_an_account(
     app: Application,
