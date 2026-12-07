@@ -9,7 +9,7 @@
 //!   answer; a different plane for a name in use is a 409.
 //! - `GET /v1/cells/{name}`: `{name, state, address, release, updated_at, plane_id, waiting_for, plane_root,
 //!   hooks_url, dashboard_url}`,
-//!   `state` being `creating`, `ready`, `failed`, `suspended` or `deleted`; 404 for a cell it doesn't know.
+//!   `state` being `creating`, `ready`, `failed`, `suspended`, `deleted` or `purging`; 404 for a cell it doesn't know.
 //!   `plane_id` is set once the owner's app has set the plane up, `waiting_for` is `"owner"` while the cell waits for
 //!   that, and `plane_root` is true once the owner has made the plane's root. `hooks_url` and `dashboard_url` are the
 //!   cell's public addresses (`https://…`) from hosted infra's hostnames, null until the cell runs or when none is
@@ -59,6 +59,10 @@ pub const CREATING_LIMIT_MINUTES: i64 = 30;
 
 /// The states a plane's row can take from the provisioner's answer.
 const STATES: &[&str] = &["creating", "ready", "failed", "suspended"];
+
+/// The states of a cell that's going: deleted, or past that, being purged (hosted cells' sc-10772). Neither is a
+/// plane row's state: under a live plane, each is a problem for the heartbeat.
+const GOING: &[&str] = &["deleted", "purging"];
 
 /// The longest cell address the app records.
 const MAX_ADDRESS: usize = 255;
@@ -148,7 +152,7 @@ impl Cell {
             return Err(laravel::Error::msg(format!("the provisioner answered about another cell than {name}")));
         }
         let state = body["state"].as_str().unwrap_or_default();
-        if state != "deleted" && !STATES.contains(&state) {
+        if !GOING.contains(&state) && !STATES.contains(&state) {
             return Err(laravel::Error::msg(format!("the provisioner gave cell {name} an unknown state")));
         }
         let address = body["address"].as_str();
@@ -229,6 +233,11 @@ impl Provisioner {
 
     async fn send(&self, method: &str, path: &str, body: Option<&Value>) -> laravel::Result<(u16, Value)> {
         let bytes = body.map(|b| serde_json::to_vec(b).unwrap_or_default()).unwrap_or_default();
+        self.send_bytes(method, path, bytes).await
+    }
+
+    /// [`Self::send`] with the body as the exact bytes to send (empty for none), for a caller that records their hash.
+    pub(crate) async fn send_bytes(&self, method: &str, path: &str, bytes: Vec<u8>) -> laravel::Result<(u16, Value)> {
         let t = laravel::now().timestamp().as_second();
         // 22 letters and digits: about 130 bits, so each request's signature is its own even in the same second
         let nonce = laravel::str::random(22);
@@ -421,7 +430,7 @@ pub async fn sync(provisioner: &Provisioner) -> laravel::Result<Vec<String>> {
                 continue;
             }
         };
-        if cell.state == "deleted" {
+        if GOING.contains(&cell.state.as_str()) {
             problems.push(format!("plane {name}: the provisioner says its cell is {}", cell.state));
             continue;
         }

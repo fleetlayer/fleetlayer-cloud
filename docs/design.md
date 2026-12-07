@@ -254,6 +254,20 @@ for on /staff (`GET /api/ui/staff/planes`) and release a name the provisioner wa
 (`DELETE /api/ui/staff/planes/{id}`): the row goes, the release is written to `admin_audit`, and the organization can
 ask again. That's enough while sign-up is invite-only.
 
+**Support access windows** (`app/src/support_staff.rs`, `support_windows.rs`, sc-10773; off unless
+`FLEETLAYER_SUPPORT_WINDOWS` is set). Staff read a plane's metadata only in a window one of its owners approved on their
+phone, for up to an hour. Staff sign the ask on their own machine (`fleetlayer support ask --print`, with a key the
+support CA certified for their user pid) and paste what it printed on `/staff/planes/{id}/support`. The app checks that
+it's an ask, for this plane's cell and plane ID, from the staff member signed in, then relays it unchanged
+(`POST /v1/cells/{name}/support-windows`). The plane checks the signatures and files the owner's approval. A close is
+relayed the same way, signed, or unsigned as a last resort (the plane records it as such). The page follows a waiting
+or open window every 5 seconds. Each relayed ask and close is an `admin_audit` row (`support.ask`, `support.close`) with
+the window, the ticket and the signing key, whether the plane took it or not. Nothing the app holds can open a window or
+read in one: the reading happens in `fleetlayer support` on the staff member's machine. Windows restrict staff and our tools; against the
+provider itself (who runs the cluster) they give detection only, so never describe them to customers as protection
+from us. The setting stays off everywhere but staging until launch gate sc-10981 makes a hosted plane's approver keys
+come only from the owner's device chain (today the operator can enrol one with a sign-in token).
+
 ## Retention
 
 How long each kind of personal record is kept. The privacy policy states the same periods: change both together. The

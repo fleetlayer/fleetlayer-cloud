@@ -44,6 +44,8 @@ pub struct Config {
     #[settings(nested)]
     pub cells: Cells,
     #[settings(nested)]
+    pub support: Support,
+    #[settings(nested)]
     pub reporting: Reporting,
     #[settings(nested)]
     pub retention: Retention,
@@ -190,6 +192,19 @@ pub struct Cells {
     pub signing_key: Option<String>,
 }
 
+/// Support access windows (sc-10773): a staff member reads a plane's metadata only in a window an owner's device
+/// approved, asked for with a request they signed on their own machine (`crate::support_staff`).
+#[derive(Clone, Settings)]
+#[settings(title = "Support access windows")]
+pub struct Support {
+    /// `true` lets staff relay a support window's signed ask and close to a plane through the cell provisioner, and see
+    /// a plane's windows, in the staff console. Off, those endpoints aren't there. The plane and the provisioner have a
+    /// setting of their own, also off unless set. Keep it off everywhere but staging until launch gate sc-10981 (approver
+    /// keys only from the owner's device chain).
+    #[env("FLEETLAYER_SUPPORT_WINDOWS", default = false)]
+    pub windows: bool,
+}
+
 /// The variables Laravel Rust reads itself. Fleetlayer keeps the framework's names for them.
 const FRAMEWORK: &[Variable] = &[
     Variable::new("APP_ENV", "`production`, `local` or `testing`. The image sets `production`.").default("production"),
@@ -286,6 +301,7 @@ pub fn install(config: &mut laravel::config::Config, env: &laravel::config::Env)
         .set(settings.stripe.clone())
         .set(settings.heartbeats.clone())
         .set(settings.onboarding.clone())
+        .set(settings.support.clone())
         .set(settings.retention.clone())
         .set(settings.terms.clone())
         .set(settings);

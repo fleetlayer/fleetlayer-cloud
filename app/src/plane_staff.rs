@@ -8,7 +8,7 @@ use laravel::db;
 use laravel::prelude::*;
 use serde_json::{Value, json};
 
-use crate::config::Onboarding;
+use crate::config::{Onboarding, Support};
 use crate::models::User;
 use crate::planes::{DOMAIN, enabled};
 
@@ -16,10 +16,12 @@ fn staff_only(user: &User) -> laravel::Result<()> {
     if user.staff { Ok(()) } else { Err(laravel::abort(404)) }
 }
 
-/// `GET /api/ui/staff/planes` (staff): the newest 500 planes asked for, with their organization and who asked.
+/// `GET /api/ui/staff/planes` (staff): the newest 500 planes asked for, with their organization and who asked, and
+/// whether support windows are on (`crate::support_staff`), for the link to a sent plane's.
 pub async fn staff_list(
     Authenticated(user): Authenticated<User>,
     onboarding: Section<Onboarding>,
+    support: Section<Support>,
 ) -> laravel::Result<Json<Value>> {
     enabled(&onboarding)?;
     staff_only(&user)?;
@@ -38,11 +40,13 @@ pub async fn staff_list(
         let name: String = r.try_get("name")?;
         let state: String = r.try_get("state")?;
         let deleted_at: Option<String> = r.try_get("deleted_at")?;
+        let sent: bool = r.try_get("sent")?;
         Ok(json!({
             "id": r.try_get::<String>("id")?,
             "address": format!("{name}.{DOMAIN}"),
             "name": name,
-            "releasable": deleted_at.is_none() && releasable(&state, r.try_get::<bool>("sent")?),
+            "releasable": deleted_at.is_none() && releasable(&state, sent),
+            "sent": sent,
             "deleted_at": deleted_at,
             "state": state,
             "organization": { "slug": r.try_get::<String>("org_slug")?, "name": r.try_get::<String>("org_name")? },
@@ -51,7 +55,7 @@ pub async fn staff_list(
         }))
     })
     .collect::<laravel::Result<Vec<_>>>()?;
-    Ok(Json(json!({ "planes": list })))
+    Ok(Json(json!({ "planes": list, "support_windows": support.windows })))
 }
 
 /// A name can be released while the provisioner was never asked for its cell: once asked, it holds the name for that

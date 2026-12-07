@@ -114,6 +114,14 @@ The cell provisioner (sc-9504, sc-9505), which starts each hosted plane's cell. 
 | `FLEETLAYER_CELLS_KEY_ID` | string |  | The signing key's ID, which the provisioner looks its public key up by (`keyid` in `Fleetlayer-Signature`). Example: `fleetlayer-cloud-1`. |
 | `FLEETLAYER_CELLS_SIGNING_KEY` | string |  | Secret. The Ed25519 signing key: its 32-byte seed, base64. |
 
+## Support access windows
+
+Support access windows (sc-10773): a staff member reads a plane's metadata only in a window an owner's device approved, asked for with a request they signed on their own machine (`crate::support_staff`).
+
+| Variable | Type | Default | Description |
+| --- | --- | --- | --- |
+| `FLEETLAYER_SUPPORT_WINDOWS` | boolean | `false` | `true` lets staff relay a support window's signed ask and close to a plane through the cell provisioner, and see a plane's windows, in the staff console. Off, those endpoints aren't there. The plane and the provisioner have a setting of their own, also off unless set. Keep it off everywhere but staging until launch gate sc-10981 (approver keys only from the owner's device chain). |
+
 ## Error reports
 
 Error reports to [Sentry](https://sentry.io): failed requests, failed jobs and tasks, and panics, scrubbed of personal data and secrets, at most one a minute of each kind (`app/src/reporting.rs`). Read at startup, before everything else; `sentry:test` sends a test event.
