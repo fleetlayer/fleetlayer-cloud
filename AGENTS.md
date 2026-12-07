@@ -41,7 +41,11 @@ and the fleetlayer.ai site; this one is private.
   The runtime stage runs `apt-get upgrade`, so a Debian fix lands without waiting for a new base image. No build
   provenance: GitHub stores attestations for private repositories only on Enterprise Cloud.
 - End-to-end tests (`e2e/`, Playwright): `scripts/ci/e2e` serves the built frontend from a debug build with a fresh
-  database, `APP_ENV=local` and the development sign-in, and clicks through the waitlist, sign-in and staff pages. CI's
+  database, `APP_ENV=local` and the development sign-in, and clicks through the waitlist, sign-in and staff pages. Run it on a
+  build box: `scripts/on-dev run sh -c 'cargo build -q -p fleetlayer-cloud && (cd frontend && pnpm install && pnpm
+  build) && (cd e2e && pnpm install) && E2E_PORT=<free> E2E_FAKES_PORT=<free>
+  DATABASE_URL=postgres://...@127.0.0.1:55433/<db> scripts/ci/e2e'`. On docspring-dev it uses that Postgres; on a
+  pool box it gets its own in Docker, and Playwright's Chromium. CI's
   `e2e` job runs it before the image is built, and sends each `shot()` to VisualCI (project `docspring/fleetlayer-cloud`,
   build `e2e`). No retries: a flaky test fails. A new page worth guarding gets a test and a `shot()`; keep screenshots
   free of the clock and random data (fresh database, fixed addresses), so two runs give the same pixels.
