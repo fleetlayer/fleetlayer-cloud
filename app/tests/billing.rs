@@ -228,8 +228,13 @@ async fn an_unpaid_subscription_lapses(app: Application) -> laravel::Result<()> 
     // Past due counts as paid up for FLEETLAYER_PAST_DUE_DAYS (14) from the first failure (sc-10760)
     o.payment_failing_since = Some(now - laravel::time::SignedDuration::from_hours(24 * 13));
     assert_eq!(standing(&o, now), Standing::PastDue);
+    // The pages say by when: a day from now
+    let by = app::billing::summary(&o)["payment_due_by"].as_str().map(str::to_string);
+    let expected = (now + laravel::time::SignedDuration::from_hours(24)).strftime("%Y-%m-%d").to_string();
+    assert!(by.as_deref().is_some_and(|b| b.starts_with(&expected)), "{by:?}");
     o.payment_failing_since = Some(now - laravel::time::SignedDuration::from_hours(24 * 14));
     assert_eq!(standing(&o, now), Standing::Lapsed, "failing for two weeks");
+    assert_eq!(app::billing::summary(&o)["payment_due_by"], serde_json::Value::Null, "only while it counts");
     o.payment_failing_since = None;
     o.subscription_status = Some("incomplete".into());
     assert_eq!(standing(&o, now), Standing::Lapsed, "never paid");

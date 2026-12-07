@@ -130,10 +130,15 @@ impl Standing {
     }
 }
 
+/// When `org`'s failing payment stops counting as paid up: `FLEETLAYER_PAST_DUE_DAYS` after the first failure.
+fn payment_due_by(org: &Organization) -> Option<Timestamp> {
+    let days = laravel::config().section::<crate::config::Stripe>().past_due_days;
+    org.payment_failing_since.map(|since| since + laravel::time::SignedDuration::from_hours(24 * days))
+}
+
 /// Whether `org`'s payment has been failing for longer than `FLEETLAYER_PAST_DUE_DAYS` at `now`.
 fn past_due_too_long(org: &Organization, now: Timestamp) -> bool {
-    let days = laravel::config().section::<crate::config::Stripe>().past_due_days;
-    org.payment_failing_since.is_some_and(|since| since + laravel::time::SignedDuration::from_hours(24 * days) <= now)
+    payment_due_by(org).is_some_and(|by| by <= now)
 }
 
 /// Organization `org`'s standing at `now`.
@@ -208,6 +213,8 @@ pub fn summary(org: &Organization) -> Value {
         "trialing": org.subscription_status.as_deref() == Some("trialing"),
         "cancel_at_period_end": org.cancel_at_period_end,
         "billing_problem": org.billing_problem,
+        // While a payment fails: when the organization lapses unless it's paid
+        "payment_due_by": payment_due_by(org).filter(|_| standing == Standing::PastDue).map(iso),
         // Sync and backup storage: the plan's, plus the add-ons
         "storage": {
             "included_gb": included_gb,
