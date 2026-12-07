@@ -25,6 +25,7 @@ const data: Waitlist = {
       handle: '@ada',
       source: 'form',
       github_login: null,
+      invited_to: null,
       created_at: '2026-12-01T09:00:00Z',
       confirmed_at: '2026-12-01T09:05:00Z',
       invited_at: null,
@@ -38,6 +39,7 @@ const data: Waitlist = {
       handle: null,
       source: 'github',
       github_login: 'grace',
+      invited_to: 'Acme',
       created_at: '2026-12-02T09:00:00Z',
       confirmed_at: null,
       invited_at: null,
@@ -61,6 +63,8 @@ describe('the staff waitlist page', () => {
     expect(container.querySelectorAll('tbody tr')).toHaveLength(2)
     expect(getByText('A team')).toBeTruthy()
     expect(getByText('Not yet')).toBeTruthy()
+    // An organization's invitation that couldn't admit them: staff see who invited them (sc-10757)
+    expect(getByText('Invited to Acme')).toBeTruthy()
     expect(getByText('Download CSV').getAttribute('href')).toBe('/staff/waitlist.csv')
   })
 

@@ -219,25 +219,127 @@ async fn an_expired_invitation_admits_nobody(app: Application) -> laravel::Resul
     Ok(())
 }
 
-#[laravel::test(app = closed)]
-async fn an_organizations_invitation_admits_a_teammate(app: Application) -> laravel::Result<()> {
-    let org = app::testing::fixtures::organization("acme").await?;
-    let org_id = org.id;
+/// A beta member: an account a staff beta invitation admitted, admin of an organization `slug`. Returns (user, org).
+async fn beta_member(email: &str, slug: &str) -> laravel::Result<(User, i64)> {
+    let user = create!(User { pid: laravel::str::uuid7(), name: "Member", email: email, staff: false }).await?;
+    let org = app::testing::fixtures::organization(slug).await?;
+    app::testing::fixtures::member(&org, &user, "admin").await?;
+    let (uid, address) = (user.id, email.to_string());
     db::query!(
-        "INSERT INTO invitations (pid, organization_id, login, forge, role) \
-         VALUES (gen_random_uuid(), {org_id}, 'Grace', 'github', 'member')"
+        "INSERT INTO beta_invites (pid, email, expires_at, accepted_by, accepted_at) \
+         VALUES (gen_random_uuid(), {address}, now() + interval '1 day', {uid}, now())"
     )
     .insert()
     .await?;
-    let _github = github("grace@example.com");
+    Ok((user, org.id))
+}
+
+/// An organization's invitation to the GitHub login `login` from `sender`.
+async fn org_invite(org_id: i64, sender: i64, login: &str) -> laravel::Result<()> {
+    db::query!(
+        "INSERT INTO invitations (pid, organization_id, login, forge, role, invited_by) \
+         VALUES (gen_random_uuid(), {org_id}, {login}, 'github', 'member', {sender})"
+    )
+    .insert()
+    .await?;
+    Ok(())
+}
+
+/// Signs in with GitHub as `login` (verified `address`); the account, if one was made.
+async fn github_sign_in(app: &Application, uid: &str, login: &str, address: &str) -> laravel::Result<Option<User>> {
+    let _github = github(address);
     let _social = social::fake().with(
         Provider::GITHUB,
-        social::User::fake("gh-3").name("Grace").raw(json!({ "login": "grace" })).verified_email("grace@example.com"),
+        social::User::fake(uid).name(login).raw(json!({ "login": login })).verified_email(address),
     );
-    app.get("/auth/github/callback").await.assert_redirect_to("/");
-    let grace = User::first_where(User::email.eq("grace@example.com")).await?.expect("an account");
+    app.get("/auth/github/callback").await;
+    User::first_where(User::email.eq(address)).await
+}
+
+#[laravel::test(app = closed)]
+async fn an_organizations_invitation_admits_a_teammate(app: Application) -> laravel::Result<()> {
+    let (member, org_id) = beta_member("lead@example.com", "acme").await?;
+    org_invite(org_id, member.id, "Grace").await?;
+    let grace = github_sign_in(&app, "gh-3", "grace", "grace@example.com").await?.expect("an account");
     // The invitation waits for her to accept it, as ever
     app.get("/api/ui/invitations").acting_as(&grace).await.assert_json_path("invitations.0.organization.slug", "acme");
+    let by: Option<i64> = {
+        let gid = grace.id;
+        db::query!("SELECT admitted_by FROM users WHERE id = {gid}").scalar().await?
+    };
+    assert_eq!(by, Some(member.id), "who admitted her is recorded, for the limit");
+    Ok(())
+}
+
+/// sc-10757: only people a staff beta invitation admitted (or staff) admit others through their organizations'
+/// invitations, at most `FLEETLAYER_BETA_ADMISSIONS_PER_PERSON` each; the rest wait on the waitlist, marked.
+fn closed_with_two() -> Application {
+    app::testing::configure()
+        .with_envs([("FLEETLAYER_WAITLIST", "true"), ("FLEETLAYER_BETA_ADMISSIONS_PER_PERSON", "2")])
+        .create()
+}
+
+#[laravel::test(app = closed_with_two)]
+async fn invitations_admit_a_bounded_number_and_never_in_chains(app: Application) -> laravel::Result<()> {
+    let (member, org_id) = beta_member("lead@example.com", "acme").await?;
+    for login in ["one", "two", "three"] {
+        org_invite(org_id, member.id, login).await?;
+    }
+    assert!(github_sign_in(&app, "gh-1", "one", "one@example.com").await?.is_some());
+    let two = github_sign_in(&app, "gh-2", "two", "two@example.com").await?.expect("the second fits the limit");
+    assert!(github_sign_in(&app, "gh-3", "three", "three@example.com").await?.is_none(), "over the limit of 2");
+    let waiting: Option<String> =
+        db::query!("SELECT invited_to FROM waitlist WHERE email = 'three@example.com'").scalar().await?;
+    assert_eq!(waiting.as_deref(), Some("acme"), "staff see who invited them");
+
+    // Someone an organization's invitation admitted can't admit others in turn
+    let made = app::auth::orgs::create_org(&two, "twos", "Twos").await?;
+    let twos: i64 = db::query!("SELECT id FROM organizations WHERE slug = {made}").scalar().await?.expect("an id");
+    org_invite(twos, two.id, "four").await?;
+    assert!(github_sign_in(&app, "gh-4", "four", "four@example.com").await?.is_none(), "no chains");
+
+    // Staff's own invitations aren't limited
+    let staff = staff().await?;
+    app::testing::fixtures::member(&app::models::Organization::find_or_fail(org_id).await?, &staff, "admin").await?;
+    org_invite(org_id, staff.id, "five").await?;
+    assert!(github_sign_in(&app, "gh-5", "five", "five@example.com").await?.is_some());
+    Ok(())
+}
+
+#[laravel::test(app = closed_with_two)]
+async fn sign_ins_at_the_same_moment_cant_pass_the_admission_limit(_app: Application) -> laravel::Result<()> {
+    use app::auth::beta::{Admission, claim, release};
+    let (member, _) = beta_member("lead@example.com", "acme").await?;
+    let mid = member.id;
+    db::query!("UPDATE users SET beta_admissions = 1 WHERE id = {mid}").update().await?;
+    let admission = Some(Admission::OrgInvitation(mid));
+    let (a, b, c) = tokio::join!(claim(admission), claim(admission), claim(admission));
+    let claimed: Vec<_> = [a?, b?, c?].into_iter().flatten().collect();
+    assert_eq!(claimed, vec![Admission::OrgInvitation(mid)], "one place was left");
+
+    // An account that couldn't be made gives its place back
+    release(admission).await?;
+    assert_eq!(claim(admission).await?, admission);
+    Ok(())
+}
+
+#[laravel::test(app = closed)]
+async fn an_invitation_admits_only_while_its_sender_is_an_admin_and_never_for_an_account(
+    app: Application,
+) -> laravel::Result<()> {
+    let (member, org_id) = beta_member("lead@example.com", "acme").await?;
+    org_invite(org_id, member.id, "grace").await?;
+    let mid = member.id;
+    db::query!("UPDATE memberships SET role = 'member' WHERE user_id = {mid}").update().await?;
+    assert!(github_sign_in(&app, "gh-3", "grace", "grace@example.com").await?.is_none(), "its sender is no admin now");
+
+    db::query!("UPDATE memberships SET role = 'admin' WHERE user_id = {mid}").update().await?;
+    // Recorded for an existing account: someone new holding that login now isn't admitted by it
+    let other =
+        create!(User { pid: laravel::str::uuid7(), name: "Old", email: "old@example.com", staff: false }).await?;
+    let oid = other.id;
+    db::query!("UPDATE invitations SET for_user_id = {oid} WHERE organization_id = {org_id}").update().await?;
+    assert!(github_sign_in(&app, "gh-9", "grace", "grace@example.com").await?.is_none());
     Ok(())
 }
 

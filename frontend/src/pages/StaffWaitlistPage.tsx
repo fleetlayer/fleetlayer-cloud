@@ -78,7 +78,10 @@ export function StaffWaitlistPage() {
                 <tr key={e.id}>
                   <td>{e.email}</td>
                   <td>{e.use_case ? FOR[e.use_case] : <span className="muted">—</span>}</td>
-                  <td className="waitlist-note">{e.note || <span className="muted">—</span>}</td>
+                  <td className="waitlist-note">
+                    {e.invited_to && <Pill tone="info">Invited to {e.invited_to}</Pill>} {e.note}
+                    {!e.note && !e.invited_to && <span className="muted">—</span>}
+                  </td>
                   <td className="hide-sm">{e.handle || <span className="muted">—</span>}</td>
                   <td className="hide-sm">
                     {e.source === 'google' ? (

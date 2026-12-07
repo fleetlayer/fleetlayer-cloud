@@ -103,7 +103,7 @@ async fn may_have_link(email: &str, session: &Session) -> laravel::Result<Option
     }
     Ok(match beta::admission(&[email.to_string()], None, Some(session), None).await? {
         Some(Admission::Invite(id)) => Some(Some(id)),
-        Some(Admission::OrgInvitation) => Some(None),
+        Some(Admission::OrgInvitation(_)) => Some(None),
         None => None,
     })
 }

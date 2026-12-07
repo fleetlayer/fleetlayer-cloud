@@ -7,7 +7,10 @@
 //!   resend replaces it. A pending invitation also admits its own
 //!   address without the link (signing in with Google, GitHub or an emailed link that proves the address).
 //! - **An organization's invitation** to one of their verified addresses or their GitHub login: a team in the beta
-//!   brings its teammates.
+//!   brings its teammates. It admits only when it's for no account yet, its sender is still an admin there (as
+//!   accepting needs), and its sender is staff or came in by a staff beta invitation and has admitted fewer than
+//!   `FLEETLAYER_BETA_ADMISSIONS_PER_PERSON` accounts (sc-10757): no chains of invitations, and a bounded number each.
+//!   Someone it can't admit goes on the waitlist marked with the organization, for staff to invite.
 //!
 //! Signing up claims the invitation before the account is made ([`claim`]), so one invitation makes one account even
 //! when its link is open in two browsers. Joining takes the address off the waitlist (its row and its emails go, as
@@ -41,8 +44,8 @@ pub fn routes(route: &mut Router) {
 pub enum Admission {
     /// A beta invitation, by ID.
     Invite(i64),
-    /// An organization's pending invitation.
-    OrgInvitation,
+    /// An organization's pending invitation, by its sender's user ID.
+    OrgInvitation(i64),
 }
 
 /// The beta invitation `id` when it's still usable: pending and not expired.
@@ -88,14 +91,57 @@ pub async fn admission(
         }
     }
     let login = github_login.map(str::to_lowercase);
-    let invited: Option<i64> = db::query!(
-        "SELECT id FROM invitations WHERE accepted_at IS NULL AND expires_at > now() AND ( \
-           (email IS NOT NULL AND lower(email) IN (SELECT jsonb_array_elements_text({emails}::jsonb))) \
-           OR (forge = 'github' AND {login}::text IS NOT NULL AND lower(login) = {login})) LIMIT 1"
+    let limit = laravel::config().section::<crate::config::SignUps>().admissions_per_person;
+    let sender: Option<i64> = db::query!(
+        "SELECT i.invited_by FROM invitations i JOIN users s ON s.id = i.invited_by \
+         WHERE i.accepted_at IS NULL AND i.expires_at > now() AND i.for_user_id IS NULL AND ( \
+           (i.email IS NOT NULL AND lower(i.email) IN (SELECT jsonb_array_elements_text({emails}::jsonb))) \
+           OR (i.forge = 'github' AND {login}::text IS NOT NULL AND lower(i.login) = {login})) \
+           AND (s.staff OR (EXISTS (SELECT 1 FROM memberships m WHERE m.organization_id = i.organization_id \
+                                     AND m.user_id = s.id AND m.role = 'admin') \
+             AND EXISTS (SELECT 1 FROM beta_invites b WHERE b.accepted_by = s.id) \
+             AND s.beta_admissions < {limit})) \
+         ORDER BY i.id LIMIT 1"
     )
     .scalar()
     .await?;
-    Ok(invited.map(|_| Admission::OrgInvitation))
+    Ok(sender.map(Admission::OrgInvitation))
+}
+
+/// The organization whose pending invitation names one of `emails` or the GitHub `login` but can't admit them
+/// ([`admission`]), for the waitlist to say why they're waiting.
+async fn waiting_invitation(emails: &[String], login: Option<&str>) -> laravel::Result<Option<String>> {
+    let list: Vec<String> = emails.iter().map(|e| e.to_lowercase()).collect();
+    let emails = serde_json::to_string(&list).unwrap_or_else(|_| "[]".into());
+    let login = login.map(str::to_lowercase);
+    db::query!(
+        "SELECT o.name FROM invitations i JOIN organizations o ON o.id = i.organization_id \
+         WHERE i.accepted_at IS NULL AND i.expires_at > now() AND i.for_user_id IS NULL AND ( \
+           (i.email IS NOT NULL AND lower(i.email) IN (SELECT jsonb_array_elements_text({emails}::jsonb))) \
+           OR (i.forge = 'github' AND {login}::text IS NOT NULL AND lower(i.login) = {login})) \
+         ORDER BY i.id LIMIT 1"
+    )
+    .scalar()
+    .await
+}
+
+/// Someone new who signs in while sign-ups are closed and isn't admitted goes on the waitlist
+/// (`crate::waitlist::from_sign_in`), marked with the organization that invited them if one did.
+///
+/// # Errors
+/// On a database error.
+pub async fn to_waitlist(id: &Identity, session: &Session) -> laravel::Result<laravel::http::Response> {
+    let page = crate::waitlist::from_sign_in(id, session).await?;
+    let github = (id.forge == crate::forge::ForgeKind::Github).then_some(id.login.as_str());
+    if let (Some(org), Some(email)) =
+        (waiting_invitation(id.trusted_emails(), github).await?, id.trusted_emails().first())
+    {
+        let email = email.to_lowercase();
+        db::query!("UPDATE waitlist SET invited_to = {org}, updated_at = now() WHERE lower(email) = {email}")
+            .update()
+            .await?;
+    }
+    Ok(page)
 }
 
 /// Whether this sign-in would be admitted ([`admission`]), from its verified addresses and GitHub login.
@@ -108,7 +154,8 @@ pub async fn admits(id: &Identity, session: &Session) -> laravel::Result<Option<
 }
 
 /// Claim what admits someone, just before their account is made: a beta invitation is marked accepted unless it was
-/// claimed, or expired, meanwhile (then `None`: admit nobody). An organization's invitation needs no claim.
+/// claimed, or expired, meanwhile; an organization's invitation takes one of its sender's admissions unless they've
+/// used them all meanwhile. Either way, `None` then: admit nobody.
 ///
 /// # Errors
 /// On a database error.
@@ -123,7 +170,18 @@ pub async fn claim(admission: Option<Admission>) -> laravel::Result<Option<Admis
             .await?;
             Ok(claimed.map(Admission::Invite))
         }
-        other => Ok(other),
+        Some(Admission::OrgInvitation(sender)) => {
+            // One statement, so sign-ins at the same moment take turns on the sender's row and stop at the limit
+            let limit = laravel::config().section::<crate::config::SignUps>().admissions_per_person;
+            let claimed: Option<i64> = db::query!(
+                "UPDATE users SET beta_admissions = beta_admissions + 1 \
+                 WHERE id = {sender} AND (staff OR beta_admissions < {limit}) RETURNING id"
+            )
+            .scalar()
+            .await?;
+            Ok(claimed.map(Admission::OrgInvitation))
+        }
+        None => Ok(None),
     }
 }
 
@@ -132,10 +190,20 @@ pub async fn claim(admission: Option<Admission>) -> laravel::Result<Option<Admis
 /// # Errors
 /// On a database error.
 pub async fn release(admission: Option<Admission>) -> laravel::Result<()> {
-    if let Some(Admission::Invite(id)) = admission {
-        db::query!("UPDATE beta_invites SET accepted_at = NULL WHERE id = {id} AND accepted_by IS NULL")
+    match admission {
+        Some(Admission::Invite(id)) => {
+            db::query!("UPDATE beta_invites SET accepted_at = NULL WHERE id = {id} AND accepted_by IS NULL")
+                .update()
+                .await?;
+        }
+        Some(Admission::OrgInvitation(sender)) => {
+            db::query!(
+                "UPDATE users SET beta_admissions = beta_admissions - 1 WHERE id = {sender} AND beta_admissions > 0"
+            )
             .update()
             .await?;
+        }
+        None => {}
     }
     Ok(())
 }
@@ -151,6 +219,9 @@ pub async fn admitted(user_id: i64, admission: Admission, session: Option<&Sessi
     }
     let mut addresses: Vec<String> =
         db::query!("SELECT lower(email) FROM users WHERE id = {user_id}").select_as::<String>().await?;
+    if let Admission::OrgInvitation(sender) = admission {
+        db::query!("UPDATE users SET admitted_by = {sender} WHERE id = {user_id}").update().await?;
+    }
     if let Admission::Invite(id) = admission {
         let email: Option<String> = db::query!(
             "UPDATE beta_invites SET accepted_by = {user_id}, accepted_at = COALESCE(accepted_at, now()), \

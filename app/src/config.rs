@@ -89,6 +89,11 @@ pub struct SignUps {
     /// it's set.
     #[env("FLEETLAYER_WAITLIST", required_in_production)]
     pub waitlist: Option<bool>,
+    /// While sign-ups are closed, how many new accounts one person's organization invitations may admit. Only people
+    /// who came in by a staff beta invitation, and staff, admit anyone; past this number, the people they invite wait
+    /// on the waitlist for staff. Accounts that exist already accept invitations without a limit.
+    #[env("FLEETLAYER_BETA_ADMISSIONS_PER_PERSON", default = 10)]
+    pub admissions_per_person: i64,
 }
 
 /// Development and tests only.

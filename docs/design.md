@@ -78,7 +78,10 @@ While sign-ups are closed, someone new gets an account only when they're admitte
   nothing) and shows the sign-in page. The token is kept hashed, works once and for 14 days, and a resend replaces
   it. Tokens ride in the query, never the path, because request logs and traces record paths. A pending invitation also admits its own address without the link.
 - **An organization's invitation** to one of their verified addresses or their GitHub login, so a team in the beta
-  brings its teammates; they still accept it in the app. It's single-use and lasts 7 days; the organization's admins
+  brings its teammates; they still accept it in the app. It admits someone new only when it names no account yet,
+  its sender is still an admin there, and its sender is staff or came in by a staff beta invitation and has admitted
+  fewer than `FLEETLAYER_BETA_ADMISSIONS_PER_PERSON` (10) accounts (`users.admitted_by`): no chains, and a bounded
+  number each. Someone it can't admit goes on the waitlist marked with the organization (`invited_to`), for staff. It's single-use and lasts 7 days; the organization's admins
   send it again for a fresh 7 (`POST /api/ui/orgs/{org}/invitations/{id}/resend`, under the daily invitation limits),
   and `/staff` lists every open one for staff to revoke.
 
@@ -153,7 +156,10 @@ its admins "Set up your control plane", which opens `/<org>/start`: "Where shoul
   admin can choose hosted instead.
 
 `POST /api/ui/orgs/{org}/planes` (admins only, and only while the organization is in good standing: in its trial or
-paid up, else a 402) records the request in `planes` with state `requested`. The organization's page shows the
+paid up, else a 402) records the request in `planes` with state `requested`. A person's trial includes one plane:
+while an organization has no subscription, it can't ask for one when an organization its creator made, itself
+included, has one in its trial, counting planes deleted after they were sent (402, "Your trial includes one hosted
+plane, and … has it"). Paying lifts that for the organization. The organization's page shows the
 address with its state. One plane per organization for now.
 
 **The customer API** (sc-9504) offers the same with a personal token on the API host: `GET`/`POST

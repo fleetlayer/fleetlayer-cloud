@@ -481,3 +481,66 @@ async fn no_setup_code_without_the_provisioner(app: Application) -> laravel::Res
         .assert_status(503);
     Ok(())
 }
+
+/// sc-10757: a person's trial includes one hosted plane, whichever of their organizations asks for it; deleting it
+/// after it was sent doesn't give another; paying lifts the limit for that organization.
+#[laravel::test(app = onboarding)]
+async fn a_trial_includes_one_plane_per_person(app: Application) -> laravel::Result<()> {
+    let ada = user("Ada").await?;
+    let first = app::auth::orgs::create_org(&ada, "first", "First").await?;
+    let second = app::auth::orgs::create_org(&ada, "second", "Second").await?;
+    let ask = |org: &str, name: &str| {
+        app.post(format!("/api/ui/orgs/{org}/planes"))
+            .acting_as(&ada)
+            .header("sec-fetch-site", "same-origin")
+            .json(json!({ "name": name, "region": "eu" }))
+    };
+    ask(&first, "first-plane").await.assert_ok();
+    let refused = ask(&second, "second-plane").await;
+    refused.assert_status(402);
+    assert!(refused.text().contains("Your trial includes one hosted plane, and First has it."), "{}", refused.text());
+
+    // Sent to the provisioner, then deleted: the trial's plane is still spent, in this organization too
+    db::query!("UPDATE planes SET sent_at = now(), deleted_at = now() WHERE name = 'first-plane'").update().await?;
+    ask(&second, "second-plane").await.assert_status(402);
+    ask(&first, "first-again").await.assert_status(402);
+
+    // Someone else's trial is their own
+    let bob = user("Bob").await?;
+    let bobs = app::auth::orgs::create_org(&bob, "bobs", "Bobs").await?;
+    app.post(format!("/api/ui/orgs/{bobs}/planes"))
+        .acting_as(&bob)
+        .header("sec-fetch-site", "same-origin")
+        .json(json!({ "name": "bobs-plane", "region": "eu" }))
+        .await
+        .assert_ok();
+
+    // A subscription lifts it for that organization
+    db::query!(
+        "UPDATE organizations SET stripe_subscription_id = 'sub_1', subscription_status = 'trialing' WHERE slug = 'second'"
+    )
+    .update()
+    .await?;
+    ask(&second, "second-plane").await.assert_ok();
+    Ok(())
+}
+
+#[laravel::test(app = onboarding)]
+async fn two_trial_organizations_asking_at_once_get_one_plane(app: Application) -> laravel::Result<()> {
+    use std::future::IntoFuture as _;
+    let ada = user("Ada").await?;
+    let first = app::auth::orgs::create_org(&ada, "first", "First").await?;
+    let second = app::auth::orgs::create_org(&ada, "second", "Second").await?;
+    let ask = |org: &str, name: &str| {
+        app.post(format!("/api/ui/orgs/{org}/planes"))
+            .acting_as(&ada)
+            .header("sec-fetch-site", "same-origin")
+            .json(json!({ "name": name, "region": "eu" }))
+            .into_future()
+    };
+    let (a, b) = tokio::join!(ask(&first, "first-plane"), ask(&second, "second-plane"));
+    let mut statuses = [a.status().as_u16(), b.status().as_u16()].map(|s| if s < 300 { 200 } else { s });
+    statuses.sort_unstable();
+    assert_eq!(statuses, [200, 402], "{} / {}", a.text(), b.text());
+    Ok(())
+}

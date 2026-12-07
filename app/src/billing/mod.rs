@@ -12,6 +12,7 @@
 //! - **Stopping charges:** the billing owner (or an admin) cancels renewal with the account's login alone, even with
 //!   every device key lost (design §2); anything destructive needs a device signature (sc-9504).
 
+use laravel::db;
 use laravel::time::Timestamp;
 use serde_json::{Value, json};
 
@@ -140,6 +141,37 @@ pub fn standing(org: &Organization, now: Timestamp) -> Standing {
         _ if org.trial_ends_at > now => Standing::Trial,
         _ => Standing::Lapsed,
     }
+}
+
+/// The organization that has the trial's hosted plane, when organization `org_id` is in its trial and its creator's
+/// trial has one already: one plane per person's trial, not per organization (sc-10757). Any organization of theirs
+/// still in its trial counts, this one included, and so does a plane deleted after it was sent to the provisioner, so
+/// deleting and asking again gives nothing. A subscription lifts it for that organization.
+///
+/// Runs in the caller's transaction and locks the creator's row first, so requests for two of their organizations at
+/// once take turns, and the second sees the first's plane.
+///
+/// # Errors
+/// On a database error.
+pub async fn trial_plane_elsewhere(tx: &mut db::AnyTransaction<'_>, org_id: i64) -> laravel::Result<Option<String>> {
+    let creator: Option<i64> = db::query!(
+        tx,
+        "SELECT u.id FROM users u JOIN memberships c ON c.user_id = u.id \
+         WHERE c.organization_id = {org_id} AND c.source = 'created' LIMIT 1 FOR UPDATE OF u"
+    )
+    .scalar()
+    .await?;
+    let Some(creator) = creator else { return Ok(None) };
+    db::query!(
+        tx,
+        "SELECT o.name FROM planes p JOIN organizations o ON o.id = p.organization_id \
+         WHERE (p.deleted_at IS NULL OR p.sent_at IS NOT NULL) AND o.plan <> 'staff' \
+           AND NOT (o.stripe_subscription_id IS NOT NULL AND o.subscription_status IN ('active', 'trialing', 'past_due')) \
+           AND o.id IN (SELECT m.organization_id FROM memberships m WHERE m.source = 'created' AND m.user_id = {creator}) \
+         ORDER BY p.id LIMIT 1"
+    )
+    .scalar()
+    .await
 }
 
 fn iso(t: Timestamp) -> String {
