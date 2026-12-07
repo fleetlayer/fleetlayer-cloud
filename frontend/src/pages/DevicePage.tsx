@@ -17,7 +17,15 @@ export interface DeviceRequest {
 
 /** What a waiting sign-in shows before the buttons: the server's label and warning, where and when it was asked for,
  * the code, and the name it gave itself, plainly. */
-export function DeviceRequestDetails({ request, code }: { request: DeviceRequest; code: string }) {
+export function DeviceRequestDetails({
+  request,
+  code,
+  fromLink = false,
+}: {
+  request: DeviceRequest
+  code: string
+  fromLink?: boolean
+}) {
   return (
     <>
       <h2>{request.label}</h2>
@@ -37,6 +45,12 @@ export function DeviceRequestDetails({ request, code }: { request: DeviceRequest
           “{request.client}” <span className="muted">(whoever asked chose this name)</span>
         </dd>
       </dl>
+      {fromLink && (
+        <p>
+          <strong>This code came in a link.</strong> If someone sent you the link, deny it: only your own terminal opens
+          it.
+        </p>
+      )}
       <p className="muted">Approve only if the terminal in front of you shows the same code.</p>
     </>
   )
@@ -69,7 +83,7 @@ export function DevicePage() {
         </section>
       ) : pending.data ? (
         <section className="panel">
-          <DeviceRequestDetails request={pending.data} code={code} />
+          <DeviceRequestDetails request={pending.data} code={code} fromLink={fromLink !== '' && code === fromLink} />
           {decide.isError && <p className="field-error">{errorMessage(decide.error)}</p>}
           <div className="device-actions">
             <Button variant="ghost" disabled={decide.isPending} onClick={() => decide.mutate(false)}>

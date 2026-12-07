@@ -30,6 +30,14 @@ describe('a CLI sign-in waiting for approval', () => {
     expect(screen.getByText(/whoever asked chose this name/)).toBeTruthy()
   })
 
+  it('warns when the code came in a link, which someone else may have sent', () => {
+    render(<DeviceRequestDetails request={request} code="KQHT-WMRP" fromLink />)
+    expect(screen.getByText('This code came in a link.')).toBeTruthy()
+    cleanup()
+    render(<DeviceRequestDetails request={request} code="KQHT-WMRP" />)
+    expect(screen.queryByText('This code came in a link.')).toBeNull()
+  })
+
   it('says so when the address is unknown', () => {
     render(<DeviceRequestDetails request={{ ...request, requested_from: null }} code="KQHT-WMRP" />)
     expect(screen.getByText('an unknown address')).toBeTruthy()
