@@ -6,7 +6,7 @@
 //!   invitation admitted to the beta (`users.admitted_by`), whoever admitted them. One trial includes one hosted
 //!   plane, across every organization that shares it.
 //!
-//! Filled in from each organization's 'created' membership. The foreign keys are validated in the next migration.
+//! Filled in from each organization's 'created' membership, else (the trial only) from its billing owner. The foreign keys are validated in the next migration.
 
 use laravel::db::AnyTransaction;
 
@@ -26,4 +26,6 @@ ALTER TABLE organizations ADD CONSTRAINT organizations_trial_user_id_fkey
 UPDATE organizations o SET created_by = u.id, trial_user_id = COALESCE(u.admitted_by, u.id)
     FROM memberships m JOIN users u ON u.id = m.user_id
     WHERE m.organization_id = o.id AND m.source = 'created';
+UPDATE organizations o SET trial_user_id = COALESCE(u.admitted_by, u.id)
+    FROM users u WHERE o.trial_user_id IS NULL AND u.id = o.billing_owner_id;
 "#;

@@ -155,19 +155,20 @@ pub fn standing(org: &Organization, now: Timestamp) -> Standing {
 /// # Errors
 /// On a database error.
 pub async fn trial_plane_elsewhere(tx: &mut db::AnyTransaction<'_>, org_id: i64) -> laravel::Result<Option<String>> {
+    // An organization with no trial recorded (made outside the app) counts as its billing owner's, else its own
     let trial: Option<i64> = db::query!(
         tx,
-        "SELECT u.id FROM users u JOIN organizations o ON o.trial_user_id = u.id WHERE o.id = {org_id} FOR UPDATE OF u"
+        "SELECT u.id FROM users u JOIN organizations o ON u.id = COALESCE(o.trial_user_id, o.billing_owner_id) \
+         WHERE o.id = {org_id} FOR UPDATE OF u"
     )
     .scalar()
     .await?;
-    let Some(trial) = trial else { return Ok(None) };
     db::query!(
         tx,
         "SELECT o.name FROM planes p JOIN organizations o ON o.id = p.organization_id \
          WHERE (p.deleted_at IS NULL OR p.sent_at IS NOT NULL) AND o.plan <> 'staff' \
            AND NOT (o.stripe_subscription_id IS NOT NULL AND o.subscription_status IN ('active', 'trialing', 'past_due')) \
-           AND o.trial_user_id = {trial} \
+           AND (o.id = {org_id} OR COALESCE(o.trial_user_id, o.billing_owner_id) = {trial}) \
          ORDER BY p.id LIMIT 1"
     )
     .scalar()
