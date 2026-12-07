@@ -772,3 +772,19 @@ async fn a_subscription_for_a_deleted_organization_is_cancelled_and_refunded(app
 fn ours() -> serde_json::Value {
     json!({ "data": [ { "price": { "lookup_key": "fleetlayer_solo_monthly" } } ] })
 }
+
+/// A subscription its organization's delete ended carries a comment, so its late events refund nothing.
+#[laravel::test(app = stripe_and_key)]
+async fn a_subscription_ended_with_its_organization_is_not_refunded(app: Application) -> laravel::Result<()> {
+    let gone = org().await?;
+    db::query!("DELETE FROM organizations WHERE id = {gone}").delete().await?;
+    let stripe = client::fake().with(
+        "api.stripe.com/v1/subscriptions/sub_8*",
+        json!({ "id": "sub_8", "customer": "cus_1", "status": "canceled", "items": ours(),
+            "cancellation_details": { "comment": app::billing::orphans::DELETED_WITH_ORG },
+            "latest_invoice": { "id": "in_8", "amount_paid": 2000, "payment_intent": "pi_8" } }),
+    );
+    post(&app, subscription("deleted", gone, "sub_8", "canceled", "solo", 200)).await.assert_ok();
+    assert!(!stripe.sent().iter().any(|r| r.url().contains("/v1/refunds")), "nothing refunded");
+    Ok(())
+}

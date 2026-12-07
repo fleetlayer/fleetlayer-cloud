@@ -169,3 +169,15 @@ async fn claims_are_per_email_and_attempts_end_at_five(_app: Application) -> lar
     assert_eq!(state("in-flight").await?.as_deref(), Some("pending"));
     Ok(())
 }
+
+/// An invitation names the role as the app's banner does: the Read role is "a read-only member", never "a read".
+#[test]
+fn invitations_name_each_role() {
+    let about = notify::About { org_name: "Acme", org_slug: "acme", app_url: "https://app.fleetlayer.test" };
+    for (role, words) in [("admin", "as an admin."), ("member", "as a member."), ("read", "as a read-only member.")] {
+        let invited = notify::render(&Kind::Invited { inviter: "Ada".into(), role: role.into() }, &about);
+        assert!(invited.text.contains(words), "{role}: {}", invited.text);
+        let added = notify::render(&Kind::AddedToOrg { role: role.into() }, &about);
+        assert!(added.text.contains(&words.replace("as ", "You're now ").replace('.', " of Acme")), "{}", added.text);
+    }
+}

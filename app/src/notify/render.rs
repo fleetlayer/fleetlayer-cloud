@@ -73,6 +73,13 @@ pub enum Kind {
     AccountDeleted {
         purge_on: String,
     },
+    /// An admin, `by`, deleted organization `org`, which ended its `plan` subscription at once with no refund: a receipt
+    /// to whoever gets its billing emails. Can't be turned off.
+    SubscriptionEndedWithOrg {
+        org: String,
+        plan: String,
+        by: String,
+    },
     /// An admin, `by`, deleted organization `org` the person was a member of. Can't be turned off.
     OrgDeleted {
         org: String,
@@ -131,6 +138,7 @@ impl Kind {
             Self::IdentityLinked { .. } => "identity_linked",
             Self::BillingOwnerChanged { .. } => "billing_owner_changed",
             Self::OrgDeleted { .. } => "org_deleted",
+            Self::SubscriptionEndedWithOrg { .. } => "subscription_ended_with_org",
             Self::AccountDeleted { .. } => "account_deleted",
             Self::WaitlistConfirm { .. } => "waitlist_confirm",
             Self::BetaInvite { .. } => "beta_invite",
@@ -393,6 +401,19 @@ pub fn render(kind: &Kind, about: &About<'_>) -> Rendered {
             ],
             ("Email support".into(), "mailto:support@fleetlayer.ai".to_string()),
         ),
+        Kind::SubscriptionEndedWithOrg { org, plan, by } => (
+            format!("{org}'s {plan} subscription has ended"),
+            vec![
+                format!(
+                    "{by} deleted {org} from Fleetlayer, which ended its {plan} subscription at once. You won't be \
+                     charged again, and as our terms say, the rest of the period isn't refunded."
+                ),
+                "Past invoices stay available from Stripe's receipts. If you didn't expect this, email \
+                 support@fleetlayer.ai."
+                    .to_string(),
+            ],
+            ("Email support".into(), "mailto:support@fleetlayer.ai".to_string()),
+        ),
         Kind::OrgDeleted { org, by } => (
             format!("{org} was deleted from Fleetlayer"),
             vec![
@@ -463,25 +484,3 @@ fn article(role: &str) -> String {
 }
 
 pub use super::samples::samples;
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// An invitation names the role as the app's banner does: the Read role is "a read-only member", never "a read".
-    #[test]
-    fn invitations_name_each_role() {
-        let about = About { org_name: "Acme", org_slug: "acme", app_url: "https://app.fleetlayer.test" };
-        for (role, words) in [("admin", "as an admin."), ("member", "as a member."), ("read", "as a read-only member.")]
-        {
-            let invited = render(&Kind::Invited { inviter: "Ada".into(), role: role.into() }, &about);
-            assert!(invited.text.contains(words), "{role}: {}", invited.text);
-            let added = render(&Kind::AddedToOrg { role: role.into() }, &about);
-            assert!(
-                added.text.contains(&words.replace("as ", "You're now ").replace('.', " of Acme")),
-                "{}",
-                added.text
-            );
-        }
-    }
-}

@@ -39,7 +39,7 @@ pub async fn request(
     let pending = match method {
         Method::Get => client::get(url).query(form),
         Method::Post => client::post(url).form(form),
-        Method::Delete => client::delete(url),
+        Method::Delete => client::delete(url).query(form),
     };
     let mut pending = pending.basic_auth(key, "").accept_json();
     if let Some(k) = idempotency_key {

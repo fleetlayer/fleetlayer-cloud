@@ -108,10 +108,13 @@ Carried over from VisualCI and kept working, though only staff use them while th
   `FLEETLAYER_DEV_LOGIN` outside production.
 - Each person gets a personal organization; organizations have admins, members and read-only members, and
   invitations by email or GitHub login.
-- An admin deletes an organization (`app/src/auth/org_delete.rs`, slug typed to confirm) only when nothing outside the
-  app depends on it: no hosted plane ever sent to the provisioner, no live subscription, and not someone's own
-  organization (that goes with the account, sc-10770). The other members are emailed; its Stripe customer and
-  invoices stay in Stripe.
+- An admin deletes an organization (`app/src/auth/org_delete.rs`, slug typed to confirm) unless a hosted plane was
+  ever sent to the provisioner, or it's someone's own organization (that goes with the account, sc-10770). A live
+  subscription ends at once with no refund for the rest of the period, as the terms say (`billing::orphans::
+  end_with_org`, the one place to change if that rule does): the confirmation says so, its comment keeps the orphan
+  handler from refunding it, and whoever gets the billing emails has a receipt (`subscription_ended_with_org`). The
+  other members are emailed; its Stripe customer and invoices stay in Stripe. A person deleting their account must
+  delete a subscribed organization of their own on its page first.
 - A person deletes their own account (`app/src/auth/account_delete.rs`, address typed to confirm), except while
   they're the billing owner or only admin of an organization with others in it. They leave every organization;
   those only they belong to go with it, under the same rules as an admin's delete. The row is emptied at once (a new
@@ -245,7 +248,7 @@ periods are settings (`FLEETLAYER_RETAIN_*`).
 | Device codes (`device_logins`) | 1 day after they expire |
 | Beta and organization invitations nobody used | 7 days after they expire, with their emails |
 | The link in a sent `waitlist_confirm`, `beta_invite` or `sign_in_link` email | cleared after an hour |
-| Every other sent email's body and data (`welcome`, `invited`, `added_to_org`, `removed_from_org`, `device_sign_in`, `token_created`, `identity_linked`, `billing_owner_changed`, `new_signup`, the billing and plane notices, `org_deleted`, `account_deleted`) | cleared after 30 days; a failed one 30 days after staff dismiss it |
+| Every other sent email's body and data (`welcome`, `invited`, `added_to_org`, `removed_from_org`, `device_sign_in`, `token_created`, `identity_linked`, `billing_owner_changed`, `new_signup`, the billing and plane notices, `org_deleted`, `subscription_ended_with_org`, `account_deleted`) | cleared after 30 days; a failed one 30 days after staff dismiss it |
 | Outbox rows (kind, recipient, subject, time) | 1 year; a pending one stays until it's sent |
 | Staff actions (`admin_audit`) | 3 years, the security record. It also holds each account deletion, to apply again after a restore, so it must outlive the oldest backup |
 | Sign-in sessions | 30 days after their last request (they end after 120 idle minutes) |

@@ -5,8 +5,19 @@ import { useDeleteOrg } from '../api/hooks'
 import { Button } from './ui'
 
 /** The organization page's last section, for admins: delete it, once its slug is typed again; or why it can't go
- * (someone's own organization, a live subscription, a hosted plane that ran). */
-export function DeleteOrg({ org, name, blocked }: { org: string; name: string; blocked: string | null }) {
+ * (someone's own organization, a hosted plane that ran). A live subscription (`plan`) ends with it, at once and with
+ * no refund, which it says plainly. */
+export function DeleteOrg({
+  org,
+  name,
+  blocked,
+  plan = null,
+}: {
+  org: string
+  name: string
+  blocked: string | null
+  plan?: string | null
+}) {
   const remove = useDeleteOrg(org)
   const navigate = useNavigate()
   const [typed, setTyped] = useState('')
@@ -22,6 +33,12 @@ export function DeleteOrg({ org, name, blocked }: { org: string; name: string; b
           <p className="muted">
             Its members lose access and hear about it, and its pending invitations stop working. This can’t be undone.
           </p>
+          {plan && (
+            <p className="notice" role="note">
+              Its {plan} subscription ends at once, with no refund for the rest of the current period. Whoever gets its
+              billing emails is sent a receipt.
+            </p>
+          )}
           <form
             className="input-row wrap"
             onSubmit={(e) => {
