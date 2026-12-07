@@ -219,3 +219,37 @@ async fn staff_hand_the_billing_on_audited_and_the_old_owner_hears(app: Applicat
     assert_eq!(audits, Some(1));
     Ok(())
 }
+
+/// sc-10824: handing the billing to someone at the moment they leave never leaves it naming a non-member. Both lock
+/// the organization's row, so one goes first: the leave is refused, or the hand-over is.
+#[laravel::test]
+async fn a_hand_over_racing_its_new_owner_leaving_never_names_a_non_member(app: Application) -> laravel::Result<()> {
+    let grace = person("Grace", "grace@example.com").await?;
+    let ada = person("Ada", "ada@example.com").await?;
+    app.post("/api/ui/orgs")
+        .acting_as(&grace)
+        .header("sec-fetch-site", "same-origin")
+        .json(json!({ "slug": "acme", "name": "Acme" }))
+        .await
+        .assert_ok();
+    let acme: i64 = db::query!("SELECT id FROM organizations WHERE slug = 'acme'").scalar().await?.unwrap();
+    let grace_id = grace.id;
+    for _ in 0..10 {
+        db::query!("UPDATE organizations SET billing_owner_id = {grace_id} WHERE id = {acme}").update().await?;
+        let ada_id = ada.id;
+        db::query!("DELETE FROM memberships WHERE organization_id = {acme} AND user_id = {ada_id}").delete().await?;
+        join(acme, &ada, "member").await?;
+        let leave =
+            app.post("/api/ui/orgs/acme/leave").acting_as(&ada).header("sec-fetch-site", "same-origin").json(json!({}));
+        let (handed, left) = tokio::join!(hand_to(&app, &grace, &ada).into_future(), leave.into_future());
+        let named_a_member: Option<bool> = db::query!(
+            "SELECT o.billing_owner_id IS NULL OR EXISTS (SELECT 1 FROM memberships m \
+               WHERE m.organization_id = o.id AND m.user_id = o.billing_owner_id) FROM organizations o WHERE o.id = {acme}"
+        )
+        .scalar()
+        .await?;
+        assert_eq!(named_a_member, Some(true), "hand-over {}, leave {}", handed.status(), left.status());
+        assert!(handed.status() == 200 || left.status() == 200, "one of them goes through");
+    }
+    Ok(())
+}
