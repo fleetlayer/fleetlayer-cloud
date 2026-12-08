@@ -1,12 +1,12 @@
 /* From VisualCI (Apache-2.0), changed: Fleetlayer's cobalt accent (fleetlayer.ai's tokens, as app/src/waitlist.rs
  * uses them), and no landing page, docs, review screens, comments or gallery.
- * Hallmark · genre: modern-minimal · theme: Cobalt (adapted: Geist + Geist Mono) · tone: technical, calm
+ * Hallmark · genre: modern-minimal · theme: Cobalt (adapted: Inter + JetBrains Mono, fleetlayer.ai's) · tone: technical, calm
  */
 
 /* ---------- Tokens ---------- */
 :root {
-  --font-sans: 'Geist Variable', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
-  --font-mono: 'Geist Mono Variable', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --font-sans: 'Inter Variable', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --font-mono: 'JetBrains Mono Variable', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 
   --text-2xs: 0.6875rem;
   --text-xs: 0.75rem;
