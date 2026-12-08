@@ -15,3 +15,8 @@ jobs, tests and CI.
 
 The Apache License 2.0 that VisualCI's code came under is in LICENSES/Apache-2.0.txt. The envschema and
 envschema-derive crates (crates/) remain under the Apache License 2.0.
+
+Earlier commits: this repository was private until 8 December 2026, and its earlier commits were never distributed
+under any licence. The LICENSE file in commits before 2e67ff5f (the Apache License 2.0, as inherited from VisualCI)
+covers only the VisualCI code those commits carry. Everything else in this repository's history, at every commit, is
+published under the GNU Affero General Public License, version 3 only.
