@@ -5,57 +5,41 @@ use laravel::queue::{Queueable, job};
 use laravel::schedule::{self, Schedule};
 
 use super::postmark;
-use super::render::{About, Kind, Preference, render};
+use super::render::{About, Kind, render};
 use crate::config::Postmark;
 
 /// Who gets an email.
 #[derive(Clone, Debug)]
 pub enum To {
-    /// The organization's billing email, or else its billing owner (their preferences apply), or else its admins.
+    /// The organization's billing email, or else its billing owner, or else its admins.
     Billing(i64),
     /// One person, by user ID.
     User(i64),
-    /// The organization's admins (each one's preferences apply).
+    /// The organization's admins.
     Admins(i64),
     /// An address with no account behind it yet (an invitation).
     Address(String),
 }
 
-/// The organization's admins who haven't turned this email off, with their user IDs.
-async fn admins(org_id: i64, preference: Option<Preference>) -> laravel::Result<Vec<(String, Option<i64>)>> {
-    let rows = match preference {
-        Some(Preference::Receipts) => {
-            db::query!(
-                "SELECT u.id, u.email FROM memberships m JOIN users u ON u.id = m.user_id \
-                 WHERE m.organization_id = {org_id} AND m.role = 'admin' AND u.email_receipts ORDER BY u.id"
-            )
-            .select()
-            .await?
-        }
-        None => {
-            db::query!(
-                "SELECT u.id, u.email FROM memberships m JOIN users u ON u.id = m.user_id \
-                 WHERE m.organization_id = {org_id} AND m.role = 'admin' ORDER BY u.id"
-            )
-            .select()
-            .await?
-        }
-    };
+/// The organization's admins, with their user IDs.
+async fn admins(org_id: i64) -> laravel::Result<Vec<(String, Option<i64>)>> {
+    let rows = db::query!(
+        "SELECT u.id, u.email FROM memberships m JOIN users u ON u.id = m.user_id \
+         WHERE m.organization_id = {org_id} AND m.role = 'admin' ORDER BY u.id"
+    )
+    .select()
+    .await?;
     rows.iter().map(|r| Ok((r.try_get::<String>("email")?, Some(r.try_get::<i64>("id")?)))).collect()
 }
 
-/// One person's address, unless they turned this email off.
-async fn person(user_id: i64, preference: Option<Preference>) -> laravel::Result<Vec<(String, Option<i64>)>> {
-    let receipts = preference == Some(Preference::Receipts);
-    let email: Option<String> =
-        db::query!("SELECT email FROM users WHERE id = {user_id} AND (NOT {receipts} OR email_receipts)")
-            .scalar()
-            .await?;
+/// One person's address.
+async fn person(user_id: i64) -> laravel::Result<Vec<(String, Option<i64>)>> {
+    let email: Option<String> = db::query!("SELECT email FROM users WHERE id = {user_id}").scalar().await?;
     Ok(email.map(|e| vec![(e, Some(user_id))]).unwrap_or_default())
 }
 
 /// Record an email in the outbox, once per `dedupe_key` and recipient, and queue its delivery. It's rendered when it's
-/// sent. Returns how many were queued: 0 when it was already queued, or everyone it would go to turned it off.
+/// sent. Returns how many were queued: 0 when it was already queued, or there's nobody to send it to.
 ///
 /// # Errors
 /// On a database error.
@@ -65,11 +49,7 @@ pub async fn queue(kind: &Kind, to: To, org_id: Option<i64>, dedupe_key: &str) -
         To::User(_) | To::Address(_) => org_id,
     };
     let recipients: Vec<(String, Option<i64>)> = match to {
-        To::User(id) => db::query!("SELECT email FROM users WHERE id = {id}")
-            .scalar::<String>()
-            .await?
-            .map(|e| vec![(e, Some(id))])
-            .unwrap_or_default(),
+        To::User(id) => person(id).await?,
         To::Billing(o) => {
             let billing: Option<String> = db::query!("SELECT billing_email FROM organizations WHERE id = {o}")
                 .scalar::<Option<String>>()
@@ -79,12 +59,12 @@ pub async fn queue(kind: &Kind, to: To, org_id: Option<i64>, dedupe_key: &str) -
             match billing {
                 Some(e) => vec![(e.trim().to_string(), None)],
                 None => match crate::auth::billing_owner::of(o).await? {
-                    Some(owner) => person(owner, kind.preference()).await?,
-                    None => admins(o, kind.preference()).await?,
+                    Some(owner) => person(owner).await?,
+                    None => admins(o).await?,
                 },
             }
         }
-        To::Admins(o) => admins(o, kind.preference()).await?,
+        To::Admins(o) => admins(o).await?,
         To::Address(a) => vec![(a, None)],
     };
     let data = serde_json::to_value(kind).map_err(|e| laravel::Error::msg(e.to_string()))?;

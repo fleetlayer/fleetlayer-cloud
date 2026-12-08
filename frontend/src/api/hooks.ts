@@ -6,7 +6,6 @@ import type {
   EmailPreview,
   FailedEmail,
   Invitation,
-  Notifications,
   Token,
   Member,
   Role,
@@ -276,15 +275,6 @@ export function useResolveEmail() {
     mutationFn: (v: { id: number; action: 'retry' | 'dismiss' }) =>
       post(`/api/ui/staff/emails/${v.id}/resolve`, { action: v.action }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['staff', 'emails'] }),
-  })
-}
-
-/** Turn receipt emails (plan changes) on or off for yourself. */
-export function useUpdateNotifications() {
-  const qc = useQueryClient()
-  return useMutation({
-    mutationFn: (n: Partial<Notifications>) => patch<Notifications>('/api/ui/me/notifications', n),
-    onSuccess: () => qc.invalidateQueries({ queryKey: keys.me }),
   })
 }
 

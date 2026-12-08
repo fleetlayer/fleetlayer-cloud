@@ -111,7 +111,6 @@ export type Me = {
   heard_about_pending?: boolean
   heard_about_options?: HeardAboutOption[]
   /** Emails this person can turn off. */
-  notifications: Notifications
   /** What stops this person deleting their account, one line each; empty when nothing does. */
   delete_blocked?: string[]
   /** The terms to accept before using the app; null when none are set. */
@@ -140,7 +139,6 @@ type PendingInvitation = {
 }
 
 /** Emails people can turn off; security emails and billing problems always go. */
-export type Notifications = { receipts: boolean }
 
 /** One email template rendered with sample data (staff preview). */
 /** A failed email nobody has retried or dismissed: /status pages until it's resolved. */
@@ -160,7 +158,6 @@ export type EmailPreview = {
   subject: string
   text: string
   html: string
-  can_turn_off: boolean
 }
 
 export type HeardAboutOption = { key: string; label: string; short_label: string; detail_label: string | null }

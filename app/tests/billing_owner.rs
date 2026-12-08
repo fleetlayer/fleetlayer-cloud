@@ -126,33 +126,15 @@ async fn billing_emails_go_to_the_billing_owner(app: Application) -> laravel::Re
     };
 
     // Nobody named: the first admin
-    notify::queue(
-        &Kind::PlanChanged { from: "No plan".into(), to: "Fleetlayer Cloud".into() },
-        To::Billing(acme),
-        None,
-        "a",
-    )
-    .await?;
+    notify::queue(&Kind::TrialEnded, To::Billing(acme), None, "a").await?;
     assert_eq!(recipients("a").await?, vec!["grace@example.com"]);
     let ada_id = ada.id;
     db::query!("UPDATE organizations SET billing_owner_id = {ada_id} WHERE id = {acme}").update().await?;
-    notify::queue(
-        &Kind::PlanChanged { from: "No plan".into(), to: "Fleetlayer Cloud".into() },
-        To::Billing(acme),
-        None,
-        "b",
-    )
-    .await?;
+    notify::queue(&Kind::TrialEnded, To::Billing(acme), None, "b").await?;
     assert_eq!(recipients("b").await?, vec!["ada@example.com"]);
     // A billing email still wins
     db::query!("UPDATE organizations SET billing_email = 'ap@example.com' WHERE id = {acme}").update().await?;
-    notify::queue(
-        &Kind::PlanChanged { from: "No plan".into(), to: "Fleetlayer Cloud".into() },
-        To::Billing(acme),
-        None,
-        "c",
-    )
-    .await?;
+    notify::queue(&Kind::TrialEnded, To::Billing(acme), None, "c").await?;
     assert_eq!(recipients("c").await?, vec!["ap@example.com"]);
     Ok(())
 }

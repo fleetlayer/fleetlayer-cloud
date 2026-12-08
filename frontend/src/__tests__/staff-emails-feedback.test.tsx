@@ -14,12 +14,11 @@ const { StaffEmailsPage } = await import('../pages/StaffEmailsPage')
 const { StaffFeedbackPage } = await import('../pages/StaffFeedbackPage')
 
 const preview = {
-  label: 'Plan changed',
-  kind: 'plan_changed',
-  subject: 'Acme is now on the Fleetlayer Cloud plan',
-  text: 'Acme moved from No plan to the Fleetlayer Cloud plan.',
-  html: '<p>Acme moved</p>',
-  can_turn_off: true,
+  label: 'Subscription ended',
+  kind: 'subscription_ended',
+  subject: "Acme's Fleetlayer subscription has ended",
+  text: "Acme's subscription has ended, so it has no plan now and nothing more is charged.",
+  html: '<p>Acme’s subscription has ended</p>',
 }
 const failed = {
   id: 3,

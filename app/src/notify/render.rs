@@ -5,10 +5,6 @@
 /// Every email Fleetlayer sends to customers, with what it says.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub enum Kind {
-    PlanChanged {
-        from: String,
-        to: String,
-    },
     /// The subscription ended (cancelled, or Stripe ended it): the organization has no plan. A billing problem: it
     /// can't be turned off.
     SubscriptionEnded,
@@ -129,7 +125,6 @@ impl Kind {
     #[must_use]
     pub const fn name(&self) -> &'static str {
         match self {
-            Self::PlanChanged { .. } => "plan_changed",
             Self::SubscriptionEnded => "subscription_ended",
             Self::PaymentStopped => "payment_stopped",
             Self::TrialEnding { .. } => "trial_ending",
@@ -165,20 +160,6 @@ impl Kind {
             _ => None,
         }
     }
-
-    /// Which preference can turn it off, if any.
-    #[must_use]
-    pub const fn preference(&self) -> Option<Preference> {
-        match self {
-            Self::PlanChanged { .. } => Some(Preference::Receipts),
-            _ => None,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Preference {
-    Receipts,
 }
 
 /// An email ready to send.
@@ -263,11 +244,6 @@ pub fn render(kind: &Kind, about: &About<'_>) -> Rendered {
     let org = about.org_name;
     let billing = format!("{}/{}/billing", about.app_url, about.org_slug);
     let (subject, paragraphs, button): (String, Vec<String>, (String, String)) = match kind {
-        Kind::PlanChanged { from, to } => (
-            format!("{org} is now on the {to} plan"),
-            vec![format!("{org} moved from the {from} plan to the {to} plan. The change applies now.")],
-            ("Open billing".into(), billing),
-        ),
         Kind::SubscriptionEnded => (
             format!("{org}'s Fleetlayer subscription has ended"),
             vec![

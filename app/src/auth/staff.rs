@@ -60,10 +60,7 @@ pub async fn emails(
         .into_iter()
         .map(|(label, kind)| {
             let r = render(&kind, &about);
-            json!({
-                "label": label, "kind": kind.name(), "subject": r.subject, "text": r.text, "html": r.html,
-                "can_turn_off": kind.preference().is_some(),
-            })
+            json!({ "label": label, "kind": kind.name(), "subject": r.subject, "text": r.text, "html": r.html })
         })
         .collect();
     let rows = db::query!(

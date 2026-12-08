@@ -32,14 +32,12 @@ test.describe('the billing emails, as staff review them', () => {
     },
   ]
 
-  test('each says what happened and what to do, and none can be turned off', async ({ page }) => {
+  test('each says what happened and what to do', async ({ page }) => {
     await page.goto('/staff/emails')
     for (const e of emails) {
       const preview = page.locator('section.email-preview').filter({ has: page.getByText(e.label, { exact: true }) })
       await expect(preview).toHaveCount(1)
       await expect(preview.getByText(`Subject: ${e.subject}`)).toBeVisible()
-      // Billing problems reach the billing contact whatever their email choices
-      await expect(preview.getByText('can be turned off')).toHaveCount(0)
       await expect(preview.frameLocator('iframe').getByRole('link', { name: /billing|plan/i })).toBeVisible()
       await shotOf(preview, e.name)
     }
@@ -59,7 +57,6 @@ test.describe('the billing emails, as staff review them', () => {
     ]) {
       const preview = page.locator('section.email-preview').filter({ has: page.getByText(e.label, { exact: true }) })
       await expect(preview.getByText(`Subject: ${e.subject}`)).toBeVisible()
-      await expect(preview.getByText('can be turned off')).toHaveCount(0)
       await expect(preview.frameLocator('iframe').getByText(e.text).first()).toBeVisible()
       await shotOf(preview, e.name)
     }
@@ -70,7 +67,6 @@ test.describe('the billing emails, as staff review them', () => {
     await page.goto('/staff/emails')
     const preview = page.locator('section.email-preview').filter({ has: page.getByText('Sign-in added', { exact: true }) })
     await expect(preview.getByText('Subject: GitHub sign-in added to your Fleetlayer account')).toBeVisible()
-    await expect(preview.getByText('can be turned off')).toHaveCount(0)
     await expect(preview.frameLocator('iframe').getByText(/support@fleetlayer\.ai/)).toBeVisible()
     await shotOf(preview, 'email-identity-linked')
   })

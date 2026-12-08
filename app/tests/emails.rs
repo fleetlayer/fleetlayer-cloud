@@ -95,19 +95,15 @@ fn postmark() -> Application {
 }
 
 #[laravel::test(app = postmark)]
-async fn the_outbox_queues_once_respects_choices_and_sends(_app: Application) -> laravel::Result<()> {
-    let (org, _ada, bea) = org_with_admins().await?;
-    let bea_id = bea.id;
-    db::query!("UPDATE users SET email_receipts = false WHERE id = {bea_id}").update().await?;
-    let changed = Kind::PlanChanged { from: "No plan".into(), to: "Fleetlayer Cloud".into() };
+async fn the_outbox_queues_once_and_sends(_app: Application) -> laravel::Result<()> {
+    let (org, _ada, _bea) = org_with_admins().await?;
     let postmark = client::fake().with("api.postmarkapp.com/*", json!({ "MessageID": "x" }));
-    // Only Ada: Bea turned receipt emails off. The delivery job runs at once in tests (sync queue).
-    assert_eq!(notify::queue(&changed, To::Admins(org), None, "plan_changed:1").await?, 1);
-    assert_eq!(notify::queue(&changed, To::Admins(org), None, "plan_changed:1").await?, 0, "once per key");
-    postmark.assert_sent_count(1);
-    let sent: Option<String> =
-        db::query!("SELECT state FROM emails WHERE recipient = 'ada@example.com'").scalar().await?;
-    assert_eq!(sent.as_deref(), Some("sent"));
+    // Both admins. The delivery job runs at once in tests (sync queue).
+    assert_eq!(notify::queue(&Kind::TrialEnded, To::Admins(org), None, "trial_ended:1").await?, 2);
+    assert_eq!(notify::queue(&Kind::TrialEnded, To::Admins(org), None, "trial_ended:1").await?, 0, "once per key");
+    postmark.assert_sent_count(2);
+    let sent: Option<i64> = db::query!("SELECT count(*) FROM emails WHERE state = 'sent'").scalar().await?;
+    assert_eq!(sent, Some(2));
     Ok(())
 }
 

@@ -73,7 +73,6 @@ export function me(over: Partial<Me> = {}): Me {
         },
       },
     ],
-    notifications: { receipts: true },
     ...over,
   }
 }

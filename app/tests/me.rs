@@ -29,7 +29,7 @@ async fn org_with(user: &User, slug: &str, role: &str) -> laravel::Result<i64> {
 }
 
 #[laravel::test]
-async fn me_shows_their_organizations_and_email_choices(app: Application) -> laravel::Result<()> {
+async fn me_shows_their_organizations(app: Application) -> laravel::Result<()> {
     let ada = person("Ada", "ada@example.com").await?;
     org_with(&ada, "acme", "admin").await?;
     app.get("/api/ui/me")
@@ -41,19 +41,10 @@ async fn me_shows_their_organizations_and_email_choices(app: Application) -> lar
         .assert_json_path("organizations.0.role", "admin")
         .assert_json_path("organizations.0.billing.standing", "trial")
         .assert_json_path("organizations.0.billing.plan", json!(null))
-        .assert_json_path("notifications.receipts", true)
         .assert_json_path("heard_about_options.1.key", "ai_assistant")
         .assert_json_path("forges", json!([]));
     // Signed out, the React app (asking for JSON) gets a 401; a page would go to /login
     app.get("/api/ui/me").header("accept", "application/json").await.assert_status(401);
-
-    app.patch("/api/ui/me/notifications")
-        .acting_as(&ada)
-        .header("sec-fetch-site", "same-origin")
-        .json(json!({ "receipts": false }))
-        .await
-        .assert_ok()
-        .assert_json_path("receipts", false);
     Ok(())
 }
 
