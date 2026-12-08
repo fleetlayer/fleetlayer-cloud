@@ -5,7 +5,7 @@ How we handle a security, privacy or service incident in Fleetlayer Cloud: the a
 plan. DocSpring's Notion pages "Incident response and alerting" and "Privacy Request and Breach Runbook" give the
 DocSpring side. If this page and the policy disagree, the policy wins and this page gets fixed.
 
-Status: a draft for Nathan's approval (sc-9532). The parts marked *not built* describe what the beta needs.
+Status: approved by Nathan on 8 Dec 2026 (sc-9532). The parts marked *not built* describe what the beta needs.
 
 ## What counts as an incident
 
@@ -39,7 +39,8 @@ Treat any of these as one, and if in doubt, record it:
 ## Who leads
 
 - Nathan (CEO, privacy officer) leads. He decides whether a personal data breach has happened and who is told.
-- The backup when he can't be reached is to be decided (sc-9532, decision 12).
+- The backup when he can't be reached is David, as for DocSpring, once he agrees to cover Fleetlayer (sc-9532,
+  decision 12; asked 8 Dec 2026). Until he does, notices wait for Nathan.
 - The session that owns fleetlayer-cloud is the on-call agent. It records and contains; it never tells a customer or
   an authority anything on its own.
 - Reports from outside arrive at the security address (sc-10774). Until that exists, at hello@fleetlayer.ai.
