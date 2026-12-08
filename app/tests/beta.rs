@@ -159,6 +159,8 @@ async fn the_invitations_link_admits_whoever_follows_it_once(app: Application) -
     // A different GitHub address than the invited one: the link is what admits
     let page = app.get(&join).await;
     page.assert_ok().assert_see("Welcome to the hosted Fleetlayer beta").assert_see("ada@work.example");
+    // Someone who came by their invitation isn't asked whether they have one
+    page.assert_dont_see("No invitation?");
     let _github = github("ada@home.example");
     let _social = social::fake().with(
         Provider::GITHUB,

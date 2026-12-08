@@ -47,7 +47,7 @@ const HONEYPOT: &str = "website";
 pub fn routes(route: &mut Router) {
     route.get("/waitlist", page);
     route.post("/waitlist", join).middleware(limit_joins);
-    route.get("/waitlist/sent", sent);
+    route.get("/waitlist/sent", crate::waitlist_pages::sent);
     route.get("/waitlist/confirm", confirm_page);
     route.post("/waitlist/confirm", confirm);
     route.get("/waitlist/leave", leave_page);
@@ -226,6 +226,7 @@ pub async fn join(
         }
     };
     record(&join, hosts.app_url()).await?;
+    session.flash(crate::waitlist_pages::SENT_TO, &join.email);
     Ok(laravel::http::Response::new(Redirect::to("/waitlist/sent")))
 }
 
@@ -317,16 +318,6 @@ pub async fn from_sign_in(id: &Identity, session: &Session) -> laravel::Result<l
     ))
 }
 
-/// `GET /waitlist/sent`.
-pub async fn sent() -> laravel::http::Response {
-    html_page(
-        "Check your inbox",
-        "<h1>Check your inbox</h1><p>We've sent you a link to confirm your address. It can take a minute to arrive, and \
-         it might land in spam.</p><p class=\"muted\">Nothing there? Your address may already be on the list, or the \
-         confirmation was sent a moment ago.</p>",
-    )
-}
-
 #[laravel::query]
 pub struct TokenQuery {
     t: Option<String>,
@@ -378,7 +369,7 @@ fn button_page(session: &Session, title: &str, intro: &str, action: &str, token:
 pub async fn confirm_page(session: Session, Query(q): Query<TokenQuery>) -> laravel::Result<laravel::http::Response> {
     let Some((_, email, confirmed)) = by_token(q.t.as_deref()).await? else { return Ok(gone()) };
     if confirmed {
-        return Ok(confirmed_page(&email));
+        return crate::waitlist_pages::confirmed(&email).await;
     }
     Ok(button_page(
         &session,
@@ -390,24 +381,13 @@ pub async fn confirm_page(session: Session, Query(q): Query<TokenQuery>) -> lara
     ))
 }
 
-fn confirmed_page(email: &str) -> laravel::http::Response {
-    html_page(
-        "You're on the waitlist",
-        &format!(
-            "<h1>You're on the waitlist</h1><p>Thanks: {} is confirmed. We'll email you when hosted Fleetlayer opens.</p>\
-             <p class=\"muted\">The email we sent has a link to leave the waitlist whenever you like.</p>",
-            escape(email)
-        ),
-    )
-}
-
 /// `POST /waitlist/confirm`.
 pub async fn confirm(Valid(p): Valid<TokenInput>) -> laravel::Result<laravel::http::Response> {
     let Some((id, email, _)) = by_token(p.t.as_deref()).await? else { return Ok(gone()) };
     db::query!("UPDATE waitlist SET confirmed_at = COALESCE(confirmed_at, now()), updated_at = now() WHERE id = {id}")
         .update()
         .await?;
-    Ok(confirmed_page(&email))
+    crate::waitlist_pages::confirmed(&email).await
 }
 
 /// `GET /waitlist/leave?t=…`: the button that leaves.

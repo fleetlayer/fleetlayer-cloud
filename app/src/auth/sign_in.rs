@@ -110,17 +110,18 @@ pub async fn login_page(
     if let Some(to) = q.return_to.as_deref().and_then(safe_return) {
         session.put(RETURN_TO, to);
     }
-    sign_in_page(&session, &social, "Sign in", "Sign in to Fleetlayer, or have a link emailed to you.", None)
+    sign_in_page(&session, &social, "Sign in", "Sign in to Fleetlayer, or have a link emailed to you.", None, false)
 }
 
 /// The sign-in page: a button for each provider that's set up, and the form that emails a link. `intro` is HTML;
-/// `email` fills in the form.
+/// `email` fills in the form. Someone who came through their invitation (`invited`) isn't pointed at the waitlist.
 pub(crate) fn sign_in_page(
     session: &Session,
     social: &Social,
     title: &str,
     intro: &str,
     email: Option<&str>,
+    invited: bool,
 ) -> laravel::http::Response {
     use crate::waitlist::escape;
     let buttons: String = forges(social)
@@ -140,11 +141,17 @@ pub(crate) fn sign_in_page(
              value=\"{email}\">\
            <button type=\"submit\" class=\"btn btn-quiet\">Email me a sign-in link</button>\
          </form>\
-         <p class=\"muted\">Hosted Fleetlayer is invite-only for now. No invitation? <a href=\"/\">Join the waitlist</a>.</p>",
+         {waitlist}",
         title = escape(title),
         csrf = escape(&session.token()),
         return_to = escape(return_to.as_deref().unwrap_or_default()),
         email = escape(email.unwrap_or_default()),
+        waitlist = if invited {
+            ""
+        } else {
+            "<p class=\"muted\">Hosted Fleetlayer is invite-only for now. No invitation? <a href=\"/\">Join the \
+             waitlist</a>.</p>"
+        },
     );
     crate::waitlist::html_page(title, &body)
 }
