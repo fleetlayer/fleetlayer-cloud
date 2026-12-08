@@ -25,8 +25,8 @@ test.beforeAll(async ({ browser }) => {
 })
 
 const panel = () => page.locator('.usage-panel')
-/** The renewal date under the plan's name, counted from today. */
-const renewal = () => [panel().locator('.muted').nth(1)]
+/** The renewal date under the plan's name, and the beta discount's end, both counted from today. */
+const renewal = () => [panel().locator('.muted').nth(1), page.locator('.plans .hint').filter({ hasText: /off until/ })]
 const subscribeButton = () => page.locator('.plans').getByRole('button', { name: 'Subscribe' })
 
 async function billing() {

@@ -29,7 +29,7 @@ fn in_the_beta() -> Application {
 /// Every other Stripe call (the catalog, the coupon) answers with this.
 fn anything() -> serde_json::Value {
     json!({ "id": "price_x", "url": "https://x.test", "data": [],
-            "percent_off": 50.0, "duration": "repeating", "duration_in_months": 12 })
+            "percent_off": 50.0, "duration": "repeating", "duration_in_months": 12, "valid": true, "applies_to": { "products": ["fleetlayer_cloud"] } })
 }
 
 async fn org(slug: &str, plan: &str, subscription: Option<&str>) -> laravel::Result<i64> {
@@ -84,7 +84,8 @@ async fn the_seats_follow_the_members(_app: Application) -> laravel::Result<()> 
             && body(r).contains("items%5B0%5D%5Bid%5D=si_plan")
             && body(r).contains("items%5B0%5D%5Bprice%5D=")
             && body(r).contains("items%5B0%5D%5Bquantity%5D=2")
-            && body(r).contains("proration_behavior=always_invoice")
+            // Prorated onto the next invoice: nothing is charged when the members change (sc-11453)
+            && body(r).contains("proration_behavior=create_prorations")
             && !body(r).contains("payment_behavior")
     });
     assert_eq!(seats(acme).await?, Some(2));
@@ -95,12 +96,25 @@ async fn the_seats_follow_the_members(_app: Application) -> laravel::Result<()> 
     app::billing::seats::run(KEY).await?;
     assert_eq!(stripe.sent().len(), before);
 
-    // Someone leaves: one seat fewer, credited
+    // Someone leaves from a subscription that won't renew: there's no next invoice, so it's credited at once
+    db::query!("UPDATE organizations SET cancel_at_period_end = true WHERE id = {acme}").update().await?;
     let reader_id = reader.id;
     db::query!("DELETE FROM memberships WHERE organization_id = {acme} AND user_id = {reader_id}").delete().await?;
     app::billing::seats::run(KEY).await?;
-    stripe.assert_sent(|r| posted(r) && body(r).contains("items%5B0%5D%5Bquantity%5D=1"));
+    stripe.assert_sent(|r| {
+        posted(r)
+            && body(r).contains("items%5B0%5D%5Bquantity%5D=1")
+            && body(r).contains("proration_behavior=always_invoice")
+    });
     assert_eq!(seats(acme).await?, Some(1));
+
+    // DocSpring's staff, joining to help, aren't paid for
+    let helper = user_in(acme, "helper@docspring.test", "member").await?;
+    let helper_id = helper.id;
+    db::query!("UPDATE users SET staff = true WHERE id = {helper_id}").update().await?;
+    let before = stripe.sent().len();
+    app::billing::seats::run(KEY).await?;
+    assert_eq!(stripe.sent().len(), before, "the seats still match");
     Ok(())
 }
 

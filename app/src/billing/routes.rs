@@ -89,8 +89,14 @@ fn key(stripe: &Stripe) -> laravel::Result<&str> {
         .ok_or_else(|| laravel::abort_with(400, "payments aren't set up yet"))
 }
 
-fn app_url(app: &HostUrls) -> String {
-    app.app_url().to_string()
+/// Stripe's key and the organization the user bills, once the plan can be sold.
+async fn sellable<'a>(user: &User, org: &str, stripe: &'a Stripe) -> laravel::Result<(&'a str, BillingOrg)> {
+    let key = key(stripe)?;
+    let org = billing_org(user, org).await?;
+    if !stripe.can_sell() {
+        return Err(laravel::abort_with(400, "the plan's price isn't set yet"));
+    }
+    Ok((key, org))
 }
 
 /// `GET /api/ui/billing/plans` (signed in: prices show only in the app): the plan, priced per person a month, the
@@ -129,11 +135,7 @@ pub async fn checkout(
     stripe: laravel::config::Section<Stripe>,
     app: laravel::config::Section<HostUrls>,
 ) -> laravel::Result<Json<Value>> {
-    let key = key(&stripe)?;
-    let org = billing_org(&user, &org).await?;
-    if !stripe.can_sell() {
-        return Err(laravel::abort_with(400, "the plan's price isn't set yet"));
-    }
+    let (key, org) = sellable(&user, &org, &stripe).await?;
     let plan = PLANS[0];
     if org.plan == STAFF.id {
         return Err(laravel::abort_with(400, "this organization is on the Staff plan"));
@@ -144,7 +146,7 @@ pub async fn checkout(
     let catalog = catalog(key).await?;
     let price = catalog.price(plan.id).ok_or_else(|| laravel::Error::msg("no price for the plan"))?.to_string();
     let customer = ensure_customer(key, org.id, &user.email).await?;
-    let base = format!("{}/{}/billing", app_url(&app), org.slug);
+    let base = format!("{}/{}/billing", app.app_url(), org.slug);
     let mut form = vec![
         ("mode", "subscription".to_string()),
         ("customer", customer),
@@ -177,6 +179,10 @@ async fn set_cancel(user: &User, org: &str, stripe: &Stripe, cancel: bool) -> la
     let Some(subscription) = org.subscription.clone().filter(|_| live_status(org.status.as_deref())) else {
         return Err(laravel::abort_with(400, "this organization has no subscription"));
     };
+    // Seat changes wait for the next invoice (`billing::seats`), which a subscription that stops won't have
+    if let (true, Some(customer)) = (cancel, org.customer.as_deref()) {
+        super::seats::invoice_pending(key, customer, &subscription).await?;
+    }
     let body = stripe::request(
         key,
         Method::Post,
@@ -355,12 +361,7 @@ pub async fn portal(
     stripe: laravel::config::Section<Stripe>,
     app: laravel::config::Section<HostUrls>,
 ) -> laravel::Result<Json<Value>> {
-    let key = key(&stripe)?;
-    let org = billing_org(&user, &org).await?;
-    // The catalog (the portal's configuration among it) isn't made with a live key until the prices are decided
-    if !stripe.can_sell() {
-        return Err(laravel::abort_with(400, "the plan's price isn't set yet"));
-    }
+    let (key, org) = sellable(&user, &org, &stripe).await?;
     let Some(customer) = org.customer.clone() else {
         return Err(laravel::abort_with(400, "this organization hasn't paid for anything yet"));
     };
@@ -368,7 +369,7 @@ pub async fn portal(
     let form = [
         ("customer", customer),
         ("configuration", catalog.portal_configuration.clone()),
-        ("return_url", format!("{}/{}/billing", app_url(&app), org.slug)),
+        ("return_url", format!("{}/{}/billing", app.app_url(), org.slug)),
     ];
     let body = stripe::post(key, "billing_portal/sessions", &form).await?;
     Ok(Json(json!({ "url": body["url"] })))
@@ -446,7 +447,7 @@ pub async fn add_payment_method(
     let key = key(&stripe)?;
     let org = billing_org(&user, &org).await?;
     let customer = ensure_customer(key, org.id, &user.email).await?;
-    let back = format!("{}/{}/billing/payment-methods", app_url(&app), org.slug);
+    let back = format!("{}/{}/billing/payment-methods", app.app_url(), org.slug);
     let form = [
         ("mode", "setup".to_string()),
         ("customer", customer),

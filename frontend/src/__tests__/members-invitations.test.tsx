@@ -41,6 +41,14 @@ const invitations: Invitation[] = [
 ]
 
 describe('pending invitations on the members list', () => {
+  it('tells admins of a subscribed organization what a new member costs', () => {
+    const paying = render(<Members org="acme" members={[]} invitations={[]} isAdmin subscribed />)
+    expect(paying.container.textContent).toContain('Nothing is charged when they join')
+    paying.unmount()
+    const trial = render(<Members org="acme" members={[]} invitations={[]} isAdmin />)
+    expect(trial.container.textContent).not.toContain('Nothing is charged when they join')
+  })
+
   it('shows when each expires, and admins send an expired one again', () => {
     const { container } = render(<Members org="acme" members={[]} invitations={invitations} isAdmin />)
     const rows = container.querySelectorAll('tbody tr')

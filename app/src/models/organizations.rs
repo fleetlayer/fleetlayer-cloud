@@ -42,6 +42,10 @@ pub struct Organization {
     /// The people the subscription bills for: the plan item's quantity as Stripe's last event said, while it's on the
     /// plan's current price (`crate::billing::seats`); `None` before then.
     pub seats: Option<i32>,
+    /// The subscription's discount, percent off the plan (the beta's coupon), as Stripe's last event said.
+    pub discount_percent: Option<f64>,
+    /// When that discount ends; `None` while there's none or it never ends.
+    pub discount_ends_at: Option<Timestamp>,
 }
 
 /// Paths an organization's slug can't take.

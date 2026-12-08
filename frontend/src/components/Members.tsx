@@ -35,11 +35,14 @@ export function Members({
   members,
   invitations,
   isAdmin,
+  subscribed = false,
 }: {
   org: string
   members: Member[]
   invitations: Invitation[]
   isAdmin: boolean
+  /** The organization pays per person (sc-9579): say what a new member costs. */
+  subscribed?: boolean
 }) {
   const update = useUpdateMember(org)
   const remove = useRemoveMember(org)
@@ -67,6 +70,12 @@ export function Members({
       </div>
 
       {isAdmin && <InviteForm org={org} />}
+      {isAdmin && subscribed && (
+        <p className="muted hint">
+          Everyone who joins counts as a person on the plan, read-only members too. Nothing is charged when they join:
+          they’re on the next monthly invoice, for the rest of the month.
+        </p>
+      )}
 
       <TableWrap label="Members">
         <table className="tbl">

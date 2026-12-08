@@ -294,8 +294,9 @@ async fn admins_and_the_billing_owner_check_out_keeping_the_trial(app: Applicati
         create!(User { pid: laravel::str::uuid7(), name: "Out", email: "out@example.com", staff: false }).await?;
     // Every Stripe call answers with an object that has an ID, a URL and an empty list
     let stripe = client::fake()
-        .with("api.stripe.com/*", json!({ "id": "cs_1", "url": "https://checkout.stripe.test/cs_1", "data": [], "percent_off": 50.0, "duration": "repeating", "duration_in_months": 12 }));
+        .with("api.stripe.com/*", json!({ "id": "cs_1", "url": "https://checkout.stripe.test/cs_1", "data": [], "percent_off": 50.0, "duration": "repeating", "duration_in_months": 12, "valid": true, "applies_to": { "products": ["fleetlayer_cloud"] } }));
     app.get("/api/ui/billing/plans")
+        .acting_as(&admin)
         .await
         .assert_ok()
         .assert_json_path("stripe_enabled", true)
@@ -303,7 +304,10 @@ async fn admins_and_the_billing_owner_check_out_keeping_the_trial(app: Applicati
         .assert_json_path("plans.0.id", "cloud")
         .assert_json_path("plans.0.price_cents", 2_000)
         .assert_json_path("beta", serde_json::Value::Null);
-    assert_eq!(app.get("/api/ui/billing/plans").await.json()["plans"].as_array().map(Vec::len), Some(1));
+    assert_eq!(
+        app.get("/api/ui/billing/plans").acting_as(&admin).await.json()["plans"].as_array().map(Vec::len),
+        Some(1)
+    );
     let checkout = |user: &User| {
         app.post("/api/ui/orgs/acme/billing/checkout")
             .acting_as(user)
@@ -379,12 +383,16 @@ async fn the_billing_owner_cancels_renewal_with_the_login_alone(app: Application
     )
     .update()
     .await?;
-    let stripe = client::fake().with(
-        "api.stripe.com/v1/subscriptions/sub_1",
-        client::sequence()
-            .push(json!({ "id": "sub_1", "cancel_at_period_end": true }))
-            .push(json!({ "id": "sub_1", "cancel_at_period_end": false })),
-    );
+    // A seat change waits for the next invoice, which a cancelled subscription won't have: it's invoiced first
+    let stripe = client::fake()
+        .with(
+            "api.stripe.com/v1/subscriptions/sub_1",
+            client::sequence()
+                .push(json!({ "id": "sub_1", "cancel_at_period_end": true }))
+                .push(json!({ "id": "sub_1", "cancel_at_period_end": false })),
+        )
+        .with("api.stripe.com/v1/invoiceitems*", json!({ "data": [ { "id": "ii_1" } ] }))
+        .with("api.stripe.com/v1/invoices", json!({ "id": "in_1" }));
     let call = |user: &User, what: &str| {
         app.post(format!("/api/ui/orgs/acme/billing/{what}")).acting_as(user).header("sec-fetch-site", "same-origin")
     };
@@ -393,6 +401,12 @@ async fn the_billing_owner_cancels_renewal_with_the_login_alone(app: Application
     call(&owner, "cancel").await.assert_ok().assert_json_path("cancel_at_period_end", true);
     stripe.assert_sent(|r| {
         r.url().ends_with("/v1/subscriptions/sub_1") && String::from_utf8_lossy(r.body()) == "cancel_at_period_end=true"
+    });
+    stripe.assert_sent(|r| {
+        let body = String::from_utf8_lossy(r.body()).into_owned();
+        r.url().ends_with("/v1/invoices")
+            && body.contains("subscription=sub_1")
+            && body.contains("pending_invoice_items_behavior=include")
     });
     let cancelling: Option<bool> =
         db::query!("SELECT cancel_at_period_end FROM organizations WHERE id = {org}").scalar().await?;
@@ -570,7 +584,7 @@ async fn storage_packs_change_the_subscription(app: Application) -> laravel::Res
                 .push(sub(None))
                 .push(sub(None)),
         )
-        .with("api.stripe.com/*", json!({ "id": "price_x", "url": "https://x.test", "data": [], "percent_off": 50.0, "duration": "repeating", "duration_in_months": 12 }));
+        .with("api.stripe.com/*", json!({ "id": "price_x", "url": "https://x.test", "data": [], "percent_off": 50.0, "duration": "repeating", "duration_in_months": 12, "valid": true, "applies_to": { "products": ["fleetlayer_cloud"] } }));
     let body = |r: &laravel::http::client::Request| String::from_utf8_lossy(r.body()).into_owned();
     let posted = |r: &laravel::http::client::Request| {
         r.method().as_str() == "POST" && r.url().ends_with("/v1/subscriptions/sub_1")
@@ -650,7 +664,7 @@ async fn a_declined_card_changes_nothing(app: Application) -> laravel::Result<()
                     .json(json!({ "error": { "type": "card_error", "message": "Your card was declined." } })),
             ),
         )
-        .with("api.stripe.com/*", json!({ "id": "price_x", "data": [], "percent_off": 50.0, "duration": "repeating", "duration_in_months": 12 }));
+        .with("api.stripe.com/*", json!({ "id": "price_x", "data": [], "percent_off": 50.0, "duration": "repeating", "duration_in_months": 12, "valid": true, "applies_to": { "products": ["fleetlayer_cloud"] } }));
     let response = app
         .put("/api/ui/orgs/acme/billing/storage")
         .acting_as(&admin)
@@ -671,6 +685,7 @@ async fn the_webhook_reads_the_storage_packs(app: Application) -> laravel::Resul
         &app,
         json!({ "type": "customer.subscription.updated", "created": 100, "data": { "object": {
         "id": "sub_1", "customer": "cus_1", "status": "active", "metadata": { "organization_id": org.to_string() },
+        "discount": { "coupon": { "id": "fleetlayer_beta", "percent_off": 50.0 }, "end": 1_930_000_000 },
         "items": { "data": [
             { "quantity": 2, "price": { "lookup_key": "fleetlayer_storage_monthly" } },
             { "quantity": 1, "price": { "lookup_key": "fleetlayer_cloud_monthly" }, "current_period_end": 1_900_000_000 }
@@ -688,6 +703,15 @@ async fn the_webhook_reads_the_storage_packs(app: Application) -> laravel::Resul
     assert_eq!(row.try_get::<String>("plan")?, "cloud", "the plan's item, wherever it is");
     assert_eq!(row.try_get::<i32>("storage_packs")?, 2);
     assert_eq!(row.try_get::<Option<i64>>("renews")?, Some(1_900_000_000));
+    let discount = db::query!(
+        "SELECT discount_percent, extract(epoch FROM discount_ends_at)::bigint AS ends FROM organizations \
+         WHERE id = {org}"
+    )
+    .select_one()
+    .await?
+    .expect("the organization");
+    assert_eq!(discount.try_get::<Option<f64>>("discount_percent")?, Some(50.0), "the beta's coupon");
+    assert_eq!(discount.try_get::<Option<i64>>("ends")?, Some(1_930_000_000));
 
     // The storage item removed: none
     post(
@@ -700,6 +724,9 @@ async fn the_webhook_reads_the_storage_packs(app: Application) -> laravel::Resul
     .assert_ok();
     let packs: Option<i32> = db::query!("SELECT storage_packs FROM organizations WHERE id = {org}").scalar().await?;
     assert_eq!(packs, Some(0));
+    let discount: Option<f64> =
+        db::query!("SELECT discount_percent FROM organizations WHERE id = {org}").scalar().await?.flatten();
+    assert_eq!(discount, None, "the discount is gone with it");
     Ok(())
 }
 

@@ -141,12 +141,15 @@ Carried over from VisualCI and kept working, though only staff use them while th
 - Personal API tokens (`flc_…`, stored hashed) and device sign-in for a CLI.
 - **The plan and the trial** (`app/src/billing/`, sc-9503, sc-9579): one plan, Fleetlayer Cloud (`cloud`), $20 per
   person a month with every feature, as a monthly Stripe subscription whose quantity is the member count; Staff for
-  DocSpring's own; no free plan. Every member counts as a person, read-only members too. The seat sync
-  (`app/src/billing/seats.rs`, every minute, heartbeat `FLEETLAYER_SEATS_HEARTBEAT_URL`) notices any organization
-  whose subscription's quantity (`organizations.seats`, from the webhook) differs from its member count, whatever
-  changed the members, and sets it in Stripe, prorated and invoiced at once (`always_invoice`, without
-  `error_if_incomplete`: a declined card makes it past due rather than keeping someone out). Checkout starts with a
-  seat per member. While sign-ups are closed (the invite-only beta), Checkout applies the `fleetlayer_beta` coupon:
+  DocSpring's own; no free plan. Every member counts as a person, read-only members too, but not DocSpring's staff
+  (who join a customer's organization only to help). The seat sync (`app/src/billing/seats.rs`, every minute,
+  heartbeat `FLEETLAYER_SEATS_HEARTBEAT_URL`) notices any organization whose subscription's quantity
+  (`organizations.seats`, from the webhook) differs from its member count, whatever changed the members, and sets
+  it in Stripe. Nothing is charged when members change (sc-11453): the change is prorated onto the next monthly
+  invoice (`create_prorations`), so a month has one charge. A subscription that won't renew has no next invoice, so
+  there a change is invoiced at once, and stopping renewal first invoices any pending prorations. Checkout starts
+  with a seat per member. The webhook also keeps the subscription's discount (`discount_percent`,
+  `discount_ends_at`), so the page shows what Stripe bills. While sign-ups are closed (the invite-only beta), Checkout applies the `fleetlayer_beta` coupon:
   50% off the plan's product for 12 months, which is $10 per person (a percentage, since Stripe takes an amount off
   once per invoice, not per seat; storage packs stay full price). Solo, Team and Company were placeholders before
   the decision: a legacy plan or price counts as Fleetlayer Cloud, and the seat sync moves such a subscription onto

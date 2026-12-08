@@ -160,11 +160,13 @@ pub async fn ensure_catalog(key: &str) -> laravel::Result<Catalog> {
 }
 
 /// The beta's coupon, created with its fixed ID the first time: half off the plan's product (not storage) for 12
-/// months. Stripe never changes a coupon's terms, so one with other terms is an error to sort out by hand.
+/// months. Stripe never changes a coupon's terms, so one with other terms (another discount or length, other
+/// products, or no longer valid) is an error to sort out by hand.
 async fn ensure_coupon(key: &str) -> laravel::Result<String> {
     let c = BETA_COUPON;
     let product = product_id(&PLANS[0]);
-    let existing = match get(key, &format!("coupons/{}", c.id), &[]).await {
+    let expand = ("expand[]", "applies_to".to_string());
+    let existing = match get(key, &format!("coupons/{}", c.id), std::slice::from_ref(&expand)).await {
         Ok(found) => found,
         Err(_) => {
             let form = [
@@ -174,13 +176,16 @@ async fn ensure_coupon(key: &str) -> laravel::Result<String> {
                 ("duration", "repeating".to_string()),
                 ("duration_in_months", c.months.to_string()),
                 ("applies_to[products][0]", product.clone()),
+                expand,
             ];
             post(key, "coupons", &form).await?
         }
     };
     let same = existing["percent_off"].as_f64().is_some_and(|p| (p - c.percent_off).abs() < 1e-9)
         && existing["duration"] == "repeating"
-        && existing["duration_in_months"].as_i64() == Some(c.months);
+        && existing["duration_in_months"].as_i64() == Some(c.months)
+        && existing["valid"].as_bool() != Some(false)
+        && existing["applies_to"]["products"].as_array().is_some_and(|p| p.len() == 1 && p[0] == product.as_str());
     if !same {
         return Err(laravel::Error::msg(format!("Stripe: coupon {} has other terms than the beta's", c.id)));
     }
@@ -199,6 +204,11 @@ async fn ensure_product(key: &str, id: &str, name: &str) -> laravel::Result<()> 
     Ok(())
 }
 
+/// The active price with this lookup key, or a new one that takes the key when the amount changed.
+///
+/// Changing a plan's price strands existing subscriptions on the old price, which loses its lookup key: the webhook
+/// would no longer recognise them and the seat sync would fail for them. Before changing [`super::CLOUD`]'s amount,
+/// decide how existing subscribers move (keep the old key recognised, as `LEGACY_PLANS` does, or migrate them).
 async fn ensure_price(key: &str, lookup_key: &str, product: &str, cents: i64) -> laravel::Result<String> {
     let found = get(key, "prices", &[("lookup_keys[]", lookup_key.to_string()), ("active", "true".into())]).await?;
     if let Some(price) = found["data"].as_array().and_then(|d| d.first()) {

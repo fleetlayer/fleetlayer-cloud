@@ -1,8 +1,8 @@
 //! Stripe's webhook (`POST /webhooks/stripe`), ported from today's server. Every event is safe to receive twice.
 //!
 //! - `customer.subscription.created` and `.updated`: the plan (from its price's lookup key, so a change made in the
-//!   portal shows), its quantity (`seats`, while on the plan's current price), status, renewal date and whether it
-//!   renews. Past due or unpaid shows a billing problem; paid up
+//!   portal shows), its quantity (`seats`, while on the plan's current price), its discount (the beta's coupon, read
+//!   from Stripe when the event names it only by ID), status, renewal date and whether it renews. Past due or unpaid shows a billing problem; paid up
 //!   clears it. Only these events set a subscription's state.
 //! - `checkout.session.completed`: records the subscription, its customer and the plan chosen, and nothing else: its
 //!   status comes from the subscription's own events, which Stripe may send before or after it.
@@ -72,7 +72,8 @@ pub async fn handle(
             subscription_event(org_id, created, object["subscription"].as_str(), change).await?
         }
         "customer.subscription.created" | "customer.subscription.updated" => {
-            let Some(state) = State::of(object) else {
+            let expanded = with_discounts(&stripe, object).await?;
+            let Some(state) = State::of(expanded.as_ref().unwrap_or(object)) else {
                 return Ok(Json(json!({ "ignored": "not a Fleetlayer plan's subscription" })));
             };
             subscription_event(org_id, created, object["id"].as_str(), Change::Subscription(state)).await?
@@ -147,6 +148,36 @@ struct State {
     storage_packs: i32,
     /// The plan item's quantity, while it's on the plan's current price (`billing::seats`).
     seats: Option<i32>,
+    /// Its discount: percent off, and when it ends (Unix seconds).
+    discount: Option<(f64, Option<i64>)>,
+}
+
+/// A subscription's discount: percent off and its end. Stripe gives it as `discount` (older API versions) or as
+/// expanded `discounts`; a coupon named only by ID is known when it's the beta's.
+fn discount_of(object: &Value) -> Option<(f64, Option<i64>)> {
+    let d = if object["discount"].is_object() {
+        &object["discount"]
+    } else {
+        object["discounts"].as_array()?.iter().find(|d| d.is_object())?
+    };
+    let coupon = if d["coupon"].is_null() { &d["source"]["coupon"] } else { &d["coupon"] };
+    let beta = super::BETA_COUPON;
+    let percent =
+        coupon["percent_off"].as_f64().or_else(|| (coupon.as_str() == Some(beta.id)).then_some(beta.percent_off))?;
+    Some((percent, d["end"].as_i64()))
+}
+
+/// The subscription with its discounts expanded, when the event names them only by ID (newer API versions) and
+/// there's a key to ask Stripe with. Only `discounts` is taken from Stripe's answer: the rest is the event's.
+async fn with_discounts(stripe: &Stripe, object: &Value) -> laravel::Result<Option<Value>> {
+    let ids = object["discounts"].as_array().is_some_and(|d| !d.is_empty() && d.iter().all(Value::is_string));
+    let key = stripe.secret_key.as_deref().filter(|k| !k.is_empty());
+    let (true, Some(key), Some(id)) = (ids, key, object["id"].as_str()) else { return Ok(None) };
+    let fetched =
+        super::stripe::get(key, &format!("subscriptions/{id}"), &[("expand[]", "discounts".to_string())]).await?;
+    let mut object = object.clone();
+    object["discounts"] = fetched["discounts"].clone();
+    Ok(Some(object))
 }
 
 impl State {
@@ -167,6 +198,7 @@ impl State {
         Some(Self {
             storage_packs,
             seats,
+            discount: discount_of(object),
             plan: Some(plan),
             status: object["status"].as_str().map(str::to_string),
             cancel_at_period_end: object["cancel_at_period_end"].as_bool().unwrap_or(false)
@@ -278,6 +310,7 @@ async fn subscription_event(org_id: i64, created: i64, sub: Option<&str>, change
                 let (plan, new_status, cancel, period_end) =
                     (s.plan, s.status.as_deref(), s.cancel_at_period_end, s.period_end);
                 let (customer, packs, seats) = (s.customer.as_deref(), s.storage_packs, s.seats);
+                let (discount, discount_end) = (s.discount.map(|d| d.0), s.discount.and_then(|d| d.1));
                 let problem = matches!(new_status, Some("past_due" | "unpaid"));
                 let settled = matches!(new_status, Some("active" | "trialing"));
                 db::query!(
@@ -285,6 +318,7 @@ async fn subscription_event(org_id: i64, created: i64, sub: Option<&str>, change
                     "UPDATE organizations SET plan = COALESCE({plan}, plan), \
                        subscription_status = {new_status}, cancel_at_period_end = {cancel}, \
                        current_period_end = to_timestamp({period_end}::bigint), storage_packs = {packs}, seats = {seats}, \
+                       discount_percent = {discount}, discount_ends_at = to_timestamp({discount_end}::bigint), \
                        stripe_customer_id = COALESCE({customer}, stripe_customer_id), \
                        stripe_subscription_id = COALESCE({sub}, stripe_subscription_id), \
                        billing_problem = CASE WHEN {problem} THEN {PAYMENT_FAILED} \
@@ -303,6 +337,7 @@ async fn subscription_event(org_id: i64, created: i64, sub: Option<&str>, change
                     "UPDATE organizations SET plan = CASE WHEN plan = 'staff' THEN plan ELSE 'none' END, \
                        subscription_status = 'canceled', stripe_subscription_id = COALESCE({sub}, stripe_subscription_id), \
                        cancel_at_period_end = false, current_period_end = NULL, storage_packs = 0, seats = NULL, \
+                       discount_percent = NULL, discount_ends_at = NULL, \
                        payment_failing_since = NULL, \
                        billing_problem = CASE WHEN billing_problem IN ({TWO_SUBSCRIPTIONS}, {PAYMENT_FAILED}) THEN NULL \
                          ELSE billing_problem END, \

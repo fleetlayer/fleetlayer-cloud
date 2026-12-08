@@ -90,6 +90,15 @@ describe('the billing page’s plan tab', () => {
     expect(within(plan()).queryByRole('button', { name: 'Subscribe' })).toBeNull()
   })
 
+  it('shows a beta subscriber what Stripe bills, and when the discount ends', async () => {
+    open(org({ ...team, discount: { percent_off: 50, ends_at: '2027-12-08T09:00:00Z' } }))
+    const ends = billingDate('2027-12-08T09:00:00Z')
+    expect(
+      await screen.findByText(new RegExp(`^3 people: \\$30 a month with 50% off until ${ends}, then \\$60\\.`)),
+    ).toBeTruthy()
+    expect(screen.getByText(/Nothing is charged when people join or leave/)).toBeTruthy()
+  })
+
   it('says when the price isn’t decided', async () => {
     serve({
       [`GET ${base}`]: org(),

@@ -22,7 +22,10 @@ test.beforeAll(async ({ browser }) => {
 })
 
 /** The standing panel's line under the plan's name: the trial's end or the renewal, a date counted from today. */
-const dates = () => [page.locator('.usage-panel > .muted').nth(1), page.locator('.plans .hint').filter({ hasText: /trial ends/ })]
+const dates = () => [
+  page.locator('.usage-panel > .muted').nth(1),
+  page.locator('.plans .hint').filter({ hasText: /trial ends|off until/ }),
+]
 
 async function subscribe() {
   await page.locator('.plans').getByRole('button', { name: 'Subscribe' }).click()
@@ -72,6 +75,9 @@ test('a declined card stays on Checkout; a good one subscribes, charged when the
   await expect(panel).toContainText(/In the trial: first charged /)
   await expect(page.locator('.plans').getByRole('listitem')).toContainText('current')
   await expect(page.locator('.plans').getByRole('button', { name: 'Subscribe' })).toHaveCount(0)
+  // What Stripe bills, with the beta's coupon, and that joining charges nothing now
+  await expect(page.locator('.plans')).toContainText(/1 person: \$10 a month with 50% off until .+, then \$20\./)
+  await expect(page.locator('.plans')).toContainText('Nothing is charged when people join or leave')
   await expect(page.getByText('10 GB', { exact: true })).toBeVisible()
   await expect(page.getByLabel('Storage packs')).toHaveValue('0')
   await expect(panel.getByRole('button', { name: 'Manage billing' })).toBeVisible()

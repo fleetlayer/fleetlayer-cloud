@@ -123,7 +123,7 @@ const describe = (sub) => sub.items.data.map((i) => `${i.quantity} × ${i.price.
 /** What the items cost a month, after the subscription's coupon on the products it applies to. */
 const cost = (sub, items) =>
   items.reduce((sum, i) => {
-    const c = sub.discount && coupons.get(sub.discount.coupon)
+    const c = sub.discount?.coupon
     const off = c && c.applies_to.products.includes(i.price.product) ? c.percent_off : 0
     return sum + Math.round((i.price.unit_amount * i.quantity * (100 - off)) / 100)
   }, 0)
@@ -132,6 +132,13 @@ const charges = (customer) => !declining.has(customer)
 
 function view(sub) {
   return { ...sub, items: { object: 'list', data: sub.items.data } }
+}
+
+/** A subscription's discount for a coupon ID: the coupon, ending its months from now (nothing for no coupon). */
+function discountFor(id) {
+  const coupon = id && coupons.get(id)
+  if (!coupon) return null
+  return { object: 'discount', coupon, end: now() + (coupon.duration_in_months ?? 0) * 30 * DAY }
 }
 
 // ---- The checkout page
@@ -177,7 +184,8 @@ export async function finishCheckout(id, outcome) {
     default_payment_method: pm.id,
     metadata: s.subscription_data?.metadata ?? {},
     items: { data: s.line_items.map((l) => item(l.price, l.quantity)) },
-    discount: s.discounts[0] ? { coupon: s.discounts[0].coupon } : null,
+    // A coupon's discount as Stripe reports it on the subscription: the coupon, and when it ends
+    discount: discountFor(s.discounts[0]?.coupon),
   }
   subscriptions.set(sub.id, sub)
   const inv = invoice(s.customer, sub, trialEnd ? 0 : monthly(sub))
@@ -332,6 +340,10 @@ async function route(method, [a, b, c], f) {
       sessions.set(session.id, session)
       return ok(session)
     }
+
+    case 'GET invoiceitems':
+      // Seat changes prorated onto the next invoice (create_prorations): the fake keeps none pending
+      return ok(list([]))
 
     case 'GET invoices': {
       // Newest first, a page at a time after `starting_after`, as Stripe lists them

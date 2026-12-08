@@ -6,9 +6,15 @@ import { Button, Pill } from '../components/ui'
 import { billingDate } from '../lib/billing'
 import { money } from '../lib/format'
 
-/** How many people, and what that costs, in words: "3 people: $60.00 a month". */
-function perPerson(people: number, cents: number) {
-  return `${people} ${people === 1 ? 'person' : 'people'}: ${money(people * cents)} a month`
+/** How many people, and what that costs, in words: "3 people: $60 a month", or with a discount "3 people: $30 a
+ * month with 50% off until 8 December 2027, then $60". */
+function perPerson(people: number, cents: number, discount?: { percent_off: number; ends_at: string | null } | null) {
+  const who = `${people} ${people === 1 ? 'person' : 'people'}`
+  const full = money(people * cents)
+  if (!discount) return `${who}: ${full} a month`
+  const paid = money(Math.round((people * cents * (100 - discount.percent_off)) / 100))
+  const until = discount.ends_at ? ` until ${billingDate(discount.ends_at)}, then ${full}` : ''
+  return `${who}: ${paid} a month with ${discount.percent_off}% off${until}`
 }
 
 /** The plan, priced per person: subscribe through Stripe Checkout without a subscription. Every member counts, and the
@@ -61,8 +67,9 @@ export function PlanOffer({ org, plans, canPay }: { org: Org; plans: PlansData; 
       </ul>
       {price !== null && (
         <p className="muted hint">
-          {perPerson(people, price)}. Everyone in the organization counts, read-only members too: adding or removing
-          someone changes the bill, prorated.
+          {perPerson(people, price, subscribed ? b.discount : null)}. Everyone in the organization counts, read-only
+          members too. Nothing is charged when people join or leave: someone added is on the next monthly invoice for
+          the rest of the month, and someone removed is credited there.
         </p>
       )}
       {price !== null && plans.beta && !subscribed && (

@@ -1,10 +1,12 @@
-//! The plan's seats (sc-9579): a subscription bills for every person in its organization, read-only members too, so
-//! the plan item's quantity follows the member count. Every way a membership changes (an invitation accepted, a
-//! removal, someone leaving, an account deleted, staff adding someone) changes only `memberships`; this job notices
-//! the difference, whatever made it, and changes the quantity in Stripe, prorated and invoiced at once
-//! (`always_invoice`: a join is charged now, a departure credited now, so adding people and then cancelling can't skip
-//! paying for them). The change goes through even when the card declines: Stripe marks the subscription past due and
-//! the usual retries and notices follow, rather than keeping someone out of an organization they already joined.
+//! The plan's seats (sc-9579): a subscription bills for every person in its organization, read-only members too (not
+//! DocSpring's staff, who join only to help), so the plan item's quantity follows the member count. Every way a
+//! membership changes (an invitation accepted, a removal, someone leaving, an account deleted, staff adding someone)
+//! changes only `memberships`; this job notices the difference, whatever made it, and changes the quantity in Stripe.
+//!
+//! Nothing is charged when the members change (sc-11453): the change is prorated onto the next monthly invoice
+//! (`create_prorations`), someone added for the rest of the period, someone removed credited, so a month has one
+//! charge. A subscription that won't renew has no next invoice, so there a change is invoiced at once
+//! (`always_invoice`), and stopping renewal invoices what's pending ([`invoice_pending`]).
 //!
 //! `organizations.seats` is the quantity Stripe's last event reported while the item is on the plan's current price.
 //! A subscription still on a legacy plan's price (Solo, Team, Company) has none, so this moves it onto the current
@@ -62,7 +64,8 @@ pub async fn run(key: &str) -> laravel::Result<Vec<String>> {
     let due = db::query!(
         "SELECT o.id FROM organizations o WHERE o.plan <> 'staff' AND o.stripe_subscription_id IS NOT NULL \
            AND o.subscription_status IN ('active', 'trialing', 'past_due') \
-           AND o.seats IS DISTINCT FROM (SELECT count(*) FROM memberships m WHERE m.organization_id = o.id)::int \
+           AND o.seats IS DISTINCT FROM (SELECT count(*) FROM memberships m JOIN users u ON u.id = m.user_id \
+             WHERE m.organization_id = o.id AND NOT u.staff)::int \
          ORDER BY o.id"
     )
     .select()
@@ -93,9 +96,15 @@ fn plan_item(sub: &Value) -> Option<(String, i64, bool)> {
 /// # Errors
 /// When Stripe can't be reached or refuses, or on a database error.
 pub async fn sync(key: &str, org_id: i64) -> laravel::Result<()> {
-    let sub_id: Option<String> =
-        db::query!("SELECT stripe_subscription_id FROM organizations WHERE id = {org_id}").scalar().await?.flatten();
-    let Some(sub_id) = sub_id else { return Ok(()) };
+    let Some(row) =
+        db::query!("SELECT stripe_subscription_id, cancel_at_period_end FROM organizations WHERE id = {org_id}")
+            .select_one()
+            .await?
+    else {
+        return Ok(());
+    };
+    let Some(sub_id) = row.try_get::<Option<String>>("stripe_subscription_id")? else { return Ok(()) };
+    let ending: bool = row.try_get("cancel_at_period_end")?;
     let wanted = people(org_id).await?.max(1);
     let sub = stripe::get(key, &format!("subscriptions/{sub_id}"), &[]).await?;
     let (item_id, quantity, current) =
@@ -108,7 +117,7 @@ pub async fn sync(key: &str, org_id: i64) -> laravel::Result<()> {
             ("items[0][id]", item_id),
             ("items[0][price]", price),
             ("items[0][quantity]", wanted.to_string()),
-            ("proration_behavior", "always_invoice".to_string()),
+            ("proration_behavior", if ending { "always_invoice" } else { "create_prorations" }.to_string()),
         ];
         let updated = stripe::request(key, Method::Post, &format!("subscriptions/{sub_id}"), &form, None).await?;
         tracing::info!(org_id, from = quantity, to = wanted, "seats changed");
@@ -116,5 +125,25 @@ pub async fn sync(key: &str, org_id: i64) -> laravel::Result<()> {
     };
     let seats = i32::try_from(seats).unwrap_or(i32::MAX);
     db::query!("UPDATE organizations SET seats = {seats}, updated_at = now() WHERE id = {org_id}").update().await?;
+    Ok(())
+}
+
+/// Before a subscription stops renewing: invoice the seat changes still waiting for the next invoice, which won't come.
+///
+/// # Errors
+/// When Stripe can't be reached or refuses.
+pub async fn invoice_pending(key: &str, customer: &str, sub_id: &str) -> laravel::Result<()> {
+    let query = [("customer", customer.to_string()), ("pending", "true".to_string()), ("limit", "1".to_string())];
+    let pending = stripe::get(key, "invoiceitems", &query).await?;
+    if pending["data"].as_array().is_none_or(Vec::is_empty) {
+        return Ok(());
+    }
+    let form = [
+        ("customer", customer.to_string()),
+        ("subscription", sub_id.to_string()),
+        ("pending_invoice_items_behavior", "include".to_string()),
+        ("auto_advance", "true".to_string()),
+    ];
+    stripe::post(key, "invoices", &form).await?;
     Ok(())
 }

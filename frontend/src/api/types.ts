@@ -78,6 +78,8 @@ export type BillingSummary = {
   people: number
   /** The people the subscription bills for, once Stripe reports it; it follows `people` within a minute or so. */
   seats: number | null
+  /** The subscription's discount (the beta's coupon) while it lasts: percent off the plan, and when it ends. */
+  discount?: { percent_off: number; ends_at: string | null } | null
   trial_ends_at: string
   /** When the subscription renews, or stops if `cancel_at_period_end`. */
   renews_at: string | null

@@ -218,15 +218,19 @@ fn iso(t: Timestamp) -> String {
     t.strftime("%Y-%m-%dT%H:%M:%SZ").to_string()
 }
 
-/// How many people organization `org_id` has: every member, read-only members too.
+/// How many people organization `org_id` pays for: every member, read-only members too, but not DocSpring's staff, who
+/// join a customer's organization only to help.
 ///
 /// # Errors
 /// On a database error.
 pub async fn people(org_id: i64) -> laravel::Result<i64> {
-    Ok(db::query!("SELECT count(*) FROM memberships WHERE organization_id = {org_id}")
-        .scalar::<i64>()
-        .await?
-        .unwrap_or(0))
+    Ok(db::query!(
+        "SELECT count(*) FROM memberships m JOIN users u ON u.id = m.user_id \
+         WHERE m.organization_id = {org_id} AND NOT u.staff"
+    )
+    .scalar::<i64>()
+    .await?
+    .unwrap_or(0))
 }
 
 /// The organization's plan and standing, as its pages show them.
@@ -248,8 +252,10 @@ pub async fn summary(org: &Organization) -> laravel::Result<Value> {
         "plan": plan.map(|p| json!({ "id": p.id, "name": p.name })),
         "standing": standing.as_str(),
         "people": people,
-        // The quantity Stripe bills, once the subscription's events report it
+        // The quantity Stripe bills, once the subscription's events report it, and its discount while it lasts
         "seats": org.seats,
+        "discount": org.discount_percent.filter(|_| org.discount_ends_at.is_none_or(|end| end > laravel::now().timestamp()))
+            .map(|p| json!({ "percent_off": p, "ends_at": org.discount_ends_at.map(iso) })),
         "trial_ends_at": iso(org.trial_ends_at),
         "renews_at": org.current_period_end.map(iso),
         // A subscription in Stripe's own trial days (one started during our trial): first charged at `renews_at`
