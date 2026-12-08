@@ -48,6 +48,8 @@ export APP_KEY=base64:$key LOG_CHANNEL=stderr
 export FLEETLAYER_DEV_LOGIN=true FLEETLAYER_WAITLIST=true
 # Getting started and hosted planes are on, as they will be at launch
 export FLEETLAYER_ONBOARDING=true
+# Support access windows in the staff console (staff-support.spec.ts), relayed to the fake provisioner
+export FLEETLAYER_SUPPORT_WINDOWS=true
 # The cell provisioner is the fake's (e2e/fakes/cells.mjs), which checks the app's signatures against this run's key.
 # Nothing runs the cells sync on its own (no scheduler): a test runs it (`schedule:run`, e2e/tests/cells.ts), so a plane
 # asked for stays "Name kept" until then.

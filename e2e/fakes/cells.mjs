@@ -9,6 +9,10 @@
 // An unsigned or wrongly signed request gets the contract's 401 and is counted in `refused`.
 //
 // A new cell stays `creating` until a test moves it on (`POST /_fake/cells`), as a cell waits on the cluster.
+//
+// Support windows (sc-10773) come from the contract's support-window examples too. Each new one gets an ID of its own
+// and today's times (so a page shows "just now", never the examples' fixed dates). It waits until a test has an owner
+// approve it (`{name, open: true}`). The fake doesn't check the staff signatures; the plane does.
 import { createHash, createPrivateKey, createPublicKey, randomInt, verify } from 'node:crypto'
 import { readFileSync, readdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -88,6 +92,8 @@ export function api(req, path, raw) {
     refused += 1
     return answer('error-unsigned', 'acme')
   }
+  const sw = path.match(/^\/v1\/cells\/([^/]+)\/support-windows(?:\/([^/]+))?(\/close)?$/)
+  if (sw) return support(req.method, sw[1], sw[2], Boolean(sw[3]), body)
   if (req.method === 'POST' && path === '/v1/cells') {
     if (!NAME.test(body.name ?? '')) {
       const ex = examples['error-create-bad-name']
@@ -127,12 +133,66 @@ export function api(req, path, raw) {
   return now
 }
 
+let windowCount = 0
+
+/** Window `n`'s ID: `sw_` and 26 base32 letters, as the plane makes them. */
+function windowId(n) {
+  const letters = 'abcdefghijklmnopqrstuvwxyz234567'
+  let tail = ''
+  for (let rest = n; rest > 0; rest = Math.floor(rest / 32)) tail = letters[rest % 32] + tail
+  return `sw_${tail.padStart(26, 'a')}`
+}
+
+/** A window from example `name`, about cell `cell`, with fields `change` over it. */
+const windowFrom = (name, cell, change) => ({ ...answer(name, cell).body, ...change })
+
+/** `/v1/cells/{name}/support-windows[/{id}[/close]]`: ask, list, read one, close one. */
+function support(method, name, id, closing, body) {
+  const c = cells.get(name)
+  if (!c) return { status: examples['error-not-found'].status, body: examples['error-not-found'].body }
+  c.windows ??= []
+  const live = c.windows.find((w) => w.state === 'waiting' || w.state === 'open')
+  if (method === 'POST' && !id) {
+    if (live) return { status: examples['error-support-window-busy'].status, body: { ...answer('error-support-window-busy', name).body, window: live } }
+    windowCount += 1
+    const now = new Date().toISOString()
+    const w = windowFrom('support-window-ask', name, { id: windowId(windowCount), asked_at: now })
+    c.windows.unshift(w)
+    return { status: examples['support-window-ask'].status, body: w }
+  }
+  if (method === 'GET' && !id) return { status: 200, body: { windows: c.windows } }
+  const w = c.windows.find((x) => x.id === id)
+  if (!w) return examples['error-support-window-not-found']
+  if (method === 'GET' && !closing) return { status: 200, body: w }
+  if (method !== 'POST' || !closing) return { status: 404, body: { error: `no ${method} on a window` } }
+  const example = body.close ? 'support-window-close' : 'support-window-close-unsigned'
+  const ex = examples[example].body
+  Object.assign(w, { state: ex.state, decides: null, closed_at: new Date().toISOString(), closed_by: ex.closed_by })
+  return { status: examples[example].status, body: w }
+}
+
+/** An owner approves cell `name`'s waiting window on their phone: it opens for its minutes from now. */
+function approve(name) {
+  const w = cells.get(name)?.windows?.find((x) => x.state === 'waiting')
+  if (!w) throw new Error(`cell ${name} has no window waiting`)
+  const now = Date.now()
+  const open = examples['support-window-get-open'].body
+  Object.assign(w, {
+    state: open.state,
+    decides: null,
+    decided_at: new Date(now).toISOString(),
+    opened_at: new Date(now).toISOString(),
+    ends_at: new Date(now + w.minutes * 60_000).toISOString(),
+  })
+}
+
 /** `POST /_fake/cells` from a test: `{name, state}` moves a cell on (`waiting`, `ready`, `failed`, `creating`),
  * `{name, gone: true}` makes the provisioner forget it, `{burst: true}` refuses suspensions as too many. */
 export function control(b) {
   if (typeof b.burst === 'boolean') burst = b.burst
   if (!b.name) return
   if (b.gone) return void cells.delete(b.name)
+  if (b.open) return approve(b.name)
   const c = cells.get(b.name)
   if (!c) throw new Error(`the fake provisioner has no cell ${b.name}`)
   c.state = b.state

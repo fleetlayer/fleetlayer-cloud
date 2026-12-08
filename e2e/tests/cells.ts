@@ -31,6 +31,12 @@ export async function cell(name: string, change: { state: Cell['state'] } | { go
   if (!res.ok) throw new Error(`the fake provisioner refused the change to ${name}: ${await res.text()}`)
 }
 
+/** An owner approves cell `name`'s waiting support window on their phone: it opens. */
+export async function approveWindow(name: string) {
+  const res = await fetch(`${fakes}/_fake/cells`, { method: 'POST', body: JSON.stringify({ name, open: true }) })
+  if (!res.ok) throw new Error(`the fake provisioner couldn't open ${name}'s window: ${await res.text()}`)
+}
+
 /** Run one of the app's commands with the run's settings (scripts/ci/e2e passes the app as E2E_APP_BIN). */
 async function app(...args: string[]) {
   const bin = process.env.E2E_APP_BIN
