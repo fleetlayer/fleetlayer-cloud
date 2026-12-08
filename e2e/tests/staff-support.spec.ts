@@ -84,6 +84,8 @@ test('an ask goes to the owner’s phone; once approved it’s open, and a signe
   await approveWindow(plane)
   const live = rows().filter({ hasText: 'sc-1234' }).first()
   await expect(live).toContainText('open', { timeout: 15_000 })
+  // Afresh for the shots: no paste or refusal left over from the asks above
+  await staff.reload()
   await live.getByRole('button', { name: 'Close…' }).click()
   await expect(staff.getByText(/fleetlayer support close --plane fp_abcdefghijklmnopqrstuvwxyz --window sw_/)).toBeVisible()
   // The "When" cell says until when it's open: a date, which differs every run
@@ -94,6 +96,8 @@ test('an ask goes to the owner’s phone; once approved it’s open, and a signe
   await staff.getByRole('button', { name: 'Close it', exact: true }).click()
   await expect(rows().filter({ hasText: 'sc-1234' }).first()).toContainText('closed')
   await expect(staff.getByRole('button', { name: 'Close…' })).toHaveCount(0)
+  await staff.reload()
+  await expect(rows().filter({ hasText: 'sc-1234' }).first()).toContainText('closed')
   await shot(staff, 'staff-support', [rows().filter({ hasText: 'sc-1234' }).first().locator('td.num').first()])
 })
 
