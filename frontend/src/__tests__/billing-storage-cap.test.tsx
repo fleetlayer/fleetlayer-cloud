@@ -18,7 +18,8 @@ const { Storage, SpendingCap } = await import('../pages/BillingPage')
 const plans: PlansData = {
   plans: [],
   trial_days: 14,
-  prices_decided: false,
+  beta: null,
+  prices_decided: true,
   stripe_enabled: true,
   storage_pack: { gb: 50, price_cents: 500 },
   max_storage_packs: 40,
@@ -33,14 +34,16 @@ function org(standing: Org['billing']['standing'], packs = 0): Org {
     members: [],
     invitations: [],
     billing: {
-      plan: standing === 'active' ? { id: 'team', name: 'Team' } : null,
+      plan: standing === 'active' ? { id: 'cloud', name: 'Fleetlayer Cloud' } : null,
       standing,
       trial_ends_at: '2026-12-19T12:00:00Z',
       renews_at: null,
       cancel_at_period_end: false,
       trialing: false,
       billing_problem: null,
-      storage: { included_gb: 50, packs, pack_gb: 50, total_gb: 50 + packs * 50 },
+      people: 5,
+      seats: 5,
+      storage: { included_gb: 50, per_person_gb: 10, packs, pack_gb: 50, total_gb: 50 + packs * 50 },
       monthly_cap_cents: null,
     },
   }
@@ -58,9 +61,10 @@ describe('storage packs', () => {
     expect(setStorage).toHaveBeenCalledWith(3)
   })
 
-  it('waits for a plan, and shows members no controls', () => {
+  it('pools the trial’s storage per person, and waits for a subscription', () => {
     render(<Storage org={org('trial')} plans={plans} canPay />)
-    expect(screen.getByText(/once there’s a plan/)).toBeTruthy()
+    expect(screen.getByText('(10 GB for each of its 5 people)')).toBeTruthy()
+    expect(screen.getByText(/once the organization subscribes/)).toBeTruthy()
     expect(screen.queryByLabelText('Storage packs')).toBeNull()
   })
 })

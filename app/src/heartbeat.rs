@@ -56,6 +56,13 @@ pub struct Heartbeats {
     /// The plane lapses job's token.
     #[env("FLEETLAYER_PLANE_LAPSES_HEARTBEAT_TOKEN", secret)]
     pub plane_lapses_token: Option<String>,
+    /// The plan's seats (every minute): each subscription's quantity following its organization's member count. It
+    /// fails when Stripe refused a change or couldn't be reached.
+    #[env("FLEETLAYER_SEATS_HEARTBEAT_URL")]
+    pub seats_url: Option<String>,
+    /// The seats job's token.
+    #[env("FLEETLAYER_SEATS_HEARTBEAT_TOKEN", secret)]
+    pub seats_token: Option<String>,
 }
 
 /// The jobs that push a heartbeat.
@@ -68,6 +75,7 @@ pub enum Heartbeat {
     Cells,
     TrialNotices,
     PlaneLapses,
+    Seats,
 }
 
 impl Heartbeats {
@@ -82,6 +90,7 @@ impl Heartbeats {
             Heartbeat::Cells => (&self.cells_url, &self.cells_token),
             Heartbeat::TrialNotices => (&self.trial_notices_url, &self.trial_notices_token),
             Heartbeat::PlaneLapses => (&self.plane_lapses_url, &self.plane_lapses_token),
+            Heartbeat::Seats => (&self.seats_url, &self.seats_token),
         };
         (url.as_deref(), token.as_deref())
     }

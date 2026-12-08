@@ -1,15 +1,16 @@
 //! Stripe's API, and the catalog billing uses, ported from today's server. Everything is a Stripe Product and Price,
 //! created on first use: each plan's product has a fixed ID (`fleetlayer_<plan>`), its monthly price is found by lookup
 //! key (`fleetlayer_<plan>_monthly`; a changed amount gets a new price, which takes the key), and the customer portal
-//! configuration is the one marked `metadata[fleetlayer]`. Stripe Tax is on everywhere, with billing addresses and tax
-//! IDs collected. From VisualCI (Apache-2.0, changed: a product per hosted plan, no credit pack).
+//! configuration is the one marked `metadata[fleetlayer]`, and the beta's coupon has a fixed ID too. Stripe Tax is on
+//! everywhere, with billing addresses and tax IDs collected. From VisualCI (Apache-2.0, changed: a product per hosted
+//! plan, the beta coupon, no credit pack).
 
 use laravel::db;
 use laravel::http::client;
 use serde_json::Value;
 use tokio::sync::OnceCell;
 
-use super::{PLANS, Plan, STORAGE_PACK};
+use super::{BETA_COUPON, LEGACY_PLANS, PLANS, Plan, STORAGE_PACK};
 
 /// Product tax code: Software as a service (SaaS), business use.
 const TAX_CODE: &str = "txcd_10103001";
@@ -92,10 +93,21 @@ pub fn price_lookup_key(plan: &Plan) -> String {
 pub const STORAGE_PRODUCT: &str = "fleetlayer_storage";
 pub const STORAGE_PRICE: &str = "fleetlayer_storage_monthly";
 
-/// The plan a price's lookup key names.
+/// The plan a price's lookup key names: a plan's own, or a legacy plan's (`fleetlayer_team_monthly`), which counts as
+/// the plan anyone can choose now.
 #[must_use]
 pub fn plan_for_lookup_key(key: &str) -> Option<Plan> {
-    PLANS.iter().find(|p| price_lookup_key(p) == key).copied()
+    if let Some(plan) = PLANS.iter().find(|p| price_lookup_key(p) == key) {
+        return Some(*plan);
+    }
+    let legacy = key.strip_prefix("fleetlayer_").and_then(|k| k.strip_suffix("_monthly"));
+    legacy.filter(|id| LEGACY_PLANS.contains(id)).and_then(super::plan_by_id)
+}
+
+/// Whether a price's lookup key is a plan's current price (not a legacy plan's).
+#[must_use]
+pub fn current_plan_price(key: &str) -> bool {
+    PLANS.iter().any(|p| price_lookup_key(p) == key)
 }
 
 /// The Stripe objects billing uses, by ID.
@@ -106,6 +118,8 @@ pub struct Catalog {
     /// The storage add-on's monthly price (per pack).
     pub storage_price: String,
     pub portal_configuration: String,
+    /// The beta's coupon (`BETA_COUPON`).
+    pub beta_coupon: String,
 }
 
 impl Catalog {
@@ -140,8 +154,37 @@ pub async fn ensure_catalog(key: &str) -> laravel::Result<Catalog> {
     ensure_product(key, STORAGE_PRODUCT, &format!("Fleetlayer storage: {} GB", STORAGE_PACK.gb)).await?;
     let storage_price = ensure_price(key, STORAGE_PRICE, STORAGE_PRODUCT, STORAGE_PACK.price_cents).await?;
     let portal_configuration = ensure_portal(key).await?;
-    tracing::info!(?prices, storage_price, portal_configuration, "Stripe catalog ready");
-    Ok(Catalog { prices, storage_price, portal_configuration })
+    let beta_coupon = ensure_coupon(key).await?;
+    tracing::info!(?prices, storage_price, portal_configuration, beta_coupon, "Stripe catalog ready");
+    Ok(Catalog { prices, storage_price, portal_configuration, beta_coupon })
+}
+
+/// The beta's coupon, created with its fixed ID the first time: half off the plan's product (not storage) for 12
+/// months. Stripe never changes a coupon's terms, so one with other terms is an error to sort out by hand.
+async fn ensure_coupon(key: &str) -> laravel::Result<String> {
+    let c = BETA_COUPON;
+    let product = product_id(&PLANS[0]);
+    let existing = match get(key, &format!("coupons/{}", c.id), &[]).await {
+        Ok(found) => found,
+        Err(_) => {
+            let form = [
+                ("id", c.id.to_string()),
+                ("name", c.name.to_string()),
+                ("percent_off", c.percent_off.to_string()),
+                ("duration", "repeating".to_string()),
+                ("duration_in_months", c.months.to_string()),
+                ("applies_to[products][0]", product.clone()),
+            ];
+            post(key, "coupons", &form).await?
+        }
+    };
+    let same = existing["percent_off"].as_f64().is_some_and(|p| (p - c.percent_off).abs() < 1e-9)
+        && existing["duration"] == "repeating"
+        && existing["duration_in_months"].as_i64() == Some(c.months);
+    if !same {
+        return Err(laravel::Error::msg(format!("Stripe: coupon {} has other terms than the beta's", c.id)));
+    }
+    Ok(c.id.to_string())
 }
 
 async fn ensure_product(key: &str, id: &str, name: &str) -> laravel::Result<()> {

@@ -1,11 +1,10 @@
-// From VisualCI (Apache-2.0), changed: hosted plans with a trial, storage packs and a spending cap (sc-9503); no
-// credits, credit packs, usage tab or rates.
+// From VisualCI (Apache-2.0), changed: one per-person plan with a trial (sc-9579), storage packs and a spending cap
+// (sc-9503); no credits, credit packs, usage tab or rates.
 import { useState } from 'react'
 import { Link, useParams } from '@tanstack/react-router'
 import {
   useAddPaymentMethod,
   useBillingPortal,
-  useCheckout,
   useInvoices,
   useMakeDefaultMethod,
   useOrg,
@@ -16,10 +15,10 @@ import {
   useSetCap,
   useSetRenewal,
   useSetStorage,
-  useSwitchPlan,
 } from '../api/hooks'
 import type { BillingSummary, Org, PlansData } from '../api/types'
 import { QueryState } from '../components/QueryState'
+import { PlanOffer } from './BillingPlan'
 import { Button, ErrorBox, Help, Pill, Skeleton, TableWrap } from '../components/ui'
 import { errorMessage } from '../api/client'
 import { billingDate, daysLeft } from '../lib/billing'
@@ -51,7 +50,7 @@ export function BillingPage({ tab }: { tab: BillingTab }) {
           <h1>
             Billing{' '}
             <Help>
-              A monthly plan for the organization, after a trial. Admins and the billing owner choose it, and can stop
+              One plan, priced per person a month, after a trial. Admins and the billing owner subscribe, and can stop
               it renewing at any time.
             </Help>
           </h1>
@@ -74,10 +73,10 @@ export function BillingPage({ tab }: { tab: BillingTab }) {
           <div className="billing-grid">
             <StandingPanel org={o} canPay={canPay} />
             <section className="plans">
-              <h2>Plans</h2>
-              {plans.isPending && <Skeleton lines={3} height={52} />}
+              <h2>Plan</h2>
+              {plans.isPending && <Skeleton lines={1} height={52} />}
               {plans.isError && <ErrorBox error={plans.error} />}
-              {plans.data && <PlanList org={o} plans={plans.data} canPay={canPay} />}
+              {plans.data && <PlanOffer org={o} plans={plans.data} canPay={canPay} />}
             </section>
           </div>
           {/* Keyed on the saved values, so a save or a webhook's update resets the forms to them */}
@@ -114,7 +113,7 @@ function StandingPanel({ org, canPay }: { org: Org; canPay: boolean }) {
           <div className="muted">
             Ends {billingDate(b.trial_ends_at)} (
             {daysLeft(b.trial_ends_at) === 0 ? 'today' : `${daysLeft(b.trial_ends_at)} days left`}). No card needed
-            until you choose a plan.
+            until you subscribe.
           </div>
         </>
       )}
@@ -122,7 +121,7 @@ function StandingPanel({ org, canPay }: { org: Org; canPay: boolean }) {
         <>
           <div className="balance-big">No plan</div>
           <p className="notice" data-tone="changed">
-            The trial is over. Choose a plan to keep going.
+            The trial is over. Subscribe to keep going.
           </p>
         </>
       )}
@@ -193,103 +192,8 @@ function StandingPanel({ org, canPay }: { org: Org; canPay: boolean }) {
   )
 }
 
-/** The plans: choose one (Stripe Checkout) without a subscription, or switch to another with one (charged or credited
- * at once, for the rest of the month). */
-function PlanList({ org, plans, canPay }: { org: Org; plans: PlansData; canPay: boolean }) {
-  const b = org.billing
-  const checkout = useCheckout(org.slug)
-  const switchPlan = useSwitchPlan(org.slug)
-  const [switching, setSwitching] = useState<string | null>(null)
-  const subscribed = b.standing === 'active' || b.standing === 'past_due'
-  if (b.standing === 'staff') return <p className="muted">The Staff plan has no price and no limits.</p>
-  return (
-    <>
-      <ul className="plan-list">
-        {plans.plans.map((p) => {
-          const current = subscribed && p.id === b.plan?.id
-          return (
-            <li key={p.id} className="plan" data-current={current || undefined}>
-              <div>
-                <div className="plan-name">
-                  {p.name} {current && <Pill tone="accent">current</Pill>}
-                </div>
-                <div className="muted">
-                  {p.summary} {p.storage_gb} GB of storage.
-                </div>
-              </div>
-              <div className="plan-price">
-                {p.price_cents === null ? (
-                  <span className="muted">Price to come</span>
-                ) : (
-                  <>
-                    <strong className="mono">{money(p.price_cents)}</strong>
-                    <span className="muted">a month</span>
-                  </>
-                )}
-              </div>
-              <div className="plan-action">
-                {!current && subscribed && switching !== p.id && (
-                  <Button size="sm" disabled={!canPay || !plans.stripe_enabled} onClick={() => setSwitching(p.id)}>
-                    Switch
-                  </Button>
-                )}
-                {!current && subscribed && switching === p.id && (
-                  <>
-                    <Button
-                      size="sm"
-                      variant="primary"
-                      loading={switchPlan.isPending}
-                      onClick={() => switchPlan.mutate(p.id, { onSuccess: () => setSwitching(null) })}
-                    >
-                      Switch to {p.name}
-                    </Button>
-                    <Button size="sm" variant="ghost" onClick={() => setSwitching(null)}>
-                      Cancel
-                    </Button>
-                  </>
-                )}
-                {!subscribed && (
-                  <Button
-                    variant="primary"
-                    size="sm"
-                    disabled={!plans.stripe_enabled || !canPay}
-                    loading={checkout.isPending && checkout.variables === p.id}
-                    onClick={() => checkout.mutate(p.id)}
-                  >
-                    Choose
-                  </Button>
-                )}
-              </div>
-            </li>
-          )
-        })}
-      </ul>
-      {!plans.stripe_enabled && <p className="muted hint">Plans can’t be bought here yet.</p>}
-      {plans.stripe_enabled && !plans.prices_decided && (
-        <p className="muted hint">Stripe test mode: these prices are placeholders.</p>
-      )}
-      {plans.stripe_enabled && b.standing === 'trial' && (
-        <p className="muted hint">
-          Choose a plan now and the first charge comes when the trial ends, on {billingDate(b.trial_ends_at)} (or at
-          once, in its last two days).
-        </p>
-      )}
-      {plans.stripe_enabled && !canPay && (
-        <p className="muted hint">Only admins and the billing owner can choose the plan.</p>
-      )}
-      {switching && (
-        <p className="muted hint">
-          The difference for the rest of this billing period is charged (or credited) now, on the card on file.
-        </p>
-      )}
-      {checkout.isError && <p className="field-error">{errorMessage(checkout.error)}</p>}
-      {switchPlan.isError && switching && <p className="field-error">{errorMessage(switchPlan.error)}</p>}
-    </>
-  )
-}
-
-/** Sync and backup storage: the plan's, plus storage packs on the subscription, which admins and the billing owner
- * change here. */
+/** Sync and backup storage: the plan's for each person, pooled, plus storage packs on the subscription, which admins
+ * and the billing owner change here. */
 export function Storage({ org, plans, canPay }: { org: Org; plans: PlansData | undefined; canPay: boolean }) {
   const st = org.billing.storage
   const subscribed = org.billing.standing === 'active' || org.billing.standing === 'past_due'
@@ -305,8 +209,8 @@ export function Storage({ org, plans, canPay }: { org: Org; plans: PlansData | u
         <h2>
           Storage{' '}
           <Help label="About storage">
-            Storage for synced files and backups. Each plan includes some; storage packs add {st.pack_gb} GB each, on
-            the same monthly bill.
+            Storage for synced files and backups. Each person brings {st.per_person_gb} GB, shared by the whole
+            organization; storage packs add {st.pack_gb} GB each, on the same monthly bill.
           </Help>
         </h2>
       </div>
@@ -314,12 +218,12 @@ export function Storage({ org, plans, canPay }: { org: Org; plans: PlansData | u
         <strong className="mono">{st.total_gb} GB</strong>{' '}
         <span className="muted">
           {st.packs > 0
-            ? `(${st.included_gb} GB with the plan and ${st.packs} storage ${st.packs === 1 ? 'pack' : 'packs'})`
-            : org.billing.standing === 'trial'
-              ? '(the trial includes the Solo plan’s storage)'
-              : org.billing.standing === 'lapsed'
-                ? '(none until there’s a plan)'
-                : '(with the plan)'}
+            ? `(${st.included_gb} GB for its people and ${st.packs} storage ${st.packs === 1 ? 'pack' : 'packs'})`
+            : org.billing.standing === 'lapsed'
+              ? '(none until it subscribes)'
+              : org.billing.people === 1
+                ? `(${st.per_person_gb} GB for its one person)`
+                : `(${st.per_person_gb} GB for each of its ${org.billing.people} people)`}
         </span>
       </p>
       {canPay && subscribed && plans && (
@@ -357,7 +261,9 @@ export function Storage({ org, plans, canPay }: { org: Org; plans: PlansData | u
           </p>
         </>
       )}
-      {canPay && !subscribed && <p className="muted hint">Storage packs can be added once there’s a plan.</p>}
+      {canPay && !subscribed && (
+        <p className="muted hint">Storage packs can be added once the organization subscribes.</p>
+      )}
       {set.isError && <p className="field-error">{errorMessage(set.error)}</p>}
     </section>
   )

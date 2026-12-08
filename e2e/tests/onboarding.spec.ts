@@ -88,9 +88,9 @@ test('a plane deleted after the provisioner had it still counts', async () => {
 
 test('a subscription lifts the rule for its organization', async () => {
   await page.goto(`/${second.slug}/billing`)
-  await page.getByRole('listitem').filter({ hasText: 'Solo' }).getByRole('button', { name: 'Choose' }).click()
+  await page.locator('.plans').getByRole('button', { name: 'Subscribe' }).click()
   await page.getByRole('button', { name: 'Pay with card 4242' }).click()
-  await expect(page.locator('.usage-panel').getByText('Solo', { exact: true })).toBeVisible()
+  await expect(page.locator('.usage-panel').getByText('Fleetlayer Cloud', { exact: true })).toBeVisible()
 
   await start(second.slug)
   await name('orla-two', 'Available.')

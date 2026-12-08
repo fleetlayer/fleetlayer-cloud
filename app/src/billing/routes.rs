@@ -1,18 +1,19 @@
-//! The billing page's routes (`/api/ui/...`, the web app's session), ported from today's server: the plans, Checkout
-//! for a plan, switching plans, storage packs, the monthly spending cap, Stripe's customer portal (card, invoices),
+//! The billing page's routes (`/api/ui/...`, the web app's session), ported from today's server: the plan, Checkout
+//! for it (a seat per member), storage packs, the monthly spending cap, Stripe's customer portal (card, invoices),
 //! cancelling and resuming renewal, payment methods and invoices. Only an
 //! organization's admins and its billing owner choose the plan and pay; another member gets a 403, anyone else a 404.
 //! Cancelling renewal needs only the login (design §2: a lost device never keeps charges going). From VisualCI
-//! (Apache-2.0, changed: hosted plans with a trial; no credit packs or automatic reloads).
+//! (Apache-2.0, changed: one per-person plan with a trial and a beta coupon; no plan switching, credit packs or
+//! automatic reloads).
 
 use laravel::auth::Authenticated;
 use laravel::db;
 use laravel::prelude::*;
 use serde_json::{Value, json};
 
+use super::stripe::STORAGE_PRICE;
 use super::stripe::{self, Method, catalog, checkout_tax_fields, ensure_customer};
-use super::stripe::{STORAGE_PRICE, plan_for_lookup_key};
-use super::{MAX_STORAGE_PACKS, PLANS, PRICES_DECIDED, Plan, STAFF, STORAGE_PACK, TRIAL_DAYS, live_status, plan_by_id};
+use super::{BETA_COUPON, MAX_STORAGE_PACKS, PLANS, PRICES_DECIDED, STAFF, STORAGE_PACK, TRIAL_DAYS, live_status};
 use crate::config::HostUrls;
 use crate::config::Stripe;
 use crate::models::User;
@@ -24,7 +25,6 @@ pub fn routes(route: &mut Router) {
     route.post("/api/ui/orgs/{org}/billing/portal", portal);
     route.post("/api/ui/orgs/{org}/billing/cancel", cancel);
     route.post("/api/ui/orgs/{org}/billing/resume", resume);
-    route.put("/api/ui/orgs/{org}/billing/plan", switch_plan);
     route.put("/api/ui/orgs/{org}/billing/storage", set_storage);
     route.put("/api/ui/orgs/{org}/billing/cap", set_cap);
     route.get("/api/ui/orgs/{org}/billing/payment-methods", payment_methods);
@@ -81,18 +81,6 @@ async fn billing_org(user: &User, slug: &str) -> laravel::Result<BillingOrg> {
 }
 
 /// Stripe's secret key, or a 400 when payments aren't set up.
-/// A paid plan (never Staff) to buy or switch to, for an organization the user may bill, once the prices are set.
-async fn paid_plan(user: &User, org: &str, plan: &str, stripe: &Stripe) -> laravel::Result<(Plan, BillingOrg)> {
-    let plan = plan_by_id(plan)
-        .filter(|plan| plan.id != STAFF.id)
-        .ok_or_else(|| laravel::abort_with(400, "the plans are solo, team and company"))?;
-    let org = billing_org(user, org).await?;
-    if !stripe.can_sell() {
-        return Err(laravel::abort_with(400, "the plans' prices aren't set yet"));
-    }
-    Ok((plan, org))
-}
-
 fn key(stripe: &Stripe) -> laravel::Result<&str> {
     stripe
         .secret_key
@@ -105,9 +93,10 @@ fn app_url(app: &HostUrls) -> String {
     app.app_url().to_string()
 }
 
-/// `GET /api/ui/billing/plans`: the plans anyone can choose, the trial's length, and whether they can be bought. A
-/// price shows only once it's decided, or with a test key (where the placeholders can be tried).
-pub async fn plans(stripe: laravel::config::Section<Stripe>) -> Json<Value> {
+/// `GET /api/ui/billing/plans` (signed in: prices show only in the app): the plan, priced per person a month, the
+/// trial's length, the beta's discount while it runs, and whether it can be bought. A price shows once it's decided,
+/// or with a test key.
+pub async fn plans(_: Authenticated<User>, stripe: laravel::config::Section<Stripe>) -> Json<Value> {
     let show_prices = PRICES_DECIDED || stripe.live() == Some(false);
     let plans: Vec<Value> = PLANS
         .iter()
@@ -116,9 +105,11 @@ pub async fn plans(stripe: laravel::config::Section<Stripe>) -> Json<Value> {
                     "price_cents": show_prices.then_some(p.price_cents) })
         })
         .collect();
+    let beta = super::beta().then(|| json!({ "percent_off": BETA_COUPON.percent_off, "months": BETA_COUPON.months }));
     Json(json!({
         "plans": plans,
         "trial_days": TRIAL_DAYS,
+        "beta": beta,
         "storage_pack": { "gb": STORAGE_PACK.gb, "price_cents": show_prices.then_some(STORAGE_PACK.price_cents) },
         "max_storage_packs": MAX_STORAGE_PACKS,
         "prices_decided": PRICES_DECIDED,
@@ -126,35 +117,29 @@ pub async fn plans(stripe: laravel::config::Section<Stripe>) -> Json<Value> {
     }))
 }
 
-#[laravel::input]
-#[validate(authenticated)]
-pub struct CheckoutParams {
-    #[validate(required)]
-    plan: String,
-}
-
 /// Stripe asks for a Checkout trial to end at least two days ahead; a shorter remainder is charged at once.
 const MIN_CHECKOUT_TRIAL_SECONDS: i64 = 2 * 24 * 3600 + 3600;
 
-/// `POST /api/ui/orgs/{org}/billing/checkout`: Stripe Checkout for a plan (flexible billing mode, Stripe Tax). During
-/// the trial, the subscription starts with the trial's remaining days, so nothing is charged before it ends.
+/// `POST /api/ui/orgs/{org}/billing/checkout`: Stripe Checkout for the plan, a seat per member (flexible billing mode,
+/// Stripe Tax), with the beta's coupon while the beta runs. During the trial, the subscription starts with the trial's
+/// remaining days, so nothing is charged before it ends. The seats follow the members from then on (`billing::seats`).
 pub async fn checkout(
     Authenticated(user): Authenticated<User>,
     Params(org): Params<String>,
     stripe: laravel::config::Section<Stripe>,
     app: laravel::config::Section<HostUrls>,
-    Valid(p): Valid<CheckoutParams>,
 ) -> laravel::Result<Json<Value>> {
     let key = key(&stripe)?;
-    let (plan, org) = paid_plan(&user, &org, &p.plan, &stripe).await?;
+    let org = billing_org(&user, &org).await?;
+    if !stripe.can_sell() {
+        return Err(laravel::abort_with(400, "the plan's price isn't set yet"));
+    }
+    let plan = PLANS[0];
     if org.plan == STAFF.id {
         return Err(laravel::abort_with(400, "this organization is on the Staff plan"));
     }
     if org.subscription.is_some() && live_status(org.status.as_deref()) {
-        return Err(laravel::abort_with(
-            400,
-            "this organization has a subscription: change its plan in Manage billing",
-        ));
+        return Err(laravel::abort_with(400, "this organization already has a subscription"));
     }
     let catalog = catalog(key).await?;
     let price = catalog.price(plan.id).ok_or_else(|| laravel::Error::msg("no price for the plan"))?.to_string();
@@ -167,12 +152,15 @@ pub async fn checkout(
         ("cancel_url", format!("{base}?checkout=cancelled")),
         ("client_reference_id", org.id.to_string()),
         ("line_items[0][price]", price),
-        ("line_items[0][quantity]", "1".to_string()),
+        ("line_items[0][quantity]", super::people(org.id).await?.max(1).to_string()),
         ("metadata[organization_id]", org.id.to_string()),
         ("metadata[plan]", plan.id.to_string()),
         ("subscription_data[metadata][organization_id]", org.id.to_string()),
         ("subscription_data[billing_mode][type]", "flexible".to_string()),
     ];
+    if super::beta() {
+        form.push(("discounts[0][coupon]", catalog.beta_coupon.clone()));
+    }
     if org.trial_left >= MIN_CHECKOUT_TRIAL_SECONDS {
         form.push(("subscription_data[trial_end]", org.trial_ends.to_string()));
     }
@@ -228,7 +216,7 @@ pub async fn resume(
 /// unless it's paid up: a subscription whose payment failed takes no new charges until the card is fixed.
 async fn live_subscription(key: &str, org: &BillingOrg, paid_up: bool) -> laravel::Result<(String, Value)> {
     let Some(id) = org.subscription.clone().filter(|_| live_status(org.status.as_deref())) else {
-        return Err(laravel::abort_with(400, "this organization has no subscription: choose a plan first"));
+        return Err(laravel::abort_with(400, "this organization has no subscription: subscribe first"));
     };
     if paid_up {
         require_paid_up(org)?;
@@ -249,48 +237,14 @@ fn require_paid_up(org: &BillingOrg) -> laravel::Result<()> {
 }
 
 /// A change that charges goes through only if its invoice is paid: with Stripe's default (`allow_incomplete`), a
-/// declined card would still get the bigger plan or more storage.
+/// declined card would still get more storage.
 const CHARGED: [(&str, &str); 2] =
     [("proration_behavior", "always_invoice"), ("payment_behavior", "error_if_incomplete")];
 
-/// The subscription's item whose price has this lookup key, or (`plan`) any plan's: its ID and quantity.
-fn item(sub: &Value, plan: bool, lookup_key: &str) -> Option<(String, i64)> {
-    sub["items"]["data"].as_array()?.iter().find_map(|i| {
-        let key = i["price"]["lookup_key"].as_str()?;
-        let wanted = if plan { plan_for_lookup_key(key).is_some() } else { key == lookup_key };
-        if !wanted {
-            return None;
-        }
-        Some((i["id"].as_str()?.to_string(), i["quantity"].as_i64().unwrap_or(1)))
-    })
-}
-
-#[laravel::input]
-#[validate(authenticated)]
-pub struct SwitchParams {
-    #[validate(required)]
-    plan: String,
-}
-
-/// `PUT /api/ui/orgs/{org}/billing/plan` (admins and the billing owner): switch the subscription to another plan.
-/// The difference is invoiced at once, so a switch up and then a cancellation can't skip paying for it.
-pub async fn switch_plan(
-    Authenticated(user): Authenticated<User>,
-    Params(org): Params<String>,
-    stripe: laravel::config::Section<Stripe>,
-    Valid(p): Valid<SwitchParams>,
-) -> laravel::Result<Json<Value>> {
-    let key = key(&stripe)?;
-    let (plan, org) = paid_plan(&user, &org, &p.plan, &stripe).await?;
-    let (id, sub) = live_subscription(key, &org, true).await?;
-    let (item_id, _) = item(&sub, true, "").ok_or_else(|| laravel::Error::msg("the subscription has no plan"))?;
-    let price = catalog(key).await?.price(plan.id).ok_or_else(|| laravel::Error::msg("no price"))?.to_string();
-    let mut form = vec![("items[0][id]", item_id), ("items[0][price]", price)];
-    form.extend(CHARGED.map(|(k, v)| (k, v.to_string())));
-    stripe::request(key, Method::Post, &format!("subscriptions/{id}"), &form, None).await?;
-    tracing::info!(org_id = org.id, plan = plan.id, by = user.id, "plan switched");
-    // The webhook records it, and emails the billing contact
-    Ok(Json(json!({ "plan": plan.id })))
+/// The subscription's item whose price has this lookup key: its ID and quantity.
+fn item(sub: &Value, lookup_key: &str) -> Option<(String, i64)> {
+    let i = sub["items"]["data"].as_array()?.iter().find(|i| i["price"]["lookup_key"].as_str() == Some(lookup_key))?;
+    Some((i["id"].as_str()?.to_string(), i["quantity"].as_i64().unwrap_or(1)))
 }
 
 #[laravel::input]
@@ -314,7 +268,7 @@ pub async fn set_storage(
     }
     let org = billing_org(&user, &org).await?;
     if !stripe.can_sell() {
-        return Err(laravel::abort_with(400, "the plans' prices aren't set yet"));
+        return Err(laravel::abort_with(400, "the plan's price isn't set yet"));
     }
     let packs = p.packs;
     let org_id = org.id;
@@ -323,7 +277,7 @@ pub async fn set_storage(
         db::query!(tx, "SELECT pg_advisory_xact_lock(hashtext('fleetlayer-storage'), {org_id}::int)").select().await?;
         // Fewer packs charge nothing, so they're allowed with a failed payment; more need a paid-up subscription
         let (id, sub) = live_subscription(key, &org, false).await?;
-        let current = item(&sub, false, STORAGE_PRICE);
+        let current = item(&sub, STORAGE_PRICE);
         let more = packs > current.as_ref().map_or(0, |(_, n)| i32::try_from(*n).unwrap_or(i32::MAX));
         if more {
             require_paid_up(&org)?;
@@ -353,7 +307,7 @@ pub async fn set_storage(
             packs
         } else {
             let updated = stripe::request(key, Method::Post, &format!("subscriptions/{id}"), &form, None).await?;
-            item(&updated, false, STORAGE_PRICE).map_or(0, |(_, n)| i32::try_from(n).unwrap_or(0))
+            item(&updated, STORAGE_PRICE).map_or(0, |(_, n)| i32::try_from(n).unwrap_or(0))
         };
         db::query!(tx, "UPDATE organizations SET storage_packs = {packs}, updated_at = now() WHERE id = {org_id}")
             .update()
@@ -403,9 +357,9 @@ pub async fn portal(
 ) -> laravel::Result<Json<Value>> {
     let key = key(&stripe)?;
     let org = billing_org(&user, &org).await?;
-    // The portal's configuration lists the plans' prices: none are made with a live key until they're decided
+    // The catalog (the portal's configuration among it) isn't made with a live key until the prices are decided
     if !stripe.can_sell() {
-        return Err(laravel::abort_with(400, "the plans' prices aren't set yet"));
+        return Err(laravel::abort_with(400, "the plan's price isn't set yet"));
     }
     let Some(customer) = org.customer.clone() else {
         return Err(laravel::abort_with(400, "this organization hasn't paid for anything yet"));

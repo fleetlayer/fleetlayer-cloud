@@ -1,5 +1,5 @@
 // The account page (frontend/src/pages/AccountPage.tsx): a personal access token is shown once, works on the API as
-// its owner, and stops working when it's deleted; turning off plan-change emails stops them, and only them.
+// its owner, and stops working when it's deleted; the plan-change emails' setting is saved.
 import { type Page, expect, request, test } from '@playwright/test'
 import { emailTo, emailsTo } from './mail'
 import { signedIn } from './session'
@@ -8,7 +8,6 @@ import { shot } from './shots'
 test.describe.configure({ mode: 'serial' })
 
 const owner = 'tia@e2e.test'
-const org = 'tia'
 
 let page: Page
 
@@ -106,20 +105,7 @@ async function feedback(token: string) {
   await staff.close()
 }
 
-/** Subscribe the organization through the fake Stripe's Checkout. */
-async function subscribe() {
-  await page.goto(`/${org}/billing`)
-  await page.getByRole('listitem').filter({ hasText: 'Solo' }).getByRole('button', { name: 'Choose' }).click()
-  await page.getByRole('button', { name: 'Pay with card 4242' }).click()
-  await expect(page).toHaveURL(new RegExp(`/${org}/billing\\?checkout=success$`))
-}
-
-async function switchTo(plan: string) {
-  await page.getByRole('listitem').filter({ hasText: plan }).getByRole('button', { name: 'Switch' }).click()
-  await page.getByRole('button', { name: `Switch to ${plan}` }).click()
-  await expect(page.locator('.usage-panel').getByText(plan, { exact: true })).toBeVisible()
-}
-
+// With one plan there's no plan to switch to (sc-9579), so no plan-change email to send here: the setting alone
 test('plan-change emails can be turned off, and on again', async () => {
   await page.goto('/account')
   const receipts = page.getByRole('checkbox', { name: 'Plan changes' })
@@ -129,17 +115,8 @@ test('plan-change emails can be turned off, and on again', async () => {
   await expect(receipts).not.toBeChecked()
   await page.reload()
   await expect(receipts).not.toBeChecked()
-
-  await subscribe()
-  await switchTo('Team')
-
-  await page.goto('/account')
   await receipts.click()
   await expect(receipts).toBeChecked()
-  await page.goto(`/${org}/billing`)
-  await switchTo('Company')
-
-  // The second change's email came, and the first, made while they were off, never did
-  await emailTo(owner, `${org} is now on the Company plan`)
-  expect(await emailsTo(owner, `${org} is now on the Team plan`)).toEqual([])
+  await page.reload()
+  await expect(receipts).toBeChecked()
 })

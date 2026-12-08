@@ -95,6 +95,8 @@ Each scheduled job pushes its result to a [Gatus](https://gatus.io) external end
 | `FLEETLAYER_TRIAL_NOTICES_HEARTBEAT_TOKEN` | string |  | Secret. The trial emails' token. |
 | `FLEETLAYER_PLANE_LAPSES_HEARTBEAT_URL` | string |  | Lapsed organizations' planes (hourly): the emails, suspending and resuming. It fails when a step that's due didn't happen (the provisioner refused or couldn't be reached, or an email wasn't queued). |
 | `FLEETLAYER_PLANE_LAPSES_HEARTBEAT_TOKEN` | string |  | Secret. The plane lapses job's token. |
+| `FLEETLAYER_SEATS_HEARTBEAT_URL` | string |  | The plan's seats (every minute): each subscription's quantity following its organization's member count. It fails when Stripe refused a change or couldn't be reached. |
+| `FLEETLAYER_SEATS_HEARTBEAT_TOKEN` | string |  | Secret. The seats job's token. |
 
 ## Hosted planes
 

@@ -16,8 +16,8 @@ const { StaffFeedbackPage } = await import('../pages/StaffFeedbackPage')
 const preview = {
   label: 'Plan changed',
   kind: 'plan_changed',
-  subject: 'Acme is now on the Team plan',
-  text: 'Acme moved from the Solo plan to the Team plan.',
+  subject: 'Acme is now on the Fleetlayer Cloud plan',
+  text: 'Acme moved from No plan to the Fleetlayer Cloud plan.',
   html: '<p>Acme moved</p>',
   can_turn_off: true,
 }
@@ -41,10 +41,10 @@ describe('the staff emails page', () => {
     })
     renderLive(<StaffEmailsPage />)
     expect(await screen.findByTitle('Plan changed')).toBeTruthy()
-    expect(screen.getByText('Subject: Acme is now on the Team plan')).toBeTruthy()
+    expect(screen.getByText('Subject: Acme is now on the Fleetlayer Cloud plan')).toBeTruthy()
     expect(screen.getByText('can be turned off')).toBeTruthy()
     fireEvent.click(screen.getByRole('radio', { name: 'Text' }))
-    expect(screen.getByText('Acme moved from the Solo plan to the Team plan.')).toBeTruthy()
+    expect(screen.getByText('Acme moved from No plan to the Fleetlayer Cloud plan.')).toBeTruthy()
     expect(screen.queryByTitle('Plan changed')).toBeNull()
 
     expect(screen.getByText(/acme, 5 attempts, failed .*: Postmark answered 422/)).toBeTruthy()

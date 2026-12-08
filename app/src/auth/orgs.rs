@@ -132,7 +132,7 @@ pub async fn show(
     let invitations = if admin { super::invitation_admin::pending(org_id).await? } else { Vec::new() };
     Ok(Json(json!({
         "slug": org.slug, "name": org.name, "role": role.as_str(),
-        "billing": crate::billing::summary(&org),
+        "billing": crate::billing::summary(&org).await?,
         // This month's metered usage against the cap, for those who manage billing
         "spending": if billing { Some(crate::billing::usage::spending(&org).await?) } else { None },
         "billing_email": if billing { org.billing_email.clone() } else { None },

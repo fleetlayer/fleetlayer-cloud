@@ -143,7 +143,7 @@ async fn open_checkouts_are_expired_first_and_stripe_down_keeps_it(app: Applicat
 async fn a_live_subscription_ends_with_its_organization(app: Application) -> laravel::Result<()> {
     let (id, grace, ada) = acme().await?;
     db::query!(
-        "UPDATE organizations SET stripe_subscription_id = 'sub_1', subscription_status = 'active', plan = 'team' \
+        "UPDATE organizations SET stripe_subscription_id = 'sub_1', subscription_status = 'active', plan = 'cloud' \
          WHERE id = {id}"
     )
     .update()

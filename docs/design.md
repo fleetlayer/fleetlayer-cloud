@@ -139,26 +139,38 @@ Carried over from VisualCI and kept working, though only staff use them while th
   It's the hook for hosted Fleetlayer's rule that the billing owner can stop future charges with their login alone
   (sc-9503).
 - Personal API tokens (`flc_…`, stored hashed) and device sign-in for a CLI.
-- **Plans and the trial** (`app/src/billing/`, sc-9503): Solo, Team and Company, monthly Stripe subscriptions,
-  and Staff for DocSpring's own; no free plan. An organization's trial ends 14 days after its creator signed up, with
+- **The plan and the trial** (`app/src/billing/`, sc-9503, sc-9579): one plan, Fleetlayer Cloud (`cloud`), $20 per
+  person a month with every feature, as a monthly Stripe subscription whose quantity is the member count; Staff for
+  DocSpring's own; no free plan. Every member counts as a person, read-only members too. The seat sync
+  (`app/src/billing/seats.rs`, every minute, heartbeat `FLEETLAYER_SEATS_HEARTBEAT_URL`) notices any organization
+  whose subscription's quantity (`organizations.seats`, from the webhook) differs from its member count, whatever
+  changed the members, and sets it in Stripe, prorated and invoiced at once (`always_invoice`, without
+  `error_if_incomplete`: a declined card makes it past due rather than keeping someone out). Checkout starts with a
+  seat per member. While sign-ups are closed (the invite-only beta), Checkout applies the `fleetlayer_beta` coupon:
+  50% off the plan's product for 12 months, which is $10 per person (a percentage, since Stripe takes an amount off
+  once per invoice, not per seat; storage packs stay full price). Solo, Team and Company were placeholders before
+  the decision: a legacy plan or price counts as Fleetlayer Cloud, and the seat sync moves such a subscription onto
+  the plan's price (production had none). An organization's trial ends 14 days after its creator signed up, with
   no card (it's the person's trial: organizations made later share its end). Subscribing in the trial starts the
   subscription with the trial's remaining days. `billing::standing` says trial, active, past due, lapsed or staff;
   anything new that costs money checks it. Past due (Stripe retrying a failed payment) counts as paid up for
   `FLEETLAYER_PAST_DUE_DAYS` (14) from the first failure (`organizations.payment_failing_since`), then as lapsed. The billing owner or an admin cancels renewal with the login alone
-  (design §2). Switching plans and storage packs are our own endpoints (Stripe's portal can't change a subscription
-  with more than one item), charged or credited at once (`always_invoice`). Anything that charges uses
+  (design §2). Storage packs are our own endpoint (Stripe's portal can't change a subscription with more than one
+  item), charged or credited at once (`always_invoice`). Anything that charges uses
   `error_if_incomplete`, so a declined card changes nothing, and a subscription whose payment failed takes no
-  additions until the card is fixed. The card and invoices go through Stripe's portal. The webhook keeps the plan (from the plan item's lookup key), status, renewal date, cancellation and storage
-  packs on the organization. Only a subscription's own events set its status (Checkout's only records it); an ended subscription keeps its ID so late events can't revive it; a second live subscription shows a notice until one is cancelled, and cancelling the tracked one adopts the other. `unpaid` (Stripe gave up) counts as lapsed.
+  additions until the card is fixed. The card and invoices go through Stripe's portal. The webhook keeps the plan (from the plan item's lookup key), its seats, status, renewal date, cancellation and
+  storage packs on the organization. Only a subscription's own events set its status (Checkout's only records it); an ended subscription keeps its ID so late events can't revive it; a second live subscription shows a notice until one is cancelled, and cancelling the tracked one adopts the other. `unpaid` (Stripe gave up) counts as lapsed.
   The billing contact is emailed when the plan changes, when the subscription ends (its own email, which nobody can
   turn off) and once when Stripe gives up on a payment (`unpaid`); Stripe emails each failed payment itself. While the
   plans can be bought, an organization with no plan hears three days before its trial ends and once it's over
-  (`app/src/billing/notices.rs`, hourly, once per trial end); one made after its person's trial ended hears nothing. The prices are placeholders until
-  Nathan sets them (sc-9579): until `billing::PRICES_DECIDED`, the app shows none and Checkout refuses with a live
-  key. Stripe is optional: without its keys the app runs without billing. Renting a hosted machine will need a card
+  (`app/src/billing/notices.rs`, hourly, once per trial end); one made after its person's trial ended hears nothing. Prices show only in the signed-in app
+  (`GET /api/ui/billing/plans` needs a session), never on the waitlist or fleetlayer.ai; `billing::PRICES_DECIDED`
+  is set since Nathan decided them (sc-9579). Stripe is optional: without its keys the app runs without billing. Renting a hosted machine will need a card
   whatever the standing.
-- **Storage and the spending cap** (`app/src/billing/usage.rs`, sc-9503): each plan includes sync and backup storage,
-  and storage packs (50 GB each, placeholder sizes and prices until sc-9579) are a quantity on the subscription. The
+- **Storage and the spending cap** (`app/src/billing/usage.rs`, sc-9503): each person brings 10 GB of sync and backup
+  storage, pooled across the organization (in the trial too; none once lapsed), and storage packs (50 GB for $5 a
+  month each) are a quantity on the subscription. Nothing is stored for sync yet: the allowance is what the page
+  shows until sync ships. The
   billing owner sets a monthly cap on metered usage. Anything that costs by use calls `usage::charge` before it starts:
   it locks the organization, refuses once lapsed or past the cap (counted per calendar month, UTC), and records the
   charge once per organization by its reference in `usage_charges` (the same reference with other values is an
@@ -313,4 +325,5 @@ Every scheduled task pushes its result to its own Gatus external endpoint (`FLEE
 | waitlist_prune | hourly | the prune failed |
 | trial_notices | hourly | the run failed, or an organization due a trial email has none queued |
 | plane_lapses | hourly | the run failed, or a lapsed organization's plane wasn't suspended or resumed when due (the provisioner refused, couldn't be reached or isn't configured), or one of its emails wasn't queued |
+| seats | every minute | the run failed, or Stripe refused or couldn't be reached for a subscription whose seats differ from its member count |
 | cells | every minute | the provisioner can't be reached or refuses, a cell failed or is gone under a live plane, a plane waited over 10 minutes to be asked for or a cell over 30 to start |

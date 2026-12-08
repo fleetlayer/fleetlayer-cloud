@@ -37,12 +37,12 @@ test('deleting an organization with a subscription says it ends at once, with no
   })
   expect(made.ok(), `creating answered ${made.status()}`).toBeTruthy()
   await sql(
-    `UPDATE organizations SET stripe_subscription_id = 'sub_e2e', subscription_status = 'active', plan = 'team',
+    `UPDATE organizations SET stripe_subscription_id = 'sub_e2e', subscription_status = 'active', plan = 'cloud',
        current_period_end = '2027-01-15T00:00:00Z' WHERE slug = 'paying'`,
   )
 
   await page.goto('/paying')
-  await expect(page.getByRole('note')).toContainText('Its Team subscription ends at once, with no refund')
+  await expect(page.getByRole('note')).toContainText('Its Fleetlayer Cloud subscription ends at once, with no refund')
   await page.getByLabel('Type paying to confirm').fill('paying')
   await shot(page, 'org-delete-subscription')
 

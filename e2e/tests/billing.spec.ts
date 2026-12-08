@@ -1,12 +1,12 @@
 // Billing (app/src/billing, the billing page's three tabs) against the fake Stripe (e2e/fakes/stripe.mjs), whose
-// webhooks the app checks with its own signature check: the trial, choosing a plan through Checkout (turning back, a
+// webhooks the app checks with its own signature check: the trial, subscribing through Checkout (turning back, a
 // declined card, then paying, during the trial so the first charge waits for its end), the card on file, another card
 // added and made the default before the first can go, the invoices, and Stripe's customer portal. A date counted
 // from today is masked in the screenshots.
 import { type Page, expect, test } from '@playwright/test'
 import { sql } from './seed'
 import { shot } from './shots'
-import { subscriptionsOf } from './stripe'
+import { checkoutsOf, subscriptionsOf } from './stripe'
 
 const owner = 'billie@e2e.test'
 const org = 'billie'
@@ -24,35 +24,34 @@ test.beforeAll(async ({ browser }) => {
 /** The standing panel's line under the plan's name: the trial's end or the renewal, a date counted from today. */
 const dates = () => [page.locator('.usage-panel > .muted').nth(1), page.locator('.plans .hint').filter({ hasText: /trial ends/ })]
 
-async function choose(plan: string) {
-  await page.getByRole('listitem').filter({ hasText: plan }).getByRole('button', { name: 'Choose' }).click()
+async function subscribe() {
+  await page.locator('.plans').getByRole('button', { name: 'Subscribe' }).click()
   await expect(page.getByRole('heading', { name: 'Fake Stripe Checkout' })).toBeVisible()
-  await expect(page.getByText(`Subscribe: fleetlayer_${plan.toLowerCase()}_monthly`)).toBeVisible()
+  await expect(page.getByText('Subscribe: fleetlayer_cloud_monthly')).toBeVisible()
 }
 
-test('a new organization is in its trial, with every plan to choose from', async () => {
+test('a new organization is in its trial, with the one plan priced per person and the beta’s discount', async () => {
   await page.goto(`/${org}/billing`)
   await expect(page.getByRole('heading', { name: 'Billing', level: 1 })).toBeVisible()
   const panel = page.locator('.usage-panel')
   await expect(panel.getByText('Trial', { exact: true })).toBeVisible()
-  await expect(panel).toContainText(/\(1[34] days left\)\. No card needed until you choose a plan\./)
-  for (const [plan, price] of [
-    ['Solo', '$20'],
-    ['Team', '$50'],
-    ['Company', '$250'],
-  ]) {
-    const row = page.getByRole('listitem').filter({ hasText: plan })
-    await expect(row).toContainText(`${price}a month`)
-    await expect(row.getByRole('button', { name: 'Choose' })).toBeEnabled()
-  }
-  await expect(page.getByText('Stripe test mode: these prices are placeholders.')).toBeVisible()
-  await expect(page.getByText('(the trial includes the Solo plan’s storage)')).toBeVisible()
-  await expect(page.getByText('Storage packs can be added once there’s a plan.')).toBeVisible()
+  await expect(panel).toContainText(/\(1[34] days left\)\. No card needed until you subscribe\./)
+  const plans = page.locator('.plans')
+  await expect(plans.getByRole('listitem')).toHaveCount(1)
+  const row = plans.getByRole('listitem')
+  await expect(row).toContainText('Fleetlayer Cloud')
+  await expect(row).toContainText('$20per person a month')
+  await expect(row).toContainText('10 GB of storage per person, shared by the organization.')
+  await expect(row.getByRole('button', { name: 'Subscribe' })).toBeEnabled()
+  await expect(plans).toContainText('1 person: $20 a month. Everyone in the organization counts, read-only members too')
+  await expect(plans).toContainText('In the beta: 50% off for the first 12 months, so $10 per person a month.')
+  await expect(page.getByText('(10 GB for its one person)')).toBeVisible()
+  await expect(page.getByText('Storage packs can be added once the organization subscribes.')).toBeVisible()
   await shot(page, 'billing-trial', dates())
 })
 
 test('turning back from Checkout changes nothing', async () => {
-  await choose('Solo')
+  await subscribe()
   await page.getByRole('button', { name: 'Cancel' }).click()
   await expect(page).toHaveURL(new RegExp(`/${org}/billing\\?checkout=cancelled$`))
   await expect(page.locator('.usage-panel').getByText('Trial', { exact: true })).toBeVisible()
@@ -61,7 +60,7 @@ test('turning back from Checkout changes nothing', async () => {
 })
 
 test('a declined card stays on Checkout; a good one subscribes, charged when the trial ends', async () => {
-  await choose('Team')
+  await subscribe()
   await page.getByRole('button', { name: 'Pay with a declined card' }).click()
   await expect(page.getByRole('alert')).toHaveText('Your card was declined.')
 
@@ -69,21 +68,23 @@ test('a declined card stays on Checkout; a good one subscribes, charged when the
   await expect(page).toHaveURL(new RegExp(`/${org}/billing\\?checkout=success$`))
   // The webhook names the plan; the page shows it once the app has it
   const panel = page.locator('.usage-panel')
-  await expect(panel.getByText('Team', { exact: true })).toBeVisible()
+  await expect(panel.getByText('Fleetlayer Cloud', { exact: true })).toBeVisible()
   await expect(panel).toContainText(/In the trial: first charged /)
-  await expect(page.getByRole('listitem').filter({ hasText: 'Team' })).toContainText('current')
-  await expect(page.getByRole('listitem').filter({ hasText: 'Solo' }).getByRole('button', { name: 'Switch' })).toBeVisible()
-  await expect(page.getByText('50 GB', { exact: true })).toBeVisible()
+  await expect(page.locator('.plans').getByRole('listitem')).toContainText('current')
+  await expect(page.locator('.plans').getByRole('button', { name: 'Subscribe' })).toHaveCount(0)
+  await expect(page.getByText('10 GB', { exact: true })).toBeVisible()
   await expect(page.getByLabel('Storage packs')).toHaveValue('0')
   await expect(panel.getByRole('button', { name: 'Manage billing' })).toBeVisible()
   await shot(page, 'billing-subscribed', dates())
 
-  // Stripe holds one subscription for it: the Team plan, in the trial, nothing charged
+  // Stripe holds one subscription for it: the plan, a seat for its one person, in the trial, nothing charged, and
+  // Checkout was asked for the beta's coupon
   const [{ id }] = await sql<{ id: number }>('SELECT id FROM organizations WHERE slug = $1', [org])
   const subs = await subscriptionsOf(id)
-  expect(subs.map((s) => [s.status, s.items.data.map((i) => i.price.lookup_key)])).toEqual([
-    ['trialing', ['fleetlayer_team_monthly']],
+  expect(subs.map((s) => [s.status, s.items.data.map((i) => [i.price.lookup_key, i.quantity])])).toEqual([
+    ['trialing', [['fleetlayer_cloud_monthly', 1]]],
   ])
+  expect((await checkoutsOf(id)).map((c) => c.discounts)).toContainEqual([{ coupon: 'fleetlayer_beta' }])
 })
 
 test('the card from Checkout is on file; another is added and made the default, and only then can the first go', async () => {

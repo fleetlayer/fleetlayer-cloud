@@ -99,7 +99,7 @@ async fn the_outbox_queues_once_respects_choices_and_sends(_app: Application) ->
     let (org, _ada, bea) = org_with_admins().await?;
     let bea_id = bea.id;
     db::query!("UPDATE users SET email_receipts = false WHERE id = {bea_id}").update().await?;
-    let changed = Kind::PlanChanged { from: "Solo".into(), to: "Team".into() };
+    let changed = Kind::PlanChanged { from: "No plan".into(), to: "Fleetlayer Cloud".into() };
     let postmark = client::fake().with("api.postmarkapp.com/*", json!({ "MessageID": "x" }));
     // Only Ada: Bea turned receipt emails off. The delivery job runs at once in tests (sync queue).
     assert_eq!(notify::queue(&changed, To::Admins(org), None, "plan_changed:1").await?, 1);

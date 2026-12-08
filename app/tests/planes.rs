@@ -236,7 +236,7 @@ async fn a_lapsed_organization_cant_ask_for_a_plane(app: Application) -> laravel
     assert!(refused.text().contains("trial is over"), "{}", refused.text());
     // Paid up again: it goes through
     db::query!(
-        "UPDATE organizations SET stripe_subscription_id = 'sub_1', subscription_status = 'active', plan = 'solo' \
+        "UPDATE organizations SET stripe_subscription_id = 'sub_1', subscription_status = 'active', plan = 'cloud' \
          WHERE id = {id}"
     )
     .update()

@@ -19,13 +19,10 @@ const { BillingPage } = await import('../pages/BillingPage')
 
 const base = '/api/ui/orgs/acme'
 const plans: PlansData = {
-  plans: [
-    { id: 'solo', name: 'Solo', summary: 'One person.', price_cents: 2000, storage_gb: 10 },
-    { id: 'team', name: 'Team', summary: 'People and teams.', price_cents: 5000, storage_gb: 50 },
-    { id: 'company', name: 'Company', summary: 'Your own sign-in.', price_cents: null, storage_gb: 200 },
-  ],
+  plans: [{ id: 'cloud', name: 'Fleetlayer Cloud', summary: 'Every feature.', price_cents: 2000, storage_gb: 10 }],
   trial_days: 14,
-  prices_decided: false,
+  beta: { percent_off: 50, months: 12 },
+  prices_decided: true,
   stripe_enabled: true,
   storage_pack: { gb: 50, price_cents: 500 },
   max_storage_packs: 40,
@@ -47,9 +44,11 @@ function org(billing: Partial<BillingSummary> = {}, over: Partial<Org> = {}): Or
 
 const team: Partial<BillingSummary> = {
   standing: 'active',
-  plan: { id: 'team', name: 'Team' },
+  plan: { id: 'cloud', name: 'Fleetlayer Cloud' },
+  people: 3,
+  seats: 3,
   renews_at: '2027-01-08T09:00:00Z',
-  storage: { included_gb: 50, packs: 0, pack_gb: 50, total_gb: 50 },
+  storage: { included_gb: 30, per_person_gb: 10, packs: 0, pack_gb: 50, total_gb: 30 },
 }
 
 function open(o: Org, tab: 'plan' | 'payment-methods' | 'invoices' = 'plan', routes: Routes = {}) {
@@ -59,38 +58,53 @@ function open(o: Org, tab: 'plan' | 'payment-methods' | 'invoices' = 'plan', rou
 }
 
 const mutations = (sent: Sent[]) => sent.filter((s) => s.method !== 'GET')
-/** A plan's row in the list of plans. */
-const plan = (name: string) =>
-  within(document.querySelector('.plan-list') as HTMLElement)
-    .getByText(new RegExp(`^${name}`))
-    .closest('li')!
+/** The plan's row. */
+const plan = () => document.querySelector('.plan-list li') as HTMLElement
 const jan1 = billingDate('2027-01-01T09:00:00Z')
 const jan8 = billingDate('2027-01-08T09:00:00Z')
 
 describe('the billing page’s plan tab', () => {
-  it('shows the trial, its end and the plans to choose, with why choosing failed', async () => {
-    const sent = open(org({ trial_ends_at: '2027-01-01T09:00:00Z' }), 'plan', {
+  it('shows the trial, its end and the plan per person with the beta’s price, with why subscribing failed', async () => {
+    const sent = open(org({ trial_ends_at: '2027-01-01T09:00:00Z', people: 2 }), 'plan', {
       [`POST ${base}/billing/checkout`]: [502, { description: 'Stripe is unavailable.' }],
     })
     expect(await screen.findByText('Trial')).toBeTruthy()
     expect(screen.getByText(new RegExp(`Ends ${jan1}`))).toBeTruthy()
-    expect(await screen.findByText('Price to come')).toBeTruthy()
-    expect(screen.getByText('Stripe test mode: these prices are placeholders.')).toBeTruthy()
+    expect(await screen.findByText('per person a month')).toBeTruthy()
+    expect(plan().textContent).toContain('$20')
+    expect(screen.getByText(/^2 people: \$40 a month\. Everyone in the organization counts/)).toBeTruthy()
+    expect(screen.getByText(/50% off for the first 12 months, so \$10 per person a month/)).toBeTruthy()
     expect(screen.getByText(new RegExp(`the first charge comes when the trial ends, on ${jan1}`))).toBeTruthy()
-    expect(screen.getByText('(the trial includes the Solo plan’s storage)')).toBeTruthy()
-    expect(screen.getByText('Storage packs can be added once there’s a plan.')).toBeTruthy()
+    expect(screen.getByText('Storage packs can be added once the organization subscribes.')).toBeTruthy()
 
-    const solo = plan('Solo')
-    fireEvent.click(within(solo).getByRole('button', { name: 'Choose' }))
+    fireEvent.click(within(plan()).getByRole('button', { name: 'Subscribe' }))
     expect(await screen.findByText('Stripe is unavailable.')).toBeTruthy()
-    expect(mutations(sent)).toEqual([{ method: 'POST', path: `${base}/billing/checkout`, body: { plan: 'solo' } }])
+    expect(mutations(sent)).toEqual([{ method: 'POST', path: `${base}/billing/checkout`, body: {} }])
+  })
+
+  it('shows a subscription’s seats, with no beta offer or Subscribe button', async () => {
+    open(org({ ...team, people: 4 }))
+    expect(await screen.findByText('current')).toBeTruthy()
+    expect(screen.getByText(/^3 people: \$60 a month/)).toBeTruthy()
+    expect(screen.queryByText(/50% off/)).toBeNull()
+    expect(within(plan()).queryByRole('button', { name: 'Subscribe' })).toBeNull()
+  })
+
+  it('says when the price isn’t decided', async () => {
+    serve({
+      [`GET ${base}`]: org(),
+      'GET /api/ui/billing/plans': { ...plans, plans: [{ ...plans.plans[0], price_cents: null }] },
+    })
+    renderLive(<BillingPage tab="plan" />)
+    expect(await screen.findByText('Price to come')).toBeTruthy()
+    expect(screen.queryByText(/a month\./)).toBeNull()
   })
 
   it('says a lapsed organization has no plan, and a staff one is never billed', async () => {
     open(org({ standing: 'lapsed', billing_problem: 'The last payment failed.' }))
-    expect(await screen.findByText('The trial is over. Choose a plan to keep going.')).toBeTruthy()
+    expect(await screen.findByText('The trial is over. Subscribe to keep going.')).toBeTruthy()
     expect(screen.getByText('The last payment failed.')).toBeTruthy()
-    expect(screen.getByText('(none until there’s a plan)')).toBeTruthy()
+    expect(screen.getByText('(none until it subscribes)')).toBeTruthy()
     cleanup()
 
     open(org({ standing: 'staff' }))
@@ -122,30 +136,6 @@ describe('the billing page’s plan tab', () => {
     expect(mutations(again).map((s) => s.path)).toEqual([`${base}/billing/resume`])
   })
 
-  it('switches plan after a confirming step, and a refusal clears when it’s cancelled', async () => {
-    const sent = open(org({ ...team, standing: 'past_due', billing_problem: 'Payment failed.' }), 'plan', {
-      [`PUT ${base}/billing/plan`]: (body: unknown) =>
-        (body as { plan: string }).plan === 'solo'
-          ? { plan: 'solo' }
-          : [402, { description: 'Your card was declined.' }],
-    })
-    expect(await screen.findByText('Payment failed.')).toBeTruthy()
-    const company = (await screen.findByText(/^Company/), plan('Company'))
-    expect(within(plan('Team')).getByText('current')).toBeTruthy()
-    fireEvent.click(within(company).getByRole('button', { name: 'Switch' }))
-    expect(screen.getByText(/The difference for the rest of this billing period is charged/)).toBeTruthy()
-    fireEvent.click(within(company).getByRole('button', { name: 'Switch to Company' }))
-    expect(await screen.findByText('Your card was declined.')).toBeTruthy()
-    fireEvent.click(within(company).getByRole('button', { name: 'Cancel' }))
-    expect(screen.queryByText('Your card was declined.')).toBeNull()
-
-    const solo = plan('Solo')
-    fireEvent.click(within(solo).getByRole('button', { name: 'Switch' }))
-    fireEvent.click(within(solo).getByRole('button', { name: 'Switch to Solo' }))
-    await waitFor(() => expect(within(solo).queryByRole('button', { name: 'Switch to Solo' })).toBeNull())
-    expect(mutations(sent).map((s) => s.body)).toEqual([{ plan: 'company' }, { plan: 'solo' }])
-  })
-
   it('says where Manage billing failed, and saves the billing email', async () => {
     const sent = open(org(team, { billing_email: 'old@example.com' }), 'plan', {
       [`POST ${base}/billing/portal`]: [503, { description: 'The portal is down.' }],
@@ -167,18 +157,18 @@ describe('the billing page’s plan tab', () => {
   })
 
   it('shows a member the plan without the controls', async () => {
-    open(org(team, { role: 'member', can_manage_billing: false }))
-    expect(await screen.findByText('Only admins and the billing owner can choose the plan.')).toBeTruthy()
+    open(org({}, { role: 'member', can_manage_billing: false }))
+    expect(await screen.findByText('Only admins and the billing owner can subscribe.')).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Manage billing' })).toBeNull()
     expect(screen.queryByRole('link', { name: 'Invoices' })).toBeNull()
-    expect((within(plan('Solo')).getByRole('button') as HTMLButtonElement).disabled).toBe(true)
+    expect((within(plan()).getByRole('button') as HTMLButtonElement).disabled).toBe(true)
     expect(screen.queryByLabelText('Billing email')).toBeNull()
   })
 
   it('says when plans can’t be bought or couldn’t be loaded', async () => {
     serve({ [`GET ${base}`]: org(), 'GET /api/ui/billing/plans': { ...plans, stripe_enabled: false } })
     renderLive(<BillingPage tab="plan" />)
-    expect(await screen.findByText('Plans can’t be bought here yet.')).toBeTruthy()
+    expect(await screen.findByText('The plan can’t be bought here yet.')).toBeTruthy()
     cleanup()
 
     serve({ [`GET ${base}`]: org(), 'GET /api/ui/billing/plans': [500, { description: 'No plans today.' }] })
@@ -243,7 +233,7 @@ const invoice = (id: string, status: string, url: string | null) => ({
   id,
   number: `E2E-${id}`,
   created: 1_798_000_000,
-  description: '1 × Fleetlayer Team',
+  description: '3 × Fleetlayer Cloud',
   total: 5000,
   currency: 'usd',
   status,

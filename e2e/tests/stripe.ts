@@ -23,8 +23,16 @@ interface Invoice {
   status: string
 }
 
+/** A Checkout session as the fake Stripe holds it. */
+interface Checkout {
+  mode: string
+  metadata?: Record<string, string>
+  discounts: { coupon: string }[]
+}
+
 interface State {
   customers: { id: string; email: string; metadata: Record<string, string> }[]
+  checkouts: Checkout[]
   subscriptions: Subscription[]
   invoices: Invoice[]
 }
@@ -39,6 +47,11 @@ export async function stripe(): Promise<State> {
 /** The subscriptions of the organization with the database ID `orgId`, as their metadata names it. */
 export async function subscriptionsOf(orgId: number): Promise<Subscription[]> {
   return (await stripe()).subscriptions.filter((s) => s.metadata.organization_id === String(orgId))
+}
+
+/** The Checkout sessions the app made for the organization with the database ID `orgId`. */
+export async function checkoutsOf(orgId: number): Promise<Checkout[]> {
+  return (await stripe()).checkouts.filter((c) => c.metadata?.organization_id === String(orgId))
 }
 
 async function control(body: Record<string, unknown>) {

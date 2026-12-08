@@ -1,6 +1,6 @@
-//! Hosted plans (sc-9503): signed webhook events only; a subscription sets the plan, its state and renewal, and its
-//! end takes the plan away; an older event never undoes a newer one; Checkout keeps the trial; the billing owner
-//! cancels renewal with the login alone; placeholder prices are never sold with a live key.
+//! Hosted Fleetlayer's plan (sc-9503, sc-9579): signed webhook events only; a subscription sets the plan, its state
+//! and renewal, and its end takes the plan away; an older event never undoes a newer one; Checkout keeps the trial and
+//! takes a seat per member; the billing owner cancels renewal with the login alone; the price shows only signed in.
 
 use app::billing::webhook::verify_signature;
 use app::models::User;
@@ -104,32 +104,35 @@ async fn subscriptions_set_the_plan_and_older_events_change_nothing(app: Applica
     user_in(org, "admin@example.com", "admin").await?;
     let meta = json!({ "organization_id": org.to_string() });
     // Checkout records the subscription and the plan, but not a status: that's the subscription's own events'
-    post(&app, checkout_completed(org, "sub_1", "team", 100)).await.assert_ok();
-    assert_eq!(state(org).await?, ("team".into(), None, false, None, Some("sub_1".into()), None));
+    post(&app, checkout_completed(org, "sub_1", "cloud", 100)).await.assert_ok();
+    assert_eq!(state(org).await?, ("cloud".into(), None, false, None, Some("sub_1".into()), None));
     let emails =
         || async { db::query!("SELECT count(*) FROM emails WHERE kind = 'plan_changed'").scalar::<i64>().await };
     assert_eq!(emails().await?, Some(0), "nothing's paid yet");
     // The subscription's created event, older than Checkout's, still applies
-    post(&app, subscription("created", org, "sub_1", "active", "team", 90)).await.assert_ok();
+    post(&app, subscription("created", org, "sub_1", "active", "cloud", 90)).await.assert_ok();
     assert_eq!(state(org).await?.1.as_deref(), Some("active"));
 
-    // A change in the portal: the plan comes from the price, with its renewal and a cancellation.
+    // A change in the portal, still on a placeholder plan's price: that counts as the one plan, with its renewal and a
+    // cancellation, and its seats are unknown until the seat sync moves it onto the plan's price
     post(
         &app,
         json!({ "type": "customer.subscription.updated", "created": 200, "data": { "object": {
         "id": "sub_1", "customer": "cus_1", "status": "active", "cancel_at_period_end": true, "metadata": meta,
-        "items": { "data": [ { "price": { "lookup_key": "fleetlayer_company_monthly" },
+        "items": { "data": [ { "quantity": 3, "price": { "lookup_key": "fleetlayer_company_monthly" },
                                "current_period_end": 1_900_000_000 } ] } } } }),
     )
     .await
     .assert_ok();
     assert_eq!(
         state(org).await?,
-        ("company".into(), Some("active".into()), true, Some(1_900_000_000), Some("sub_1".into()), None)
+        ("cloud".into(), Some("active".into()), true, Some(1_900_000_000), Some("sub_1".into()), None)
     );
-    assert_eq!(emails().await?, Some(1), "the billing contact hears of the new plan");
+    assert_eq!(emails().await?, Some(0), "one plan: no plan change to announce");
+    let seats: Option<i32> = db::query!("SELECT seats FROM organizations WHERE id = {org}").scalar().await?.flatten();
+    assert_eq!(seats, None, "a legacy price's quantity isn't the plan's seats");
 
-    post(&app, subscription("updated", org, "sub_1", "past_due", "company", 250)).await.assert_ok();
+    post(&app, subscription("updated", org, "sub_1", "past_due", "cloud", 250)).await.assert_ok();
     let problem = state(org).await?.5;
     assert!(problem.is_some_and(|p| p.contains("payment failed")), "past due shows a problem");
 
@@ -146,12 +149,12 @@ async fn subscriptions_set_the_plan_and_older_events_change_nothing(app: Applica
     };
     assert_eq!(
         kinds().await?.flatten().as_deref(),
-        Some("plan_changed,subscription_ended"),
+        Some("subscription_ended"),
         "its end is its own email, not a plan change to \"No plan\""
     );
     // A late "active", from before the cancellation or the same second, can't bring it back
     for created in [200, 300] {
-        post(&app, subscription("updated", org, "sub_1", "active", "company", created))
+        post(&app, subscription("updated", org, "sub_1", "active", "cloud", created))
             .await
             .assert_ok()
             .assert_json_path("ignored", "an ended subscription");
@@ -159,9 +162,9 @@ async fn subscriptions_set_the_plan_and_older_events_change_nothing(app: Applica
     assert_eq!(state(org).await?.0, "none");
 
     // Subscribing again starts afresh, whichever event comes first
-    post(&app, checkout_completed(org, "sub_2", "solo", 500)).await.assert_ok();
-    assert_eq!(state(org).await?, ("solo".into(), None, false, None, Some("sub_2".into()), None));
-    post(&app, subscription("created", org, "sub_2", "active", "solo", 490)).await.assert_ok();
+    post(&app, checkout_completed(org, "sub_2", "cloud", 500)).await.assert_ok();
+    assert_eq!(state(org).await?, ("cloud".into(), None, false, None, Some("sub_2".into()), None));
+    post(&app, subscription("created", org, "sub_2", "active", "cloud", 490)).await.assert_ok();
     assert_eq!(state(org).await?.1.as_deref(), Some("active"));
     Ok(())
 }
@@ -169,14 +172,14 @@ async fn subscriptions_set_the_plan_and_older_events_change_nothing(app: Applica
 #[laravel::test(app = stripe_test_key)]
 async fn a_second_subscription_shows_until_one_is_cancelled(app: Application) -> laravel::Result<()> {
     let org = org().await?;
-    post(&app, subscription("created", org, "sub_a", "active", "team", 100)).await.assert_ok();
+    post(&app, subscription("created", org, "sub_a", "active", "cloud", 100)).await.assert_ok();
     // A second one, live: a notice, and it's not the one tracked
-    post(&app, subscription("created", org, "sub_b", "active", "solo", 110))
+    post(&app, subscription("created", org, "sub_b", "active", "cloud", 110))
         .await
         .assert_ok()
         .assert_json_path("ignored", "another subscription");
     let row = state(org).await?;
-    assert_eq!((row.0.as_str(), row.4.as_deref()), ("team", Some("sub_a")));
+    assert_eq!((row.0.as_str(), row.4.as_deref()), ("cloud", Some("sub_a")));
     assert!(row.5.as_deref().is_some_and(|p| p.contains("two subscriptions")));
     // Cancelling the second clears it
     post(
@@ -188,11 +191,11 @@ async fn a_second_subscription_shows_until_one_is_cancelled(app: Application) ->
     .assert_ok();
     assert_eq!(state(org).await?.5, None);
     // Again, and this time the tracked one is cancelled: the other is adopted from Stripe
-    post(&app, subscription("updated", org, "sub_c", "active", "solo", 130)).await.assert_ok();
+    post(&app, subscription("updated", org, "sub_c", "active", "cloud", 130)).await.assert_ok();
     let listed = json!({ "data": [
         { "id": "sub_a", "status": "canceled" },
         { "id": "sub_c", "customer": "cus_1", "status": "active",
-          "items": { "data": [ { "price": { "lookup_key": "fleetlayer_solo_monthly" },
+          "items": { "data": [ { "price": { "lookup_key": "fleetlayer_cloud_monthly" },
                                  "current_period_end": 1_900_000_000 } ] } } ] });
     let stripe = client::fake().with("api.stripe.com/v1/subscriptions*", listed);
     post(
@@ -205,7 +208,7 @@ async fn a_second_subscription_shows_until_one_is_cancelled(app: Application) ->
     stripe.assert_sent(|r| r.url().contains("/v1/subscriptions?") && r.url().contains("customer=cus_1"));
     assert_eq!(
         state(org).await?,
-        ("solo".into(), Some("active".into()), false, Some(1_900_000_000), Some("sub_c".into()), None)
+        ("cloud".into(), Some("active".into()), false, Some(1_900_000_000), Some("sub_c".into()), None)
     );
     Ok(())
 }
@@ -229,12 +232,12 @@ async fn an_unpaid_subscription_lapses(app: Application) -> laravel::Result<()> 
     o.payment_failing_since = Some(now - laravel::time::SignedDuration::from_hours(24 * 13));
     assert_eq!(standing(&o, now), Standing::PastDue);
     // The pages say by when: a day from now
-    let by = app::billing::summary(&o)["payment_due_by"].as_str().map(str::to_string);
+    let by = app::billing::summary(&o).await?["payment_due_by"].as_str().map(str::to_string);
     let expected = (now + laravel::time::SignedDuration::from_hours(24)).strftime("%Y-%m-%d").to_string();
     assert!(by.as_deref().is_some_and(|b| b.starts_with(&expected)), "{by:?}");
     o.payment_failing_since = Some(now - laravel::time::SignedDuration::from_hours(24 * 14));
     assert_eq!(standing(&o, now), Standing::Lapsed, "failing for two weeks");
-    assert_eq!(app::billing::summary(&o)["payment_due_by"], serde_json::Value::Null, "only while it counts");
+    assert_eq!(app::billing::summary(&o).await?["payment_due_by"], serde_json::Value::Null, "only while it counts");
     o.payment_failing_since = None;
     o.subscription_status = Some("incomplete".into());
     assert_eq!(standing(&o, now), Standing::Lapsed, "never paid");
@@ -248,8 +251,8 @@ async fn stripe_giving_up_on_a_payment_emails_once(app: Application) -> laravel:
     user_in(org, "admin@example.com", "admin").await?;
     let stopped =
         || async { db::query!("SELECT count(*) FROM emails WHERE kind = 'payment_stopped'").scalar::<i64>().await };
-    post(&app, subscription("created", org, "sub_1", "active", "solo", 100)).await.assert_ok();
-    post(&app, subscription("updated", org, "sub_1", "past_due", "solo", 200)).await.assert_ok();
+    post(&app, subscription("created", org, "sub_1", "active", "cloud", 100)).await.assert_ok();
+    post(&app, subscription("updated", org, "sub_1", "past_due", "cloud", 200)).await.assert_ok();
     assert_eq!(stopped().await?, Some(0), "Stripe still retries, and emails the failure itself");
     let since = || async {
         db::query!("SELECT payment_failing_since FROM organizations WHERE id = {org}")
@@ -258,14 +261,14 @@ async fn stripe_giving_up_on_a_payment_emails_once(app: Application) -> laravel:
             .map(Option::flatten)
     };
     let first = since().await?.expect("the first failure is recorded");
-    post(&app, subscription("updated", org, "sub_1", "unpaid", "solo", 300)).await.assert_ok();
+    post(&app, subscription("updated", org, "sub_1", "unpaid", "cloud", 300)).await.assert_ok();
     assert_eq!(stopped().await?, Some(1), "Stripe gave up: we say so");
     // Stripe retries its events, and sends another update for the same unpaid subscription
-    post(&app, subscription("updated", org, "sub_1", "unpaid", "solo", 300)).await.assert_ok();
-    post(&app, subscription("updated", org, "sub_1", "unpaid", "solo", 400)).await.assert_ok();
+    post(&app, subscription("updated", org, "sub_1", "unpaid", "cloud", 300)).await.assert_ok();
+    post(&app, subscription("updated", org, "sub_1", "unpaid", "cloud", 400)).await.assert_ok();
     assert_eq!(stopped().await?, Some(1), "once per subscription");
     assert_eq!(since().await?, Some(first), "counted from the first failure, not the latest");
-    post(&app, subscription("updated", org, "sub_1", "active", "solo", 500)).await.assert_ok();
+    post(&app, subscription("updated", org, "sub_1", "active", "cloud", 500)).await.assert_ok();
     assert_eq!(since().await?, None, "paid: over");
     let recipient: Option<String> =
         db::query!("SELECT recipient FROM emails WHERE kind = 'payment_stopped'").scalar().await?;
@@ -291,25 +294,25 @@ async fn admins_and_the_billing_owner_check_out_keeping_the_trial(app: Applicati
         create!(User { pid: laravel::str::uuid7(), name: "Out", email: "out@example.com", staff: false }).await?;
     // Every Stripe call answers with an object that has an ID, a URL and an empty list
     let stripe = client::fake()
-        .with("api.stripe.com/*", json!({ "id": "cs_1", "url": "https://checkout.stripe.test/cs_1", "data": [] }));
+        .with("api.stripe.com/*", json!({ "id": "cs_1", "url": "https://checkout.stripe.test/cs_1", "data": [], "percent_off": 50.0, "duration": "repeating", "duration_in_months": 12 }));
     app.get("/api/ui/billing/plans")
         .await
         .assert_ok()
         .assert_json_path("stripe_enabled", true)
         .assert_json_path("trial_days", 14)
-        .assert_json_path("plans.1.id", "team")
-        .assert_json_path("plans.1.price_cents", 5_000);
-    let checkout = |user: &User, plan: &str| {
+        .assert_json_path("plans.0.id", "cloud")
+        .assert_json_path("plans.0.price_cents", 2_000)
+        .assert_json_path("beta", serde_json::Value::Null);
+    assert_eq!(app.get("/api/ui/billing/plans").await.json()["plans"].as_array().map(Vec::len), Some(1));
+    let checkout = |user: &User| {
         app.post("/api/ui/orgs/acme/billing/checkout")
             .acting_as(user)
             .header("sec-fetch-site", "same-origin")
-            .json(json!({ "plan": plan }))
+            .json(json!({}))
     };
-    checkout(&outsider, "team").await.assert_status(404);
-    checkout(&reader, "team").await.assert_status(403);
-    checkout(&admin, "staff").await.assert_status(400);
-    checkout(&admin, "free").await.assert_status(400);
-    checkout(&admin, "team").await.assert_ok().assert_json_path("url", "https://checkout.stripe.test/cs_1");
+    checkout(&outsider).await.assert_status(404);
+    checkout(&reader).await.assert_status(403);
+    checkout(&admin).await.assert_ok().assert_json_path("url", "https://checkout.stripe.test/cs_1");
     let customer: Option<String> = db::query!("SELECT stripe_customer_id FROM organizations WHERE id = {org}")
         .scalar::<Option<String>>()
         .await?
@@ -318,6 +321,9 @@ async fn admins_and_the_billing_owner_check_out_keeping_the_trial(app: Applicati
     let session = |r: &laravel::http::client::Request| r.url().ends_with("/v1/checkout/sessions");
     let body = |r: &laravel::http::client::Request| String::from_utf8_lossy(r.body()).into_owned();
     stripe.assert_sent(|r| session(r) && body(r).contains("trial_end"));
+    // A seat per member, the read-only one too; sign-ups are open here, so no beta coupon
+    stripe.assert_sent(|r| session(r) && body(r).contains("line_items%5B0%5D%5Bquantity%5D=2"));
+    stripe.assert_sent(|r| session(r) && !body(r).contains("discounts"));
     // The billing owner checks out too, whatever their role; with the trial nearly over, it's charged at once.
     let reader_id = reader.id;
     db::query!(
@@ -327,7 +333,7 @@ async fn admins_and_the_billing_owner_check_out_keeping_the_trial(app: Applicati
     .update()
     .await?;
     let before = stripe.sent().len();
-    checkout(&reader, "solo").await.assert_ok();
+    checkout(&reader).await.assert_ok();
     let sent = stripe.sent();
     let last = sent[before..].iter().rfind(|r| session(r)).expect("a Checkout session");
     assert!(!body(last).contains("trial_end"), "two days or less of trial left: no trial on the subscription");
@@ -344,23 +350,19 @@ fn with_live_key() -> Application {
 }
 
 #[laravel::test(app = with_live_key)]
-async fn placeholder_prices_are_never_sold_with_a_live_key(app: Application) -> laravel::Result<()> {
-    if app::billing::PRICES_DECIDED {
-        return Ok(()); // Real prices are sold with a live key.
-    }
+async fn the_decided_price_shows_with_a_live_key_to_people_signed_in(app: Application) -> laravel::Result<()> {
     let org = org().await?;
     let admin = user_in(org, "admin@example.com", "admin").await?;
-    let stripe = client::fake().with("api.stripe.com/*", json!({ "id": "x", "url": "https://x.test", "data": [] }));
-    let plans = app.get("/api/ui/billing/plans").await;
-    plans.assert_ok().assert_json_path("stripe_enabled", false).assert_json_path("prices_decided", false);
-    assert!(plans.json()["plans"][0]["price_cents"].is_null(), "no placeholder price is shown");
-    app.post("/api/ui/orgs/acme/billing/checkout")
+    app.get("/api/ui/billing/plans").await.assert_status(401);
+    app.get("/api/ui/billing/plans")
         .acting_as(&admin)
-        .header("sec-fetch-site", "same-origin")
-        .json(json!({ "plan": "team" }))
         .await
-        .assert_status(400);
-    stripe.assert_nothing_sent();
+        .assert_ok()
+        .assert_json_path("stripe_enabled", true)
+        .assert_json_path("prices_decided", true)
+        .assert_json_path("plans.0.price_cents", 2_000)
+        .assert_json_path("plans.0.storage_gb", 10)
+        .assert_json_path("storage_pack.price_cents", 500);
     Ok(())
 }
 
@@ -373,7 +375,7 @@ async fn the_billing_owner_cancels_renewal_with_the_login_alone(app: Application
     let owner_id = owner.id;
     db::query!(
         "UPDATE organizations SET billing_owner_id = {owner_id}, stripe_subscription_id = 'sub_1', \
-           stripe_customer_id = 'cus_1', subscription_status = 'active', plan = 'team' WHERE id = {org}"
+           stripe_customer_id = 'cus_1', subscription_status = 'active', plan = 'cloud' WHERE id = {org}"
     )
     .update()
     .await?;
@@ -534,7 +536,7 @@ async fn a_paid_invoice_keeps_the_two_subscriptions_notice(app: Application) -> 
 
 fn sub(packs: Option<i64>) -> serde_json::Value {
     let mut items =
-        vec![json!({ "id": "si_plan", "quantity": 1, "price": { "lookup_key": "fleetlayer_team_monthly" } })];
+        vec![json!({ "id": "si_plan", "quantity": 1, "price": { "lookup_key": "fleetlayer_cloud_monthly" } })];
     if let Some(n) = packs {
         items.push(
             json!({ "id": "si_storage", "quantity": n, "price": { "lookup_key": "fleetlayer_storage_monthly" } }),
@@ -544,12 +546,12 @@ fn sub(packs: Option<i64>) -> serde_json::Value {
 }
 
 #[laravel::test(app = with_stripe_key)]
-async fn storage_packs_and_plan_switches_change_the_subscription(app: Application) -> laravel::Result<()> {
+async fn storage_packs_change_the_subscription(app: Application) -> laravel::Result<()> {
     let org = org().await?;
     let admin = user_in(org, "admin@example.com", "admin").await?;
     db::query!(
         "UPDATE organizations SET stripe_subscription_id = 'sub_1', stripe_customer_id = 'cus_1', \
-           subscription_status = 'active', plan = 'team' WHERE id = {org}"
+           subscription_status = 'active', plan = 'cloud' WHERE id = {org}"
     )
     .update()
     .await?;
@@ -568,7 +570,7 @@ async fn storage_packs_and_plan_switches_change_the_subscription(app: Applicatio
                 .push(sub(None))
                 .push(sub(None)),
         )
-        .with("api.stripe.com/*", json!({ "id": "price_x", "url": "https://x.test", "data": [] }));
+        .with("api.stripe.com/*", json!({ "id": "price_x", "url": "https://x.test", "data": [], "percent_off": 50.0, "duration": "repeating", "duration_in_months": 12 }));
     let body = |r: &laravel::http::client::Request| String::from_utf8_lossy(r.body()).into_owned();
     let posted = |r: &laravel::http::client::Request| {
         r.method().as_str() == "POST" && r.url().ends_with("/v1/subscriptions/sub_1")
@@ -594,7 +596,8 @@ async fn storage_packs_and_plan_switches_change_the_subscription(app: Applicatio
             && body(r).contains("payment_behavior=error_if_incomplete")
     });
     assert_eq!(packs().await?, 3);
-    app.get("/api/ui/orgs/acme").acting_as(&admin).await.assert_json_path("billing.storage.total_gb", 50 + 3 * 50);
+    // Each person brings 10 GB (one here), plus the packs
+    app.get("/api/ui/orgs/acme").acting_as(&admin).await.assert_json_path("billing.storage.total_gb", 10 + 3 * 50);
 
     // More: the same item's quantity
     put("storage", json!({ "packs": 5 })).await.assert_ok().assert_json_path("packs", 5);
@@ -616,28 +619,15 @@ async fn storage_packs_and_plan_switches_change_the_subscription(app: Applicatio
     });
     assert_eq!(packs().await?, 0);
 
-    put("plan", json!({ "plan": "company" })).await.assert_ok().assert_json_path("plan", "company");
-    stripe.assert_sent(|r| {
-        posted(r)
-            && body(r).contains("items%5B0%5D%5Bid%5D=si_plan")
-            // Any price: the catalog is cached for the whole test process (`stripe::catalog`), and another test's fake
-            // may have filled it first
-            && body(r).contains("items%5B0%5D%5Bprice%5D=")
-            && body(r).contains("payment_behavior=error_if_incomplete")
-    });
-    put("plan", json!({ "plan": "staff" })).await.assert_status(400);
-
     // A failed payment: nothing more is added until the card is fixed
     db::query!("UPDATE organizations SET subscription_status = 'past_due' WHERE id = {org}").update().await?;
     let sent = stripe.sent().len();
-    put("plan", json!({ "plan": "team" })).await.assert_status(402);
     put("storage", json!({ "packs": 1 })).await.assert_status(402);
     assert_eq!(stripe.sent().len(), sent + 1, "only the subscription read for the storage change");
 
     // Without a live subscription there's nothing to change
     db::query!("UPDATE organizations SET subscription_status = 'canceled' WHERE id = {org}").update().await?;
     put("storage", json!({ "packs": 1 })).await.assert_status(400);
-    put("plan", json!({ "plan": "solo" })).await.assert_status(400);
     Ok(())
 }
 
@@ -646,7 +636,7 @@ async fn a_declined_card_changes_nothing(app: Application) -> laravel::Result<()
     let org = org().await?;
     let admin = user_in(org, "admin@example.com", "admin").await?;
     db::query!(
-        "UPDATE organizations SET stripe_subscription_id = 'sub_1', subscription_status = 'active', plan = 'team' \
+        "UPDATE organizations SET stripe_subscription_id = 'sub_1', subscription_status = 'active', plan = 'cloud' \
          WHERE id = {org}"
     )
     .update()
@@ -660,7 +650,7 @@ async fn a_declined_card_changes_nothing(app: Application) -> laravel::Result<()
                     .json(json!({ "error": { "type": "card_error", "message": "Your card was declined." } })),
             ),
         )
-        .with("api.stripe.com/*", json!({ "id": "price_x", "data": [] }));
+        .with("api.stripe.com/*", json!({ "id": "price_x", "data": [], "percent_off": 50.0, "duration": "repeating", "duration_in_months": 12 }));
     let response = app
         .put("/api/ui/orgs/acme/billing/storage")
         .acting_as(&admin)
@@ -683,7 +673,7 @@ async fn the_webhook_reads_the_storage_packs(app: Application) -> laravel::Resul
         "id": "sub_1", "customer": "cus_1", "status": "active", "metadata": { "organization_id": org.to_string() },
         "items": { "data": [
             { "quantity": 2, "price": { "lookup_key": "fleetlayer_storage_monthly" } },
-            { "quantity": 1, "price": { "lookup_key": "fleetlayer_solo_monthly" }, "current_period_end": 1_900_000_000 }
+            { "quantity": 1, "price": { "lookup_key": "fleetlayer_cloud_monthly" }, "current_period_end": 1_900_000_000 }
         ] } } } }),
     )
     .await
@@ -695,7 +685,7 @@ async fn the_webhook_reads_the_storage_packs(app: Application) -> laravel::Resul
     .select_one()
     .await?
     .expect("the organization");
-    assert_eq!(row.try_get::<String>("plan")?, "solo", "the plan's item, wherever it is");
+    assert_eq!(row.try_get::<String>("plan")?, "cloud", "the plan's item, wherever it is");
     assert_eq!(row.try_get::<i32>("storage_packs")?, 2);
     assert_eq!(row.try_get::<Option<i64>>("renews")?, Some(1_900_000_000));
 
@@ -704,7 +694,7 @@ async fn the_webhook_reads_the_storage_packs(app: Application) -> laravel::Resul
         &app,
         json!({ "type": "customer.subscription.updated", "created": 200, "data": { "object": {
         "id": "sub_1", "customer": "cus_1", "status": "active", "metadata": { "organization_id": org.to_string() },
-        "items": { "data": [ { "quantity": 1, "price": { "lookup_key": "fleetlayer_solo_monthly" } } ] } } } }),
+        "items": { "data": [ { "quantity": 1, "price": { "lookup_key": "fleetlayer_cloud_monthly" } } ] } } } }),
     )
     .await
     .assert_ok();
@@ -722,21 +712,21 @@ async fn the_webhook_takes_only_fleetlayer_subscriptions_of_the_organizations_cu
     let org = org().await?;
     post(&app, checkout_completed(org, "sub_1", "staff", 100)).await.assert_ok();
     assert_ne!(state(org).await?.0, "staff", "Stripe never makes an organization Staff");
-    post(&app, subscription("created", org, "sub_1", "active", "solo", 110)).await.assert_ok();
-    assert_eq!(state(org).await?.0, "solo");
+    post(&app, subscription("created", org, "sub_1", "active", "cloud", 110)).await.assert_ok();
+    assert_eq!(state(org).await?.0, "cloud");
 
     // Another customer's subscription naming this organization in its metadata
-    let mut other = subscription("updated", org, "sub_1", "active", "company", 120);
+    let mut other = subscription("updated", org, "sub_1", "active", "cloud", 120);
     other["data"]["object"]["customer"] = json!("cus_evil");
     post(&app, other).await.assert_ok().assert_json_path("ignored", "not a Fleetlayer organization's");
-    assert_eq!(state(org).await?.0, "solo");
+    assert_eq!(state(org).await?.0, "cloud");
 
     // A subscription to something else on the same customer
-    let mut foreign = subscription("updated", org, "sub_1", "active", "company", 130);
+    let mut foreign = subscription("updated", org, "sub_1", "active", "cloud", 130);
     foreign["data"]["object"]["items"]["data"][0]["price"]["lookup_key"] = json!("something_else");
-    foreign["data"]["object"]["metadata"]["plan"] = json!("company");
+    foreign["data"]["object"]["metadata"]["plan"] = json!("cloud");
     post(&app, foreign).await.assert_ok().assert_json_path("ignored", "not a Fleetlayer plan's subscription");
-    assert_eq!(state(org).await?.0, "solo");
+    assert_eq!(state(org).await?.0, "cloud");
     Ok(())
 }
 
@@ -776,7 +766,7 @@ async fn a_subscription_for_a_deleted_organization_is_cancelled_and_refunded(app
                 .push(json!({ "id": "re_9" }))
                 .push(json!({ "data": [ { "id": "re_9" } ] })),
         );
-    post(&app, checkout_completed(gone, "sub_9", "solo", 100))
+    post(&app, checkout_completed(gone, "sub_9", "cloud", 100))
         .await
         .assert_ok()
         .assert_json_path("cancelled", "its organization was deleted");
@@ -788,21 +778,21 @@ async fn a_subscription_for_a_deleted_organization_is_cancelled_and_refunded(app
             && r.header("idempotency-key") == Some("orphan-refund-pi_9")
     });
     // Its subscription event too: cancelled already, and the refund is found rather than asked again
-    post(&app, subscription("created", gone, "sub_9", "active", "solo", 101)).await.assert_ok();
+    post(&app, subscription("created", gone, "sub_9", "active", "cloud", 101)).await.assert_ok();
     let sent = |method: &str, path: &str| {
         stripe.sent().iter().filter(|r| r.method().as_str() == method && r.url().ends_with(path)).count()
     };
     assert_eq!(sent("DELETE", "/v1/subscriptions/sub_9"), 1, "cancelled once");
     assert_eq!(sent("POST", "/v1/refunds"), 1, "refunded once");
     // Another product's subscription, on a shared Stripe account, is left alone
-    post(&app, checkout_completed(gone, "sub_other", "solo", 102)).await.assert_ok();
+    post(&app, checkout_completed(gone, "sub_other", "cloud", 102)).await.assert_ok();
     assert_eq!(sent("DELETE", "/v1/subscriptions/sub_other"), 0);
     assert_eq!(sent("POST", "/v1/refunds"), 1, "nothing refunded for it");
     Ok(())
 }
 
 fn ours() -> serde_json::Value {
-    json!({ "data": [ { "price": { "lookup_key": "fleetlayer_solo_monthly" } } ] })
+    json!({ "data": [ { "price": { "lookup_key": "fleetlayer_cloud_monthly" } } ] })
 }
 
 /// A subscription its organization's delete ended carries a comment, so its late events refund nothing.
@@ -816,7 +806,7 @@ async fn a_subscription_ended_with_its_organization_is_not_refunded(app: Applica
             "cancellation_details": { "comment": app::billing::orphans::DELETED_WITH_ORG },
             "latest_invoice": { "id": "in_8", "amount_paid": 2000, "payment_intent": "pi_8" } }),
     );
-    post(&app, subscription("deleted", gone, "sub_8", "canceled", "solo", 200)).await.assert_ok();
+    post(&app, subscription("deleted", gone, "sub_8", "canceled", "cloud", 200)).await.assert_ok();
     assert!(!stripe.sent().iter().any(|r| r.url().contains("/v1/refunds")), "nothing refunded");
     Ok(())
 }

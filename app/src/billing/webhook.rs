@@ -1,7 +1,8 @@
 //! Stripe's webhook (`POST /webhooks/stripe`), ported from today's server. Every event is safe to receive twice.
 //!
 //! - `customer.subscription.created` and `.updated`: the plan (from its price's lookup key, so a change made in the
-//!   portal shows), status, renewal date and whether it renews. Past due or unpaid shows a billing problem; paid up
+//!   portal shows), its quantity (`seats`, while on the plan's current price), status, renewal date and whether it
+//!   renews. Past due or unpaid shows a billing problem; paid up
 //!   clears it. Only these events set a subscription's state.
 //! - `checkout.session.completed`: records the subscription, its customer and the plan chosen, and nothing else: its
 //!   status comes from the subscription's own events, which Stripe may send before or after it.
@@ -21,7 +22,7 @@ use laravel::prelude::*;
 use serde_json::{Value, json};
 use sha2::Sha256;
 
-use super::stripe::{STORAGE_PRICE, plan_for_lookup_key};
+use super::stripe::{STORAGE_PRICE, current_plan_price, plan_for_lookup_key};
 use super::{live_status, plan_by_id};
 use crate::config::Stripe;
 use crate::notify::{self, Kind, To};
@@ -144,6 +145,8 @@ struct State {
     customer: Option<String>,
     /// Storage add-ons: the storage item's quantity.
     storage_packs: i32,
+    /// The plan item's quantity, while it's on the plan's current price (`billing::seats`).
+    seats: Option<i32>,
 }
 
 impl State {
@@ -159,8 +162,11 @@ impl State {
             .and_then(|i| i["quantity"].as_i64())
             .and_then(|q| i32::try_from(q).ok())
             .unwrap_or(0);
+        let current = lookup(item).as_deref().is_some_and(current_plan_price);
+        let seats = item["quantity"].as_i64().and_then(|q| i32::try_from(q).ok()).filter(|_| current);
         Some(Self {
             storage_packs,
+            seats,
             plan: Some(plan),
             status: object["status"].as_str().map(str::to_string),
             cancel_at_period_end: object["cancel_at_period_end"].as_bool().unwrap_or(false)
@@ -271,14 +277,14 @@ async fn subscription_event(org_id: i64, created: i64, sub: Option<&str>, change
             Change::Subscription(s) => {
                 let (plan, new_status, cancel, period_end) =
                     (s.plan, s.status.as_deref(), s.cancel_at_period_end, s.period_end);
-                let (customer, packs) = (s.customer.as_deref(), s.storage_packs);
+                let (customer, packs, seats) = (s.customer.as_deref(), s.storage_packs, s.seats);
                 let problem = matches!(new_status, Some("past_due" | "unpaid"));
                 let settled = matches!(new_status, Some("active" | "trialing"));
                 db::query!(
                     tx,
                     "UPDATE organizations SET plan = COALESCE({plan}, plan), \
                        subscription_status = {new_status}, cancel_at_period_end = {cancel}, \
-                       current_period_end = to_timestamp({period_end}::bigint), storage_packs = {packs}, \
+                       current_period_end = to_timestamp({period_end}::bigint), storage_packs = {packs}, seats = {seats}, \
                        stripe_customer_id = COALESCE({customer}, stripe_customer_id), \
                        stripe_subscription_id = COALESCE({sub}, stripe_subscription_id), \
                        billing_problem = CASE WHEN {problem} THEN {PAYMENT_FAILED} \
@@ -296,7 +302,7 @@ async fn subscription_event(org_id: i64, created: i64, sub: Option<&str>, change
                     tx,
                     "UPDATE organizations SET plan = CASE WHEN plan = 'staff' THEN plan ELSE 'none' END, \
                        subscription_status = 'canceled', stripe_subscription_id = COALESCE({sub}, stripe_subscription_id), \
-                       cancel_at_period_end = false, current_period_end = NULL, storage_packs = 0, \
+                       cancel_at_period_end = false, current_period_end = NULL, storage_packs = 0, seats = NULL, \
                        payment_failing_since = NULL, \
                        billing_problem = CASE WHEN billing_problem IN ({TWO_SUBSCRIPTIONS}, {PAYMENT_FAILED}) THEN NULL \
                          ELSE billing_problem END, \

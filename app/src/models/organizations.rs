@@ -39,6 +39,9 @@ pub struct Organization {
     pub payment_failing_since: Option<Timestamp>,
     /// When `crate::billing::lapse` first saw it lapsed with a hosted plane, until it's in good standing again.
     pub lapsed_at: Option<Timestamp>,
+    /// The people the subscription bills for: the plan item's quantity as Stripe's last event said, while it's on the
+    /// plan's current price (`crate::billing::seats`); `None` before then.
+    pub seats: Option<i32>,
 }
 
 /// Paths an organization's slug can't take.
