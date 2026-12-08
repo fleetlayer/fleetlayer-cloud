@@ -212,7 +212,7 @@ fn html(subject: &str, paragraphs: &[String], button: (&str, &str), footer: bool
         .map(|p| match p.strip_prefix(COPY) {
             Some(line) => format!(
                 "<pre style=\"margin:0 0 16px;padding:12px 14px;background:#f1f5f9;border:1px solid #e2e8f0;\
-                 border-radius:6px;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:14px;\
+                 border-radius:6px;font-family:'JetBrains Mono',ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:14px;\
                  line-height:1.4;color:#0f172a;white-space:pre-wrap;word-break:break-word\">{}</pre>",
                 escape(line)
             ),
@@ -223,7 +223,7 @@ fn html(subject: &str, paragraphs: &[String], button: (&str, &str), footer: bool
         .collect();
     let footer = if footer {
         "<p style=\"max-width:560px;margin:16px auto 0;font-size:12px;color:#64748b;\
-         font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif\">Questions? Reply to this email.</p>"
+         font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif\">Questions? Reply to this email.</p>"
     } else {
         ""
     };
@@ -231,7 +231,7 @@ fn html(subject: &str, paragraphs: &[String], button: (&str, &str), footer: bool
         "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>{title}</title></head>\
          <body style=\"margin:0;padding:24px;background:#f8fafc\">\
          <div style=\"max-width:560px;margin:0 auto;padding:32px;background:#ffffff;border:1px solid #e2e8f0;\
-         border-radius:8px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif\">\
+         border-radius:8px;font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif\">\
          <p style=\"margin:0 0 24px;font-size:15px;font-weight:600;color:#0f172a\">Fleetlayer</p>{body}\
          <p style=\"margin:24px 0 0\"><a href=\"{url}\" style=\"display:inline-block;padding:10px 16px;\
          background:#2563eb;color:#ffffff;border-radius:6px;font-size:14px;font-weight:600;text-decoration:none\">\
