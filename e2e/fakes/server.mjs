@@ -9,10 +9,13 @@
 // - Stripe (`FLEETLAYER_STRIPE_API_URL=http://127.0.0.1:<port>/stripe/v1`, e2e/fakes/stripe.mjs): the API calls the app
 //   makes, the Checkout page it sends people to (`/stripe/checkout/<id>`), the portal and invoice pages, and signed
 //   webhooks to the app (`E2E_APP_URL`).
+// - The cell provisioner (`FLEETLAYER_CELLS_URL=http://127.0.0.1:<port>/cells`, e2e/fakes/cells.mjs): its signed API,
+//   answered from the contract's examples; `GET /_fake/cells` is its state, and `POST /_fake/cells` moves a cell on.
 // - For the tests: `GET /_fake/emails` lists the messages kept, oldest first; `POST /_fake/postmark` with
 //   `{"fail": true}` makes Postmark refuse every message (HTTP 500) until `{"fail": false}`; `GET /_fake/stripe` is
 //   Stripe's state, and `POST /_fake/stripe` makes something happen there (e2e/tests/stripe.ts); `GET /_fake/up`.
 import { createServer } from 'node:http'
+import * as cells from './cells.mjs'
 import * as stripe from './stripe.mjs'
 
 const port = Number(process.env.E2E_FAKES_PORT ?? 5161)
@@ -27,10 +30,14 @@ function json(res, status, body) {
   res.end(JSON.stringify(body))
 }
 
-async function text(req) {
+async function raw(req) {
   const chunks = []
   for await (const chunk of req) chunks.push(chunk)
-  return Buffer.concat(chunks).toString('utf8')
+  return Buffer.concat(chunks)
+}
+
+async function text(req) {
+  return (await raw(req)).toString('utf8')
 }
 
 async function body(req) {
@@ -116,11 +123,25 @@ const routes = {
   },
   'POST /postmark/email': postmarkEmail,
   'GET /_fake/stripe': (_req, res) => json(res, 200, stripe.state()),
+  'GET /_fake/cells': (_req, res) => json(res, 200, cells.state()),
+  'POST /_fake/cells': async (req, res) => {
+    cells.control(await body(req))
+    json(res, 200, cells.state())
+  },
   'POST /_fake/stripe': stripeControl,
 }
 
 createServer((req, res) => {
   const url = new URL(req.url, 'http://fake')
+  if (url.pathname.startsWith('/cells/')) {
+    const path = url.pathname.slice('/cells'.length)
+    return void raw(req)
+      .then((bytes) => {
+        const { status, body: answer } = cells.api(req, path, bytes)
+        json(res, status, answer)
+      })
+      .catch((e) => json(res, 500, { error: String(e) }))
+  }
   if (url.pathname.startsWith('/stripe/')) {
     return void stripeRoute(req, res, url).catch((e) => json(res, 500, { error: String(e) }))
   }

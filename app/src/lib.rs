@@ -102,5 +102,6 @@ pub fn configure() -> ApplicationBuilder {
             commands.add::<console::billing_owner::OrgSetBillingOwner>();
             commands.add::<console::staff::StripeSetup>();
             commands.add::<console::staff::SentryTest>();
+            commands.add::<console::staff::PlaneLapses>();
         })
 }

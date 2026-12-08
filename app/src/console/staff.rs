@@ -302,3 +302,19 @@ impl BetaInvite {
         Ok(())
     }
 }
+
+/// `planes:lapses`: run the hourly lapse job now (`crate::billing::lapse`): warn lapsed organizations, suspend the
+/// planes whose week is up, warn before their data goes, and resume those that paid. For a step that shouldn't wait
+/// for the hour, and for the end-to-end tests.
+#[derive(clap::Parser)]
+#[command(name = "planes:lapses")]
+pub struct PlaneLapses;
+
+#[command]
+impl PlaneLapses {
+    async fn handle(self, console: &mut Console) -> laravel::Result<()> {
+        crate::billing::lapse::scheduled().await?;
+        console.line("Ran the plane lapses");
+        Ok(())
+    }
+}

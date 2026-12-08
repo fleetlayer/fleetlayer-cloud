@@ -196,7 +196,9 @@ decision; `app/src/billing/lapse.rs`, hourly, only while the plans can be bought
 in 7 days (`organizations.lapsed_at`), then its cell is suspended for `unpaid` (the provisioner's `POST
 /v1/cells/{name}/suspend`), they hear when its data is deleted (the provisioner's `purge_at`, 30 days after the
 suspension) and again a week before, and paying lifts the suspension (`/resume`). The card says when it stops and when
-its data goes. Deleting at `purge_at` waits for the provisioner's `DELETE` (sc-10772). The organization's page shows the
+its data goes. Deleting at `purge_at` waits for the provisioner's `DELETE` (sc-10772). `planes:lapses` runs the job at
+once. The end-to-end tests run all of this against a fake provisioner (`e2e/fakes/cells.mjs`) that answers only from
+the contract's examples and checks the app's signatures. The organization's page shows the
 address with its state. One plane per organization for now.
 
 **The customer API** (sc-9504) offers the same with a personal token on the API host: `GET`/`POST
