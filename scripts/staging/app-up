@@ -29,6 +29,7 @@ cat >"$w/app.env" <<ENV
 APP_ENV=local
 APP_BASE_PATH=$w/app
 APP_URL=http://127.0.0.1:$app_port
+FLEETLAYER_APP_URL=http://127.0.0.1:$app_port
 APP_KEY=base64:$(head -c 32 /dev/urandom | base64)
 SERVER_HOST=127.0.0.1
 SERVER_PORT=$app_port
@@ -49,7 +50,8 @@ mapfile -t app_env <"$w/app.env"
 appenv() { env -i PATH="$PATH" HOME="$HOME" "${app_env[@]}" "$@"; }
 appenv "$bin" migrate --force >"$w/app/migrate.log" 2>&1 || { tail -20 "$w/app/migrate.log"; exit 1; }
 appenv "$bin" user:create --email staff@staging.test --name Staff --staff >/dev/null
-for p in serve schedule:work; do
+# The queue worker too: without it no email reaches the outbox (r8, 8 Dec 2026).
+for p in serve schedule:work queue:work; do
   # exec all the way down, so $! is the app itself and down's kill reaches it (a function in the background left the
   # app running under a subshell's pid, and the next run on the box found its port taken, 7 Dec 2026).
   (exec env -i PATH="$PATH" HOME="$HOME" "${app_env[@]}" nohup "$bin" "$p" >"$w/app/${p%%:*}.log" 2>&1) &

@@ -53,20 +53,7 @@ note "the card names the plane $(plane address), but nothing publishes that name
 
 step "3. the plane's three addresses through the ingress"
 by_hand sc-10767 "the operator made the cell's routes (Ingress) and its certificate (the run's wildcard, ended at Traefik, not in the cell)"
-k apply -f - >/dev/null <<YAML
-apiVersion: networking.k8s.io/v1
-kind: Ingress
-metadata: {name: public, namespace: cell-$cell}
-spec:
-  tls: [{hosts: [$host, hooks-$cell.cells.test, $cell.dash.cells.test]}]
-  rules:
-    - host: $host
-      http: {paths: [{path: /, pathType: Prefix, backend: {service: {name: control, port: {number: 7600}}}}]}
-    - host: hooks-$cell.cells.test
-      http: {paths: [{path: /, pathType: Prefix, backend: {service: {name: control, port: {number: 7601}}}}]}
-    - host: $cell.dash.cells.test
-      http: {paths: [{path: /, pathType: Prefix, backend: {service: {name: dashboard, port: {number: 7690}}}}]}
-YAML
+cell_ingress "$cell"
 waiting() { [ "$(status_of "$(cell_https "$host" "https://$host/.well-known/fleetlayer-plane")")" = 503 ]; }
 wait_until "https://$host answers: waiting for its owner (503)" 90 waiting || broke "the plane's address doesn't answer through the ingress: $(cell_https "$host" "https://$host/.well-known/fleetlayer-plane")"
 r=$(cell_https "$cell.dash.cells.test" "https://$cell.dash.cells.test/_/browser")
@@ -74,31 +61,17 @@ grep -q "Pair this browser" <<<"$r" && note "the dashboard's pairing page answer
 r=$(cell_https "hooks-$cell.cells.test" -X POST "https://hooks-$cell.cells.test/hooks/none/none" -d '{}')
 note "the hooks address answers an unknown endpoint with $(status_of "$r")"
 
-step "4. a setup code, and the plane set up around the owner's recovery key"
+step "4. a setup code from the card"
 r=$(ui POST "/api/ui/orgs/$org/planes/$plane_row/setup-code")
 code=$(body_of "$r" | jq -r '.setup_code // empty')
 [ -n "$code" ] || { broke "no setup code: $r"; exit 1; }
-note "a setup code from the card (usable at $(body_of "$r" | jq -r .usable_at))"
-by_hand sc-10763 "set the plane up without the app: a kit seed made here, the signer's recovery key derived from it, POST /v1/plane/init by curl"
-seed=$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')
-derived=$(openssl kdf -keylen 32 -kdfopt digest:SHA256 -kdfopt hexkey:"$seed" -kdfopt info:fleetlayer-plane-signer-recovery/1 -binary HKDF | od -An -tx1 | tr -d ' \n')
-recovery_public=$(printf '302e020100300506032b657004220420%s' "$derived" | sed 's/../\\x&/g' | xargs -0 printf '%b' |
-  openssl pkey -inform DER -pubout -outform DER | tail -c 32 | base64 | tr '+/' '-_' | tr -d '=\n')
-printf '%s\n' "$seed" >"$w/customer/kit-seed"
-init() { cell_https "$host" -X POST -H 'Content-Type: application/json' -d "{\"setup_code\":\"$code\",\"recovery_public\":\"$recovery_public\"}" "https://$host/v1/plane/init"; }
-inited() { r=$(init); [ "$(status_of "$r")" = 200 ]; }
-if wait_until "POST /v1/plane/init took the new code" 150 inited; then
-  plane_id=$(body_of "$(init)" | jq -r .plane_id)
-  note "plane $plane_id"
-else
-  broke "the plane's init: $(init)"; exit 1
-fi
-card=$(cell_https "$host" "https://$host/.well-known/fleetlayer-plane")
-[ "$(status_of "$card")" = 200 ] || broke "no card after the init: $card"
-synced() { [ "$(plane setup.plane_id)" = "$plane_id" ]; }
-wait_until "the account service's card shows plane $plane_id" 150 synced || broke "the card shows $(plane setup.plane_id), not $plane_id"
+usable_at=$(body_of "$r" | jq -r .usable_at)
+note "a setup code from the card (usable at $usable_at)"
+# The code works once the cell has it; the CLI doesn't wait for that, so the customer does.
+wait_s=$(( $(date -d "$usable_at" +%s 2>/dev/null || date +%s) - $(date +%s) ))
+[ "$wait_s" -gt 0 ] && sleep "$wait_s"
 
-step "5. the customer's two machines, and the plane's root made with the CLI"
+step "5. the customer's two machines; the CLI sets the plane up and makes its root, with one recovery kit"
 for m in a b; do
   docker run -d --name "fl-stg-lap$m-$STAGING_ID" --hostname "laptop-$m" --network "$net" \
     --add-host "$host:$srv_ip" -e HOME=/home/c -e PATH=/opt/fl:/usr/local/bin:/usr/bin:/bin \
@@ -106,14 +79,22 @@ for m in a b; do
     -v "$here/laptop.py:/opt/laptop.py:ro" python:3.13-slim sleep infinity >/dev/null || { broke "machine $m"; exit 1; }
 done
 lap() { local m=$1; shift; docker exec -i "fl-stg-lap$m-$STAGING_ID" "$@"; }
-r=$(lap a env FLEETLAYER_SETUP_CODE="$code" FLEETLAYER_DEVICE_PASSPHRASE=staging-passphrase-$STAGING_ID \
-  fleetlayer plane root init --url "https://$host" --plane "$plane_id" --kit-out /home/c/kit.txt 2>&1)
+# The CLI asks on the terminal whether the plane's ID is the one its page shows; script(1) gives it one, and "y"
+# answers. A plane this run has just set up has no ID on its page yet, so the customer can only say yes.
+root_init="fleetlayer plane root init --url https://$host --kit-out /home/c/kit.txt"
+r=$(printf 'y\n' | lap a env FLEETLAYER_SETUP_CODE="$code" FLEETLAYER_DEVICE_PASSPHRASE="staging-passphrase-$STAGING_ID" \
+  script -qec "$root_init" /dev/null 2>&1)
 if [ $? -eq 0 ]; then
-  note "root made: $(grep -o 'fr_[a-z2-7]*' <<<"$r" | head -1)"
-  by_hand sc-10765 "the root's recovery kit (from the CLI) is not the key the signer was set up with: this plane now has two recovery keys"
+  plane_id=$(grep -o 'fp_[a-z2-7]*' <<<"$r" | head -1)
+  note "plane $plane_id set up, root made: $(grep -o 'fr_[a-z2-7]*' <<<"$r" | head -1)"
+  grep -q 'waits for its owner' <<<"$r" || broke "the CLI didn't say it set the waiting plane up: $r"
 else
-  broke "plane root init: $r"
+  broke "plane root init: $r"; exit 1
 fi
+card=$(cell_https "$host" "https://$host/.well-known/fleetlayer-plane")
+[ "$(status_of "$card")" = 200 ] || broke "no card after the set-up: $card"
+synced() { [ "$(plane setup.plane_id)" = "$plane_id" ]; }
+wait_until "the account service's card shows plane $plane_id" 150 synced || broke "the card shows $(plane setup.plane_id), not $plane_id"
 rooted() { [ "$(plane setup.has_root)" = true ]; }
 wait_until "the card shows the plane has its root" 150 rooted || broke "the card never showed the root"
 lap a fleetlayer plane root show --url "https://$host" >/dev/null 2>&1 && note "plane root show checks the chain" || broke "plane root show failed"
@@ -145,21 +126,14 @@ start_node() {
     nohup fleetlayer-node --config ~/.config/fleetlayer/node.yaml run >> ~/node.log 2>&1 & echo $! > ~/node.pid'
 }
 linked() { lap "$1" fleetlayer --json status 2>/dev/null | jq -e '.control.connected == true' >/dev/null; }
-node_yaml a "wss://$host/v1/link"
-start_node a
-if wait_until "laptop-a linked over wss:// (the run's CA in SSL_CERT_FILE)" 45 linked a; then
-  note "wss:// with a private CA works: sc-10766 may be fixed already"
-else
-  note "as sc-10766 says: wss:// with the run's CA fails ($(lap a sh -c 'grep -iE "certificate|tls|link" ~/node.log | tail -1'))"
-  by_hand sc-10766 "the machines link with ws:// over the cluster's private network, not wss://: the link trusts only public roots, and staging has no public certificate"
-fi
+# Over wss:// only, trusting the run's CA through SSL_CERT_FILE, as a self-hoster with a private CA would (sc-10766).
 for m in a b; do
-  linked "$m" && continue
-  node_yaml "$m" "ws://$host/v1/link"
+  node_yaml "$m" "wss://$host/v1/link"
   start_node "$m"
 done
 for m in a b; do
-  wait_until "laptop-$m linked" 90 linked "$m" || { broke "laptop-$m never linked: $(lap "$m" tail -5 /home/c/node.log)"; exit 1; }
+  wait_until "laptop-$m linked over wss://" 90 linked "$m" ||
+    { broke "laptop-$m never linked over wss://: $(lap "$m" tail -5 /home/c/node.log)"; exit 1; }
 done
 
 step "7. a message between the two machines' sessions"
@@ -205,6 +179,10 @@ if wait_until "the close is waiting for approval" 60 pending; then
   done
   if [ -n "$done" ]; then
     note "asked again after the approval, the close went through: $(lap a head -c 200 /home/c/close.out)"
+  elif lap a grep -q 'no session manager' /home/c/close.out; then
+    # The approval let the close through to laptop-b, whose test session (laptop.py) runs under no session manager
+    # (herdr, tmux) that could close it: as far as the plane goes, the approval worked.
+    note "asked again after the approval, the close reached laptop-b, which has no session manager to close its test session"
   else
     broke "after the approval, the close says: $(lap a cat /home/c/close.out)"
   fi

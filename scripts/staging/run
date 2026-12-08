@@ -3,7 +3,7 @@
 # scripts/staging there, brings a cluster up from nothing, runs the steps asked for, and removes it all at the end
 # (KEEP=1 leaves it up for a look after the lease ends: then run `down` on the box straight away).
 #
-#   scripts/staging/run <ssh host> <lease kind> <step...>      steps: journey, load
+#   scripts/staging/run <ssh host> <lease kind> <step...>      steps: journey, load, partition (after load), hold
 #
 # FL_REPO and CLOUD_DIR name the checkouts' copies on the box (on-dev's, by default), whose binaries are built already:
 #   (fleetlayer) scripts/on-dev build --workspace --bins      (fleetlayer-cloud) scripts/on-dev build, and the frontend
@@ -13,7 +13,7 @@ set -euo pipefail
 host=${1:?ssh host}
 kind=${2:?lease kind}
 shift 2
-[ $# -gt 0 ] || { echo "steps: journey, load" >&2; exit 2; }
+[ $# -gt 0 ] || { echo "steps: journey, load, partition (after load), hold" >&2; exit 2; }
 id=${STAGING_ID:-$(date -u +%m%d%H%M)}
 fl_repo=${FL_REPO:-/opt/code/fleetlayer/checkouts/fleetlayer-hosted-staging}
 cloud_dir=${CLOUD_DIR:-/opt/code/fleetlayer-cloud/checkouts/fleetlayer-cloud-hosted-staging}
@@ -25,7 +25,7 @@ fi
 inner=$(cat <<SH
 set -uo pipefail
 export STAGING_ID=$id STAGING_WORK=$remote FL_REPO=$fl_repo FL_BIN=$fl_repo/target/debug CLOUD_DIR=$cloud_dir
-export AGENTS=${AGENTS:-1} KEEP=${KEEP:-}
+export AGENTS=${AGENTS:-1} KEEP=${KEEP:-} HOLD_MINUTES=${HOLD_MINUTES:-} NODE_LOSS=${NODE_LOSS:-1} PLANES=${PLANES:-100} FAILOVER_MAX_PER_HOUR=${FAILOVER_MAX_PER_HOUR:-} CUT_HOLD_MINUTES=${CUT_HOLD_MINUTES:-0}
 mkdir -p $remote
 [ -n "\$KEEP" ] || trap '$remote-scripts/down; rm -rf $remote-scripts' EXIT
 $remote-scripts/cluster-up || exit 1
@@ -43,4 +43,4 @@ rsync -a --delete $(printf '%q' "$(dirname "$0")/") $host:$remote-scripts/
 exec ssh $host $(printf '%q' "bash -c $(printf '%q' "$inner")")
 SH
 )
-exec fleetlayer lease run "$kind" --ttl 2h --reason "hosted staging rehearsal $id: $*" -- bash -c "$leased"
+exec fleetlayer lease run "$kind" --ttl "${TTL:-2h}" --reason "hosted staging rehearsal $id: $*" -- bash -c "$leased"

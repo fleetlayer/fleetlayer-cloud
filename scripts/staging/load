@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Load on the staging cluster (cluster-up with AGENTS=2 or more first): PLANES planes (100) asked for through the
-# account service as a staff user (past the five organizations a day a customer may make), timed until every card says
-# ready, then one agent node stopped: how many cells it took down, whether the manager moves them by itself, and how
-# long they take to come back when failed over by hand.
-#   STAGING_WORK=… STAGING_ID=… CLOUD_DIR=… [PLANES=100] [WAIT_MINUTES=40] scripts/staging/load
+# account service as a staff user (past the five organizations a day a customer may make), each on the Staff plan,
+# timed until every card says ready, then one agent node stopped: how many cells it took down, whether the manager
+# moves them by itself, and how long they take to come back when failed over by hand.
+#   STAGING_WORK=… STAGING_ID=… CLOUD_DIR=… [PLANES=100] [WAIT_MINUTES=40] [NODE_LOSS=1] scripts/staging/load
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 # shellcheck source=lib.sh
@@ -24,10 +24,18 @@ usage() { docker stats --no-stream --format '{{.Name}} {{.CPUPerc}} {{.MemUsage}
 
 step "load: $planes planes asked for"
 [ "$(ui POST /auth/dev-login '{"email":"staff@staging.test"}')" = 200 ] || { broke "staff sign-in"; exit 1; }
+# A person's trial covers one plane across all their organizations (fleetlayer-cloud #69 and after), so each load
+# organization goes on the Staff plan with the staff console, as the operator's own would.
+mapfile -t app_env <"$w/app.env"
+staff_plan() {
+  env -i PATH="$PATH" HOME="$HOME" "${app_env[@]}" "$CLOUD_DIR/target/debug/fleetlayer-cloud" org:set-plan --org "$1" \
+    --plan staff >/dev/null 2>&1
+}
 t0=$SECONDS
 fails=0
 for i in $(seq -f '%03g' 1 "$planes"); do
   [ "$(ui POST /api/ui/orgs "{\"slug\":\"load$i\",\"name\":\"Load $i\"}")" = 200 ] || fails=$((fails + 1))
+  staff_plan "load$i" || fails=$((fails + 1))
   [ "$(ui POST "/api/ui/orgs/load$i/planes" "{\"name\":\"load$i\",\"region\":\"eu\"}")" = 200 ] || fails=$((fails + 1))
 done
 note "$planes organizations and planes asked for in $((SECONDS - t0))s ($fails refused)"
@@ -56,28 +64,50 @@ cells_json | jq -r '.items[] | select(.metadata.name | startswith("load")) | .st
 k get pods -A --no-headers | awk '{print $1}' | grep -c '^cell-' | xargs -I{} echo "   {} pods in cell namespaces"
 usage | sed 's/^/   /'
 
-step "load: an agent node removed"
-victim=$(cells_json | jq -r '[.items[] | select(.metadata.name | startswith("load")) | .status.node] | group_by(.) | map({n: .[0], c: length}) | map(select(.n != "srv")) | max_by(.c) | .n')
-[ -n "$victim" ] && [ "$victim" != null ] || { broke "no agent runs cells"; exit 1; }
-lost=$(cells_json | jq -r --arg v "$victim" '[.items[] | select(.status.node == $v)] | length')
-docker stop "$(agent_name "${victim#agt}")" >/dev/null
-t1=$SECONDS
-note "stopped $victim, which ran $lost cells"
-for _ in $(seq 1 10); do
+# NODE_LOSS=0 leaves every node up, for partition after it: in r9 the stopped node, which k3s in Docker can't bring
+# back, seemed to make #64's guard hold off the partitioned node's failover.
+if [ "${NODE_LOSS:-1}" = 1 ]; then
+  step "load: an agent node removed"
+  victim=$(cells_json | jq -r '[.items[] | select(.metadata.name | startswith("load")) | .status.node] | group_by(.) | map({n: .[0], c: length}) | map(select(.n != "srv")) | max_by(.c) | .n')
+  [ -n "$victim" ] && [ "$victim" != null ] || { broke "no agent runs cells"; exit 1; }
+  lost=$(cells_json | jq -r --arg v "$victim" '[.items[] | select(.status.node == $v)] | length')
+  docker stop "$(agent_name "${victim#agt}")" >/dev/null
+  t1=$SECONDS
+  note "stopped $victim, which ran $lost cells"
+  # The manager fails a lost node's cells over by itself (fleetlayer#64: after failover.after_secs, 120 by default, plus
+  # the 40 s Kubernetes takes to call the node NotReady).
+  for _ in $(seq 1 20); do
+    sleep 15
+    healthy=$(count 'select(.status.healthy == true)')
+    note "$((SECONDS - t1))s: cells healthy $healthy of $planes; on $victim still $(count "select(.status.node == \"$victim\")")"
+    [ "$healthy" = "$planes" ] && { note "every cell healthy again $((SECONDS - t1))s after the node stopped, with no one's help"; break; }
+  done
+  left=$(cells_json | jq -r --arg v "$victim" '.items[] | select(.status.node == $v) | .metadata.name')
+  if [ -n "$left" ]; then
+    n=$(wc -l <<<"$left")
+    note "after 5 minutes the manager hadn't moved $n cells off the lost node by itself: failing them over by hand"
+    others=$(k get nodes --no-headers | awk -v v="$victim" '$2 == "Ready" && $1 != v && $1 != "srv" {print $1}' | head -1)
+    t2=$SECONDS
+    for c in $left; do "$FL_BIN/fleetlayer-cells" failover "$c" --to "${others:-srv}" >/dev/null 2>&1 || broke "failover $c"; done
+    note "failovers asked for in $((SECONDS - t2))s"
+    back() { [ "$(count 'select(.status.healthy == true)')" = "$planes" ]; }
+    wait_until "every cell healthy again, $n restored from their replicas" 1200 back || broke "after the failover only $(count 'select(.status.healthy == true)') of $planes cells are healthy"
+    note "recovered $((SECONDS - t1))s after the node stopped"
+  fi
+  # The lost node back (a restart, a fixed network): it no longer runs any cell, and the manager mustn't move them back.
+  docker start "$(agent_name "${victim#agt}")" >/dev/null
+  ready_again() { k get node "$victim" --no-headers | grep -qw Ready; }
+  # A k3s agent in Docker doesn't survive `docker stop` and `start`: its containerd never answers again ("unknown service
+  # runtime.v1.RuntimeService", r7 and r9). That's the container, not the product, so it's noted, and the checks below
+  # still run: the lost node holds no cells, so the manager doesn't count it as lost.
+  if ! wait_until "$victim Ready again" 300 ready_again; then
+    note "$victim didn't come back (k3s in Docker: $(docker logs --tail 1 "$(agent_name "${victim#agt}")" 2>&1 | cut -c1-160))"
+  fi
   sleep 30
-  note "$((SECONDS - t1))s: cells healthy $(count 'select(.status.healthy == true)') of $planes; on $victim still $(count "select(.status.node == \"$victim\")")"
-done
-left=$(cells_json | jq -r --arg v "$victim" '.items[] | select(.status.node == $v) | .metadata.name')
-if [ -n "$left" ]; then
-  n=$(wc -l <<<"$left")
-  note "after 5 minutes the manager hadn't moved $n cells off the lost node by itself: failing them over by hand"
-  others=$(k get nodes --no-headers | awk -v v="$victim" '$2 == "Ready" && $1 != v && $1 != "srv" {print $1}' | head -1)
-  t2=$SECONDS
-  for c in $left; do "$FL_BIN/fleetlayer-cells" failover "$c" --to "${others:-srv}" >/dev/null 2>&1 || broke "failover $c"; done
-  note "failovers asked for in $((SECONDS - t2))s"
-  back() { [ "$(count 'select(.status.healthy == true)')" = "$planes" ]; }
-  wait_until "every cell healthy again, $n restored from their replicas" 1200 back || broke "after the failover only $(count 'select(.status.healthy == true)') of $planes cells are healthy"
-  note "recovered $((SECONDS - t1))s after the node stopped"
+  again=$(count "select(.status.node == \"$victim\")")
+  [ "$again" = 0 ] || broke "$again cells are placed on $victim again after it came back"
+  healthy=$(count 'select(.status.healthy == true)')
+  [ "$healthy" = "$planes" ] || broke "only $healthy of $planes cells are healthy once $victim is back"
 fi
 broken_cards=$(db "SELECT count(*) FROM planes WHERE name LIKE 'load%' AND state <> 'ready'")
 [ "$broken_cards" = 0 ] || broke "$broken_cards cards don't say ready after the recovery"

@@ -1,0 +1,75 @@
+#!/usr/bin/env bash
+# What the operator does by hand for a person walking the journey themselves on a staging cluster that's kept up
+# (`run … hold`). Run on the build box, in the run's environment:
+#   STAGING_WORK=/tmp/fl-staging-<id> STAGING_ID=<id> /tmp/fl-staging-<id>-scripts/operator <command> …
+#
+#   invite <email>              beta:invite from the staff console
+#   mail <email>                the links in the newest emails to <email>: with no Postmark token, emails stay in the
+#                               outbox table, unsent
+#   ingress <cell>              the cell's routes and certificate (sc-10767)
+#   node-add <cell> <node>      a join token for <node>, written to $STAGING_WORK/tokens/<node> (mode 600), never shown
+#   approvals <cell>            the cell's approvals
+#   approve <cell> <ap_…>       approve one with the cell's admin token (sc-10762)
+#   laptop <name>               a machine on the run's network with the release CLI, trusting the run's CA; prints
+#                               the docker exec that opens a shell in it
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+# shellcheck source=lib.sh
+. "$here/lib.sh"
+w=$STAGING_WORK
+CLOUD_DIR=${CLOUD_DIR:-/opt/fl-staging-bundle/cloud}
+cmd=${1:?command: invite, ingress, node-add, approvals, approve, laptop}
+shift
+control() { local cell=$1; shift; k exec -n "cell-$cell" deploy/control -c control -- fleetlayer-control "$@"; }
+
+case $cmd in
+  invite)
+    email=${1:?email}
+    mapfile -t app_env <"$w/app.env"
+    out=$(env -i PATH="$PATH" HOME="$HOME" "${app_env[@]}" "$CLOUD_DIR/target/debug/fleetlayer-cloud" beta:invite \
+      --email "$email" 2>&1)
+    grep -v ' INFO \| DEBUG ' <<<"$out" | grep -i invited || { echo "$out" | tail -5; exit 1; }
+    "$0" mail "$email"
+    ;;
+  mail)
+    email=${1:?email}
+    docker exec -i "$pg" psql -U postgres -d cloud -tA -v r="$email" <<'SQL'
+SELECT kind || ' (' || to_char(created_at, 'HH24:MI:SS') || '): ' || string_agg(v, ' ')
+  FROM emails, jsonb_path_query(data, 'strict $.**') AS j(x), LATERAL (SELECT x #>> '{}' AS v) s
+ WHERE recipient = :'r' AND jsonb_typeof(x) = 'string' AND v LIKE 'http%'
+ GROUP BY id, kind, created_at ORDER BY id DESC LIMIT 3;
+SQL
+    ;;
+  ingress)
+    cell=${1:?cell}
+    cell_ingress "$cell"
+    echo "https://$cell.cells.test, https://hooks-$cell.cells.test and https://$cell.dash.cells.test route to cell-$cell"
+    ;;
+  node-add)
+    cell=${1:?cell} node=${2:?node}
+    mkdir -p "$w/tokens" && chmod 700 "$w/tokens"
+    (umask 077 && control "$cell" node add "$node" | tr -d '\r\n' >"$w/tokens/$node")
+    [ -s "$w/tokens/$node" ] || { echo "node add $node gave no token"; exit 1; }
+    echo "$node's join token is in $w/tokens/$node (mode 600): copy it into the machine's token file, then delete it"
+    ;;
+  approvals)
+    control "${1:?cell}" approvals list
+    ;;
+  approve)
+    control "${1:?cell}" approvals approve "${2:?approval id (ap_…)}"
+    ;;
+  laptop)
+    name=${1:?name}
+    c=fl-stg-lap-$name-$STAGING_ID
+    mapfile -t hosts < <(k get ingress -A -o jsonpath='{range .items[*]}{range .spec.rules[*]}{.host}{"\n"}{end}{end}' |
+      sort -u | sed "s/.*/--add-host=&:$srv_ip/")
+    mkdir -p "$w/tokens" && chmod 700 "$w/tokens"
+    docker run -d --name "$c" --hostname "$name" --network "$net" "${hosts[@]}" \
+      -e HOME=/home/c -e PATH=/opt/fl:/usr/local/bin:/usr/bin:/bin -e SSL_CERT_FILE=/opt/tls/ca.crt \
+      -v "$FL_BIN:/opt/fl:ro" -v "$w/tls/ca.crt:/opt/tls/ca.crt:ro" -v "$w/tokens:/opt/tokens:ro" -v "$here/laptop.py:/opt/laptop.py:ro" \
+      python:3.13-slim sleep infinity >/dev/null
+    echo "$c is up (hosts: every cell's addresses as routed now; make a new cell's routes first)."
+    echo "Shell: docker exec -it $c bash      Tokens from node-add: /opt/tokens/<node>"
+    ;;
+  *) echo "unknown command $cmd" >&2; exit 2 ;;
+esac

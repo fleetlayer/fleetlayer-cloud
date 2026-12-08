@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# Keep the cluster and the account service up, inside the lease, for a person to walk the journey themselves
+# (HOLD_MINUTES, 120 by default; touch $STAGING_WORK/release to end it sooner). `operator` does the by-hand parts.
+set -uo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+# shellcheck source=lib.sh
+. "$here/lib.sh"
+"$here/app-up" || exit 1
+# shellcheck disable=SC1090 # app-up added the app's address
+. "$env_file"
+until_s=$((SECONDS + ${HOLD_MINUTES:-120} * 60))
+step "held for ${HOLD_MINUTES:-120} minutes: the app at $app, cells at https://<cell>.cells.test via $srv_ip"
+note "the run's CA: $STAGING_WORK/tls/ca.crt; end early: touch $STAGING_WORK/release"
+while [ $SECONDS -lt $until_s ] && [ ! -e "$STAGING_WORK/release" ]; do sleep 20; done
+step "hold over"

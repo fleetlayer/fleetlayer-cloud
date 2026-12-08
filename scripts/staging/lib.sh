@@ -58,3 +58,23 @@ wait_until() {
 
 # The provisioner, as the account service reaches it, with the account service's key.
 req() { "$FL_BIN/fleetlayer-cells" request "$1" "$prov$2" --key-id staging --key-file "$STAGING_WORK/request-key" ${3:+--body "$3"}; }
+
+# The cell's public routes, as the operator makes them today (sc-10767): its plane, hooks and dashboard addresses through
+# Traefik, with the run's wildcard certificate.
+cell_ingress() {
+  local cell=$1
+  k apply -f - >/dev/null <<YAML
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata: {name: public, namespace: cell-$cell}
+spec:
+  tls: [{hosts: [$cell.cells.test, hooks-$cell.cells.test, $cell.dash.cells.test]}]
+  rules:
+    - host: $cell.cells.test
+      http: {paths: [{path: /, pathType: Prefix, backend: {service: {name: control, port: {number: 7600}}}}]}
+    - host: hooks-$cell.cells.test
+      http: {paths: [{path: /, pathType: Prefix, backend: {service: {name: control, port: {number: 7601}}}}]}
+    - host: $cell.dash.cells.test
+      http: {paths: [{path: /, pathType: Prefix, backend: {service: {name: dashboard, port: {number: 7690}}}}]}
+YAML
+}

@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+# Two key-log witnesses for a staging run (hosted policy's change B: a node that doesn't trust its plane takes no new
+# root or policy version without witnessed inclusion). litewitness from FiloSottile/torchwood (BSD-3-Clause), run as a
+# binary and never vendored, built once per box. Each witness has its own Ed25519 key, made here, held by its own
+# ssh-agent, and gone with the run: a fresh witness can't roll back a checkpoint it never saw. Its state is in the run's
+# folder, which outlives the container. Sourced by cluster-up after the network exists; writes witness<n>_url and
+# witness<n>_vkey into the run's env file.
+#   witnesses              start both
+#   witnesses add <origin> <log vkey>   register a cell's key log with both (until sc-11041's provisioner does it)
+set -uo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+# shellcheck source=lib.sh
+. "$here/lib.sh"
+w=$STAGING_WORK
+bin=/opt/fl-staging-witness
+image=golang:1.27-bookworm
+version=${LITEWITNESS_VERSION:-v0.11.0}
+octet=$(cut -d. -f3 <<<"${subnet:?run cluster-up first}")
+
+if [ "${1:-}" = add ]; then
+  origin=${2:?origin} vkey=${3:?log vkey}
+  for n in 1 2; do
+    c=fl-stg-wit$n-$STAGING_ID
+    docker exec "$c" /opt/w/witnessctl add-log -db /w/litewitness.db -origin "$origin" &&
+      docker exec "$c" /opt/w/witnessctl add-key -db /w/litewitness.db -origin "$origin" -key "$vkey" ||
+      { broke "witness $n: adding $origin"; exit 1; }
+  done
+  note "both witnesses know $origin"
+  exit 0
+fi
+
+step "key-log witnesses (litewitness, two keys)"
+if [ ! -x "$bin/litewitness" ] || [ ! -x "$bin/witnessctl" ]; then
+  mkdir -p "$bin"
+  docker run --rm -v "$bin:/out" -e GOBIN=/out -e CGO_ENABLED=0 "$image" \
+    go install "filippo.io/torchwood/cmd/litewitness@$version" "filippo.io/torchwood/cmd/witnessctl@$version" >"$w/litewitness-build.log" 2>&1 ||
+    { broke "building litewitness: $(tail -3 "$w/litewitness-build.log" | tr '\n' ' ')"; exit 1; }
+fi
+for n in 1 2; do
+  d=$w/witness$n c=fl-stg-wit$n-$STAGING_ID ip=172.30.$octet.$((20 + n))
+  mkdir -p "$d" && chmod 700 "$d"
+  ssh-keygen -q -t ed25519 -N '' -C "staging-witness$n-$STAGING_ID" -f "$d/key"
+  fp=$(ssh-keygen -lf "$d/key.pub" -E sha256 | awk '{print $2}')
+  docker run -d --name "$c" --network "$net" --ip "$ip" -v "$d:/w" -v "$bin:/opt/w:ro" "$image" sh -c "
+    rm -f /w/agent.sock; eval \$(ssh-agent -a /w/agent.sock) >/dev/null; SSH_AUTH_SOCK=/w/agent.sock ssh-add -q /w/key &&
+    exec /opt/w/litewitness -db /w/litewitness.db -name staging.test/witness$n -key $fp -ssh-agent /w/agent.sock \
+      -listen 0.0.0.0:7380" >/dev/null
+  vkey=""
+  for _ in $(seq 1 30); do
+    vkey=$(docker logs "$c" 2>&1 | grep -o 'vkeys=[^ ]*' | head -1 | cut -d= -f2- | tr -d '"')
+    [ -n "$vkey" ] && break
+    sleep 1
+  done
+  [ -n "$vkey" ] || { broke "witness $n didn't start: $(docker logs --tail 3 "$c" 2>&1 | tr '\n' ' ')"; exit 1; }
+  echo "witness${n}_url=http://$ip:7380" >>"$env_file"
+  echo "witness${n}_vkey=$vkey" >>"$env_file"
+  note "witness $n at http://$ip:7380, $vkey"
+done
