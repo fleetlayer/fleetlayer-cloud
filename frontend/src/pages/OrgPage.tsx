@@ -58,10 +58,6 @@ export function OrgPage() {
         hostedPlane={Boolean(planes.data?.planes[0])}
       />
 
-      {me.data?.heard_about_pending && me.data.heard_about_options && (
-        <HeardAboutCard options={me.data.heard_about_options} />
-      )}
-
       {planes.data?.planes[0] ? (
         <PlaneCard
           plane={planes.data.planes[0]}
@@ -80,6 +76,11 @@ export function OrgPage() {
           </div>
         </section>
       ) : null}
+
+      {/* After the next step, not above it (the first-customer walk) */}
+      {me.data?.heard_about_pending && me.data.heard_about_options && (
+        <HeardAboutCard options={me.data.heard_about_options} />
+      )}
 
       <Members org={org} members={o.members} invitations={o.invitations} isAdmin={o.role === 'admin'} />
       {o.role === 'admin' && (

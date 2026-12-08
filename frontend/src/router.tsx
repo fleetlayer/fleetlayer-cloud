@@ -15,9 +15,15 @@ import { StaffWaitlistPage } from './pages/StaffWaitlistPage'
 import { AskPage } from './pages/AskPage'
 import { DevicePage } from './pages/DevicePage'
 import { StartPage } from './pages/StartPage'
+import { PageTitle } from './components/PageTitle'
 
 const rootRoute = createRootRouteWithContext<{ queryClient: QueryClient }>()({
-  component: Outlet,
+  component: () => (
+    <>
+      <PageTitle />
+      <Outlet />
+    </>
+  ),
   notFoundComponent: NotFound,
 })
 
