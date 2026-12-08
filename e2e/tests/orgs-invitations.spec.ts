@@ -42,6 +42,8 @@ test('staff invite someone from the waitlist into the beta, and they join by the
   await page.getByLabel(/email/i).fill(owner)
   await page.getByRole('button', { name: 'Join the waitlist' }).click()
   await expect(page.getByRole('heading', { name: 'Check your inbox' })).toBeVisible()
+  // The address a confirmation went to, so a typo shows
+  await expect(page.getByText(`We've sent a link to confirm ${owner}.`)).toBeVisible()
   await page.goto(linkTo(await emailTo(owner, 'Confirm your place on the Fleetlayer waitlist'), '/waitlist/confirm'))
   await page.getByRole('button', { name: 'Confirm' }).click()
   await expect(page.getByRole('heading', { name: "You're on the waitlist" })).toBeVisible()
@@ -58,6 +60,7 @@ test('staff invite someone from the waitlist into the beta, and they join by the
   const invitation = await emailTo(owner, "You're invited to hosted Fleetlayer")
   await page.goto(linkTo(invitation, '/join'))
   await expect(page.getByRole('heading', { name: "You're invited" })).toBeVisible()
+  await expect(page.getByText('No invitation?')).toHaveCount(0)
   await expect(page.getByLabel('Email', { exact: true })).toHaveValue(owner)
   await shot(page, 'beta-join')
   await page.getByRole('button', { name: 'Email me a sign-in link' }).click()

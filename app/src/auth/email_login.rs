@@ -198,6 +198,7 @@ fn sign_in_again(
         "Sign in",
         &format!("<span class=\"error\">{}</span>", escape(message)),
         Some(email),
+        false,
     )
 }
 

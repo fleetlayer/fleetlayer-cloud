@@ -1,6 +1,6 @@
 # <lines> <path>: files over their cap when check-file-length arrived (5 Dec 2026). Each may shrink, never grow.
 514 app/src/auth/invitations.rs
 582 app/src/billing/routes.rs
-709 app/src/waitlist.rs
+689 app/src/waitlist.rs
 818 crates/envschema/src/lib.rs
 617 frontend/src/pages/BillingPage.tsx

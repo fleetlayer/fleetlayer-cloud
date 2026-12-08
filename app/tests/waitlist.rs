@@ -179,3 +179,31 @@ async fn the_prune_drops_what_nobody_confirmed_in_a_week(app: Application) -> la
     assert_eq!(count("new@example.com").await?, (1, 1));
     Ok(())
 }
+
+#[laravel::test]
+async fn the_sent_page_names_the_address_once(app: Application) -> laravel::Result<()> {
+    let joined = post(&app, "/waitlist", &[("email", "ada@example.com")]).await;
+    joined.assert_redirect_to("/waitlist/sent");
+    let sent = app.get("/waitlist/sent").with_cookies_from(&joined).await;
+    sent.assert_ok().assert_see_html("confirm <strong>ada@example.com</strong>").assert_see("Wrong address?");
+    // Kept for that one page only
+    app.get("/waitlist/sent").with_cookies_from(&sent).await.assert_ok().assert_see("confirm your address");
+    Ok(())
+}
+
+#[laravel::test]
+async fn confirming_says_where_an_invited_or_signed_up_address_stands(app: Application) -> laravel::Result<()> {
+    for email in ["inv@example.com", "acct@example.com", "new@example.com"] {
+        post(&app, "/waitlist", &[("email", email)]).await.assert_redirect_to("/waitlist/sent");
+    }
+    app::auth::beta::invite("inv@example.com", None).await?;
+    create!(User { pid: laravel::str::uuid7(), name: "Acct", email: "acct@example.com", staff: false }).await?;
+
+    let invited = post(&app, "/waitlist/confirm", &[("t", &token_for("inv@example.com").await?)]).await;
+    invited.assert_ok().assert_see("You're invited already").assert_dont_see("when hosted Fleetlayer opens");
+    let account = post(&app, "/waitlist/confirm", &[("t", &token_for("acct@example.com").await?)]).await;
+    account.assert_ok().assert_see("You have an account already").assert_see_html("href=\"/login\"");
+    let new = post(&app, "/waitlist/confirm", &[("t", &token_for("new@example.com").await?)]).await;
+    new.assert_ok().assert_see("You're on the waitlist").assert_see("when hosted Fleetlayer opens");
+    Ok(())
+}

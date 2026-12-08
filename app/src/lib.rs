@@ -25,6 +25,7 @@ pub mod retention;
 pub mod seeders;
 pub mod testing;
 pub mod waitlist;
+pub mod waitlist_pages;
 
 use laravel::Application;
 use laravel::foundation::ApplicationBuilder;

@@ -376,6 +376,7 @@ pub async fn join_page(
             crate::waitlist::escape(&email)
         ),
         Some(&email),
+        true,
     ))
 }
 
