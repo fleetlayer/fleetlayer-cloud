@@ -4,6 +4,8 @@ import { QueryCache, QueryClient, QueryClientProvider } from '@tanstack/react-qu
 import { RouterProvider } from '@tanstack/react-router'
 import '@fontsource-variable/inter'
 import '@fontsource-variable/jetbrains-mono'
+// Not used by the app's pages (so never downloaded there), but bundled for the waitlist's headings: vite.config.ts
+import '@fontsource-variable/space-grotesk'
 import './styles.css'
 import { ApiError } from './api/client'
 import { keys } from './api/hooks'

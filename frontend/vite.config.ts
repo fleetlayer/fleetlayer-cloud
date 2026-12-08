@@ -16,7 +16,15 @@ export default defineConfig(({ mode }) => {
     plugins: [react(), analytics(env.FLEETLAYER_ANALYTICS === '1')],
     build: {
       outDir: 'dist',
-      rollupOptions: { input: { main: 'index.html' } },
+      rollupOptions: {
+        input: { main: 'index.html' },
+        // Fonts keep their own names (fonts/inter-latin-wght-normal.woff2), so the pages the server renders itself,
+        // which have no bundle (app/src/waitlist.css), can point at them.
+        output: {
+          assetFileNames: ({ names }) =>
+            names.some((n) => n.endsWith('.woff2')) ? 'fonts/[name][extname]' : 'assets/[name]-[hash][extname]',
+        },
+      },
     },
     server: {
       port: Number(env.VITE_PORT || 5173),
