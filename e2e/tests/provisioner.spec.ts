@@ -53,7 +53,7 @@ test('a plane asked for is sent to the provisioner, starts, waits for its owner,
 
   await cell('rhea-hq', { state: 'waiting' })
   await synced(rhea, 'rhea', 'Waiting for you')
-  await expect(card(rhea)).toContainText('Set it up from the Fleetlayer phone app')
+  await expect(card(rhea)).toContainText('fleetlayer plane root init --url https://rhea-hq.fleetlayer.cloud')
   await expect(card(rhea)).toContainText('https://hooks-rhea-hq.example.com')
   await rhea.getByRole('button', { name: 'Get a setup code' }).click()
   const code = card(rhea).locator('.setup-code .mono')

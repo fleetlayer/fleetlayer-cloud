@@ -162,6 +162,10 @@ function Lapse({ lapse, org }: { lapse: NonNullable<Plane['lapse']>; org?: strin
   )
 }
 
+/** The command line's way to set a plane up: it asks for the setup code and writes the recovery kit. */
+const rootInit = (address: string) =>
+  `fleetlayer plane root init --url https://${address} --kit-out fleetlayer-recovery-kit.txt`
+
 function SetUp({ plane, org, isAdmin }: { plane: Plane; org?: string; isAdmin: boolean }) {
   const mutation = useSetupCode(org ?? '', plane.id)
   const [code, setCode] = useState<SetupCode | null>(null)
@@ -187,9 +191,13 @@ function SetUp({ plane, org, isAdmin }: { plane: Plane; org?: string; isAdmin: b
   return (
     <div className="plane-setup">
       <p>
-        It’s running. Set it up from the Fleetlayer phone app: open this plane’s address there, then Settings, then
-        Plane root, and enter a setup code from here. Whoever enters the code first sets the plane up, so keep it to
-        yourself.
+        It’s running. Set it up with a setup code from here, in the Fleetlayer phone app (open this plane’s address,
+        then Settings, then Plane root) or with the{' '}
+        <a href="https://fleetlayer.ai/docs/getting-started/">Fleetlayer command line</a> on your computer. Whoever
+        enters the code first sets the plane up, so keep it to yourself.
+      </p>
+      <p className="plane-hooks">
+        <span className="mono">{rootInit(plane.address)}</span> <CopyButton text={rootInit(plane.address)} />
       </p>
       {code ? (
         <>
@@ -197,8 +205,8 @@ function SetUp({ plane, org, isAdmin }: { plane: Plane; org?: string; isAdmin: b
             <span className="mono">{code.setup_code}</span> <CopyButton text={code.setup_code} />
           </p>
           <p className="muted">
-            It works from {new Date(code.usable_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}. We
-            don’t keep it: getting another one replaces this one within about a minute.
+            It works from {code.usable_at.slice(11, 16)} UTC. We don’t keep it: getting another one replaces this one
+            within about a minute.
           </p>
         </>
       ) : null}

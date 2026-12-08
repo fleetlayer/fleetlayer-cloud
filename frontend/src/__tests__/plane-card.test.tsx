@@ -98,12 +98,17 @@ describe('the plane card', () => {
     )
     expect(container.textContent).toContain('Waiting for you')
     expect(container.textContent).toContain('keep it to yourself')
+    // The command line's way, beside the app's (the first-customer walk: without the app it was a dead end)
+    expect(container.textContent).toContain(
+      'fleetlayer plane root init --url https://acme.fleetlayer.cloud --kit-out fleetlayer-recovery-kit.txt',
+    )
     fireEvent.click(getByRole('button', { name: 'Get a setup code' }))
     expect(mutate).toHaveBeenCalledTimes(1)
     const done = mutate.mock.calls[0][1] as { onSuccess: (c: unknown) => void }
     const code = `frs_${'q'.repeat(32)}`
     act(() => done.onSuccess({ setup_code: code, usable_at: '2026-12-06T10:01:30Z' }))
     expect(container.textContent).toContain(code)
+    expect(container.textContent).toContain('It works from 10:01 UTC')
     expect(container.textContent).toContain('replaces this one within about a minute')
     expect(getByRole('button', { name: 'Get another setup code' })).toBeTruthy()
   })
