@@ -49,7 +49,8 @@ test('asking for a hosted plane keeps its name', async () => {
   await keep().click()
   await expect(page.getByText('Name kept')).toBeVisible()
   await expect(page.getByText('orla-team.fleetlayer.cloud')).toBeVisible()
-  await expect(page.getByText('Hosted planes aren’t running yet. Yours starts at this address when they open.')).toBeVisible()
+  // The run has a provisioner (the fake), so hosted planes start: the card says so (sc-10922)
+  await expect(page.getByText('We’re starting it now. This page updates when it’s running.')).toBeVisible()
   await shot(page, 'plane-requested')
 
   // Taken now, for anyone else

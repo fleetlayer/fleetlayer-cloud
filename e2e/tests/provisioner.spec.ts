@@ -57,7 +57,7 @@ test('a plane asked for is sent to the provisioner, starts, waits for its owner,
   await expect(card(rhea)).toContainText('https://hooks-rhea-hq.example.com')
   await rhea.getByRole('button', { name: 'Get a setup code' }).click()
   const code = card(rhea).locator('.setup-code .mono')
-  await expect(code).toHaveText(/^frs_[a-z2-7]{32}$/)
+  await expect(code).toHaveText(/^frs_h_[a-z2-7]{32}$/)
   await expect(rhea.getByRole('button', { name: 'Get another setup code' })).toBeVisible()
   expect((await cells()).requests.some((r) => r.path === '/v1/cells/rhea-hq/setup-code')).toBe(true)
   // The code and the time it works from differ every run

@@ -73,10 +73,11 @@ function signed(req, path, raw) {
   return true
 }
 
-/** A setup code as a cell makes them: `frs_` and 32 base32 letters. Not from the contract (no example yet). */
+/** A setup code as a hosted cell makes them: `frs_h_` and 32 base32 letters (sc-10901). Not from the contract (no
+ * hosted example yet). */
 function setupCode() {
   const letters = 'abcdefghijklmnopqrstuvwxyz234567'
-  return `frs_${Array.from({ length: 32 }, () => letters[randomInt(letters.length)]).join('')}`
+  return `frs_h_${Array.from({ length: 32 }, () => letters[randomInt(letters.length)]).join('')}`
 }
 
 /** `/cells/v1/...`: the provisioner's API. `raw` is the body as sent, which the signature covers. */
