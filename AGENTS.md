@@ -3,7 +3,8 @@
 The hosted side of Fleetlayer: today the waitlist for hosted Fleetlayer at app.fleetlayer.ai, on the Laravel Rust
 starter kit carried over from VisualCI (see NOTICE). The design is in `docs/design.md`; update it in the same change
 when the architecture changes. The public Fleetlayer repository (fleetlayer/fleetlayer) holds the open-source product
-and the fleetlayer.ai site; this one is private.
+and the fleetlayer.ai site. This one is public too, under AGPL-3.0-only (since 8 Dec 2026, for free CI minutes);
+it may go private again later, so nothing in it may depend on its being public.
 
 ## Rules
 
@@ -39,7 +40,7 @@ and the fleetlayer.ai site; this one is private.
   and boots it against a throwaway Postgres (`scripts/ci/image-smoke <image>`: migrations, the pages, the worker and
   the scheduler). A new setting that production requires needs a placeholder in that script.
   The runtime stage runs `apt-get upgrade`, so a Debian fix lands without waiting for a new base image. No build
-  provenance: GitHub stores attestations for private repositories only on Enterprise Cloud.
+  provenance yet.
 - End-to-end tests (`e2e/`, Playwright): `scripts/ci/e2e` serves the built frontend from a debug build with a fresh
   database, `APP_ENV=local` and the development sign-in, and clicks through the waitlist, sign-in and staff pages. Run it on a
   build box: `scripts/on-dev run sh -c 'cargo build -q -p fleetlayer-cloud && (cd frontend && pnpm install && pnpm
