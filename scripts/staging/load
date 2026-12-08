@@ -25,7 +25,7 @@ usage() { docker stats --no-stream --format '{{.Name}} {{.CPUPerc}} {{.MemUsage}
 step "load: $planes planes asked for"
 [ "$(ui POST /auth/dev-login '{"email":"staff@staging.test"}')" = 200 ] || { broke "staff sign-in"; exit 1; }
 # A person's trial covers one plane across all their organizations (fleetlayer-cloud #69 and after), so each load
-# organization goes on the Staff plan with the staff console, as DocSpring's own would.
+# organization goes on the Staff plan with the staff console, as the operator's own would.
 mapfile -t app_env <"$w/app.env"
 staff_plan() {
   env -i PATH="$PATH" HOME="$HOME" "${app_env[@]}" "$CLOUD_DIR/target/debug/fleetlayer-cloud" org:set-plan --org "$1" \
