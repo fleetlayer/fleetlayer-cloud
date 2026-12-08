@@ -152,7 +152,7 @@ function WindowRow({ plane, planeId, initial }: { plane: string; planeId: string
             {w.state}
           </Pill>
         </td>
-        <td className="mono">{w.ticket}</td>
+        <td className="mono nowrap">{w.ticket}</td>
         <td>
           {w.staff_name}
           {w.agent && <span className="muted"> (agent)</span>}
