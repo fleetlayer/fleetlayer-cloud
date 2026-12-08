@@ -39,12 +39,13 @@ describe('the staff emails page', () => {
         (body as { action: string }).action === 'retry' ? [204, undefined] : [409, { description: 'Already sent.' }],
     })
     renderLive(<StaffEmailsPage />)
-    expect(await screen.findByTitle('Plan changed')).toBeTruthy()
-    expect(screen.getByText('Subject: Acme is now on the Fleetlayer Cloud plan')).toBeTruthy()
-    expect(screen.getByText('can be turned off')).toBeTruthy()
+    expect(await screen.findByTitle('Subscription ended')).toBeTruthy()
+    expect(screen.getByText("Subject: Acme's Fleetlayer subscription has ended")).toBeTruthy()
     fireEvent.click(screen.getByRole('radio', { name: 'Text' }))
-    expect(screen.getByText('Acme moved from No plan to the Fleetlayer Cloud plan.')).toBeTruthy()
-    expect(screen.queryByTitle('Plan changed')).toBeNull()
+    expect(
+      screen.getByText("Acme's subscription has ended, so it has no plan now and nothing more is charged."),
+    ).toBeTruthy()
+    expect(screen.queryByTitle('Subscription ended')).toBeNull()
 
     expect(screen.getByText(/acme, 5 attempts, failed .*: Postmark answered 422/)).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
