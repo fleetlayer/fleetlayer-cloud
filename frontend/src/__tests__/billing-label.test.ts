@@ -11,7 +11,9 @@ const base: BillingSummary = {
   cancel_at_period_end: false,
   trialing: false,
   billing_problem: null,
-  storage: { included_gb: 10, packs: 0, pack_gb: 50, total_gb: 10 },
+  people: 1,
+  seats: null,
+  storage: { included_gb: 10, per_person_gb: 10, packs: 0, pack_gb: 50, total_gb: 10 },
   monthly_cap_cents: null,
 }
 
@@ -24,9 +26,9 @@ describe('an organization’s plan in a line', () => {
   })
 
   it('names the plan, a failed payment, staff and no plan', () => {
-    const team = { id: 'team', name: 'Team' }
-    expect(billingLabel({ ...base, standing: 'active', plan: team }, now)).toBe('Team')
-    expect(billingLabel({ ...base, standing: 'past_due', plan: team }, now)).toBe('Team, payment failed')
+    const cloud = { id: 'cloud', name: 'Fleetlayer Cloud' }
+    expect(billingLabel({ ...base, standing: 'active', plan: cloud }, now)).toBe('Fleetlayer Cloud')
+    expect(billingLabel({ ...base, standing: 'past_due', plan: cloud }, now)).toBe('Fleetlayer Cloud, payment failed')
     expect(billingLabel({ ...base, standing: 'staff', plan: { id: 'staff', name: 'Staff' } }, now)).toBe('Staff')
     expect(billingLabel({ ...base, standing: 'lapsed' }, now)).toBe('No plan')
   })

@@ -1,16 +1,23 @@
-//! Billing for hosted Fleetlayer (sc-9503, design/hosted.md §7): the plans, each organization's trial, and where it
-//! stands. Stripe's settings, routes and webhook are below. From VisualCI (Apache-2.0, changed: plans for hosted
-//! Fleetlayer with a trial and no free plan, in place of credits and credit packs).
+//! Billing for hosted Fleetlayer (sc-9503, sc-9579, `docs/design.md`, "Accounts, organizations and billing"): the plan,
+//! each organization's trial, and where it stands. Stripe's settings, routes and webhook are below. From VisualCI
+//! (Apache-2.0, changed: one per-person plan for hosted Fleetlayer with a trial and no free plan, in place of credits
+//! and credit packs).
 //!
-//! - **Plans:** Solo, Team and Company, each a monthly Stripe subscription; Staff is DocSpring's own, never offered.
-//!   Their prices aren't decided yet (Nathan's, decision 14): until [`PRICES_DECIDED`], the amounts here are
-//!   placeholders, shown and sold only in Stripe's test mode, and Checkout refuses with a live key.
+//! - **The plan** (Nathan's decision, sc-9579): one plan, [`CLOUD`], priced per person a month, with every feature.
+//!   Every member counts as a person, read-only members too. The subscription's quantity follows the organization's
+//!   member count (`seats`), prorated by Stripe. Staff is DocSpring's own, never offered.
+//! - **The beta:** while sign-ups are closed (the invite-only beta), Checkout applies [`BETA_COUPON`]: half price on
+//!   the plan for its first 12 months.
+//! - **Storage:** [`CLOUD`]'s storage per person, pooled across the organization, plus [`STORAGE_PACK`]s.
 //! - **Trial:** an organization starts with a trial ending [`TRIAL_DAYS`] after its creator signed up, with no card.
 //!   It's the person's trial, not each organization's: one made later shares the same end, so making organizations
 //!   doesn't make trials. Subscribing during it starts the subscription with the trial's remaining days, so nothing
 //!   is charged before it ends. Renting a hosted machine always needs a card (design §10).
 //! - **Stopping charges:** the billing owner (or an admin) cancels renewal with the account's login alone, even with
 //!   every device key lost (design §2); anything destructive needs a device signature (sc-9504).
+//!
+//! Solo, Team and Company were the placeholders before: an organization or a Stripe price still naming one counts as
+//! [`CLOUD`] ([`LEGACY_PLANS`]), and the seat sync moves such a subscription onto [`CLOUD`]'s price.
 
 use laravel::db;
 use laravel::time::Timestamp;
@@ -22,6 +29,7 @@ pub mod lapse;
 pub mod notices;
 pub mod orphans;
 pub mod routes;
+pub mod seats;
 pub mod stripe;
 pub mod usage;
 pub mod webhook;
@@ -29,21 +37,20 @@ pub mod webhook;
 /// How long a person's trial lasts, from their sign-up.
 pub const TRIAL_DAYS: i32 = 14;
 
-/// Whether the plans' prices are Nathan's real ones (sc-9579). Until then they're placeholders: the app shows no
-/// price with a live Stripe key, and Checkout refuses one.
-pub const PRICES_DECIDED: bool = false;
+/// Whether the prices are Nathan's real ones (sc-9579, decided 8 Dec 2026). The app shows prices only once they're
+/// decided or with a test key, and Checkout refuses a live key until then.
+pub const PRICES_DECIDED: bool = true;
 
 /// A plan.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct Plan {
     pub id: &'static str,
     pub name: &'static str,
-    /// US cents a month (a placeholder until [`PRICES_DECIDED`]).
+    /// US cents per person a month.
     pub price_cents: i64,
     /// What it's for, in a line.
     pub summary: &'static str,
-    /// Sync and backup storage included, in GB (a placeholder until [`PRICES_DECIDED`]; Nathan's starting figure for
-    /// the base plan is about 10 GB, decision 18).
+    /// Sync and backup storage included per person, in GB, pooled across the organization.
     pub storage_gb: i64,
 }
 
@@ -51,7 +58,7 @@ pub struct Plan {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct StoragePack {
     pub gb: i64,
-    /// US cents a month (a placeholder until [`PRICES_DECIDED`]).
+    /// US cents a month.
     pub price_cents: i64,
 }
 
@@ -60,33 +67,51 @@ pub const STORAGE_PACK: StoragePack = StoragePack { gb: 50, price_cents: 500 };
 /// Most storage packs an organization can add here; more is a conversation with support.
 pub const MAX_STORAGE_PACKS: i32 = 40;
 
-pub const SOLO: Plan =
-    Plan { id: "solo", name: "Solo", price_cents: 2_000, summary: "One person and their machines.", storage_gb: 10 };
-pub const TEAM: Plan = Plan {
-    id: "team",
-    name: "Team",
-    price_cents: 5_000,
-    summary: "People and teams, shared sessions, and a longer audit history.",
-    storage_gb: 50,
-};
-pub const COMPANY: Plan = Plan {
-    id: "company",
-    name: "Company",
-    price_cents: 25_000,
-    summary: "Your own identity provider on sign-in, a dedicated machine for your plane, the longest audit history.",
-    storage_gb: 200,
+/// The one plan: $20 per person a month, every feature.
+pub const CLOUD: Plan = Plan {
+    id: "cloud",
+    name: "Fleetlayer Cloud",
+    price_cents: 2_000,
+    summary: "Every feature, for everyone in the organization.",
+    storage_gb: 10,
 };
 /// DocSpring's own organizations: free, and never offered.
 pub const STAFF: Plan =
     Plan { id: "staff", name: "Staff", price_cents: 0, summary: "DocSpring's own.", storage_gb: 1_000 };
 
 /// The plans anyone can choose.
-pub const PLANS: &[Plan] = &[SOLO, TEAM, COMPANY];
+pub const PLANS: &[Plan] = &[CLOUD];
 
-/// The plan with this id, if it's one anyone can choose or Staff.
+/// The placeholder plans from before the prices were decided: they count as [`CLOUD`].
+pub const LEGACY_PLANS: &[&str] = &["solo", "team", "company"];
+
+/// The beta's discount: a Stripe coupon on the plan (not storage), half price for its first 12 months.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Coupon {
+    pub id: &'static str,
+    pub name: &'static str,
+    pub percent_off: f64,
+    pub months: i64,
+}
+
+/// Half price rather than $10 off: Stripe takes an amount off each invoice once, not per person, while a percentage
+/// follows the quantity and its prorations. It's limited to the plan's product, so storage packs stay full price.
+pub const BETA_COUPON: Coupon =
+    Coupon { id: "fleetlayer_beta", name: "Fleetlayer beta: half price for 12 months", percent_off: 50.0, months: 12 };
+
+/// The plan with this id, if it's one anyone can choose or Staff (a legacy id is [`CLOUD`]).
 #[must_use]
 pub fn plan_by_id(id: &str) -> Option<Plan> {
+    if LEGACY_PLANS.contains(&id) {
+        return Some(CLOUD);
+    }
     PLANS.iter().chain([&STAFF]).find(|p| p.id == id).copied()
+}
+
+/// Whether the invite-only beta is on (sign-ups closed): Checkout then applies [`BETA_COUPON`].
+#[must_use]
+pub fn beta() -> bool {
+    laravel::config().section::<crate::config::SignUps>().closed()
 }
 
 /// Whether a subscription with this Stripe status still exists for billing: it charges, or will once its card is fixed.
@@ -193,21 +218,44 @@ fn iso(t: Timestamp) -> String {
     t.strftime("%Y-%m-%dT%H:%M:%SZ").to_string()
 }
 
+/// How many people organization `org_id` pays for: every member, read-only members too, but not DocSpring's staff, who
+/// join a customer's organization only to help.
+///
+/// # Errors
+/// On a database error.
+pub async fn people(org_id: i64) -> laravel::Result<i64> {
+    Ok(db::query!(
+        "SELECT count(*) FROM memberships m JOIN users u ON u.id = m.user_id \
+         WHERE m.organization_id = {org_id} AND NOT u.staff"
+    )
+    .scalar::<i64>()
+    .await?
+    .unwrap_or(0))
+}
+
 /// The organization's plan and standing, as its pages show them.
-#[must_use]
-pub fn summary(org: &Organization) -> Value {
+///
+/// # Errors
+/// On a database error.
+pub async fn summary(org: &Organization) -> laravel::Result<Value> {
     let standing = standing(org, laravel::now().timestamp());
     let plan =
         plan_by_id(&org.plan).filter(|_| matches!(standing, Standing::Staff | Standing::Active | Standing::PastDue));
-    // The trial has the base plan's storage; a lapsed organization has none
+    let people = people(org.id).await?;
+    // Each person brings the plan's storage, pooled; the trial has it too, a lapsed organization none
     let included_gb = match standing {
-        Standing::Trial => SOLO.storage_gb,
+        Standing::Staff => STAFF.storage_gb,
         Standing::Lapsed => 0,
-        _ => plan.map_or(0, |p| p.storage_gb),
+        _ => CLOUD.storage_gb * people.max(1),
     };
-    json!({
+    Ok(json!({
         "plan": plan.map(|p| json!({ "id": p.id, "name": p.name })),
         "standing": standing.as_str(),
+        "people": people,
+        // The quantity Stripe bills, once the subscription's events report it, and its discount while it lasts
+        "seats": org.seats,
+        "discount": org.discount_percent.filter(|_| org.discount_ends_at.is_none_or(|end| end > laravel::now().timestamp()))
+            .map(|p| json!({ "percent_off": p, "ends_at": org.discount_ends_at.map(iso) })),
         "trial_ends_at": iso(org.trial_ends_at),
         "renews_at": org.current_period_end.map(iso),
         // A subscription in Stripe's own trial days (one started during our trial): first charged at `renews_at`
@@ -216,16 +264,17 @@ pub fn summary(org: &Organization) -> Value {
         "billing_problem": org.billing_problem,
         // While a payment fails: when the organization lapses unless it's paid
         "payment_due_by": payment_due_by(org).filter(|_| standing == Standing::PastDue).map(iso),
-        // Sync and backup storage: the plan's, plus the add-ons
+        // Sync and backup storage: the plan's per person, plus the add-ons
         "storage": {
             "included_gb": included_gb,
+            "per_person_gb": CLOUD.storage_gb,
             "packs": org.storage_packs,
             "pack_gb": STORAGE_PACK.gb,
             // Packs count only while the subscription does
             "total_gb": if standing == Standing::Lapsed { 0 } else { included_gb + i64::from(org.storage_packs) * STORAGE_PACK.gb },
         },
         "monthly_cap_cents": org.monthly_cap_cents,
-    })
+    }))
 }
 
 use crate::config::Stripe;

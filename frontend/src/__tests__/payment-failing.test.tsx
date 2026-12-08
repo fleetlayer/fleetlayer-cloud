@@ -10,7 +10,7 @@ const { PaymentFailing } = await import('../components/PaymentFailing')
 afterEach(cleanup)
 
 const billing = (over: Partial<BillingSummary>): BillingSummary => ({
-  plan: { id: 'team', name: 'Team' },
+  plan: { id: 'cloud', name: 'Fleetlayer Cloud' },
   standing: 'past_due',
   trial_ends_at: '2026-11-01T00:00:00Z',
   renews_at: null,
@@ -18,7 +18,9 @@ const billing = (over: Partial<BillingSummary>): BillingSummary => ({
   trialing: false,
   billing_problem: null,
   payment_due_by: '2026-12-19T09:00:00Z',
-  storage: { included_gb: 0, packs: 0, pack_gb: 0, total_gb: 0 },
+  people: 1,
+  seats: 1,
+  storage: { included_gb: 0, per_person_gb: 10, packs: 0, pack_gb: 0, total_gb: 0 },
   monthly_cap_cents: null,
   ...over,
 })
@@ -42,7 +44,7 @@ describe('the failed-payment banner (sc-10760)', () => {
     )
     const alert = getByRole('alert')
     expect(alert.textContent).toContain(
-      `A payment for Acme failed. Pay by ${billingDate('2026-12-19T09:00:00Z')} to keep the Team plan.`,
+      `A payment for Acme failed. Pay by ${billingDate('2026-12-19T09:00:00Z')} to keep the Fleetlayer Cloud plan.`,
     )
     expect(alert.textContent).toContain('its hosted plane stops a week later')
     expect(getByRole('link', { name: 'Update the payment method' })).toBeTruthy()

@@ -199,7 +199,7 @@ export function useSetBillingOwner(org: string) {
 /** Stripe Checkout for a plan: the browser goes to Stripe and comes back to the billing page. */
 export function useCheckout(org: string) {
   return useMutation({
-    mutationFn: (plan: string) => post<{ url: string }>(`${orgPath(org)}/billing/checkout`, { plan }),
+    mutationFn: () => post<{ url: string }>(`${orgPath(org)}/billing/checkout`, {}),
     onSuccess: ({ url }) => window.location.assign(url),
   })
 }
@@ -210,15 +210,6 @@ export function useSetRenewal(org: string) {
   return useMutation({
     mutationFn: (cancel: boolean) =>
       post<{ cancel_at_period_end: boolean }>(`${orgPath(org)}/billing/${cancel ? 'cancel' : 'resume'}`, {}),
-    onSuccess: () => qc.invalidateQueries({ queryKey: keys.org(org) }),
-  })
-}
-
-/** Switch the subscription to another plan; Stripe charges or credits the difference at once. */
-export function useSwitchPlan(org: string) {
-  const qc = useQueryClient()
-  return useMutation({
-    mutationFn: (plan: string) => request<{ plan: string }>('PUT', `${orgPath(org)}/billing/plan`, { plan }),
     onSuccess: () => qc.invalidateQueries({ queryKey: keys.org(org) }),
   })
 }

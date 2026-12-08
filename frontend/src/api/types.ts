@@ -54,13 +54,14 @@ export type StaffInvitation = {
   expires_at: string
 }
 
-/** A plan (`GET /api/ui/billing/plans`). Its price is null until it's decided, except with Stripe's test key. */
+/** The plan (`GET /api/ui/billing/plans`). Its price, per person a month, is null until it's decided, except with
+ * Stripe's test key. */
 type Plan = {
-  id: 'solo' | 'team' | 'company'
+  id: 'cloud'
   name: string
   summary: string
   price_cents: number | null
-  /** Sync and backup storage included, in GB. */
+  /** Sync and backup storage included per person, in GB, pooled across the organization. */
   storage_gb: number
 }
 
@@ -73,6 +74,12 @@ export type BillingSummary = {
   /** The plan it pays for (or Staff); null in the trial or lapsed. */
   plan: { id: string; name: string } | null
   standing: Standing
+  /** Everyone in the organization, read-only members too: each counts as a person. */
+  people: number
+  /** The people the subscription bills for, once Stripe reports it; it follows `people` within a minute or so. */
+  seats: number | null
+  /** The subscription's discount (the beta's coupon) while it lasts: percent off the plan, and when it ends. */
+  discount?: { percent_off: number; ends_at: string | null } | null
   trial_ends_at: string
   /** When the subscription renews, or stops if `cancel_at_period_end`. */
   renews_at: string | null
@@ -83,8 +90,8 @@ export type BillingSummary = {
   billing_problem: string | null
   /** While a payment fails (`past_due`): when the organization lapses unless it's paid. */
   payment_due_by?: string | null
-  /** Sync and backup storage: the plan's (the base plan's in the trial, none once lapsed), plus storage packs. */
-  storage: { included_gb: number; packs: number; pack_gb: number; total_gb: number }
+  /** Sync and backup storage: the plan's for each person, pooled (in the trial too, none once lapsed), plus packs. */
+  storage: { included_gb: number; per_person_gb: number; packs: number; pack_gb: number; total_gb: number }
   /** The most metered usage may cost in a calendar month (UTC); null is no cap. */
   monthly_cap_cents: number | null
 }
@@ -206,6 +213,8 @@ export type Token = { id: number; name: string; prefix: string; last_used_at: st
 export type PlansData = {
   plans: Plan[]
   trial_days: number
+  /** While the invite-only beta runs: the discount Checkout applies, off the plan for its first months. */
+  beta: { percent_off: number; months: number } | null
   /** The prices are the real ones; until then they're placeholders, shown only with Stripe's test key. */
   prices_decided: boolean
   /** Plans can be bought here: Stripe is set up, and the prices are decided or it's a test key. */

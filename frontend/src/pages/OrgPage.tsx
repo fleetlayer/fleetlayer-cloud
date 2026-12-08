@@ -82,7 +82,13 @@ export function OrgPage() {
         <HeardAboutCard options={me.data.heard_about_options} />
       )}
 
-      <Members org={org} members={o.members} invitations={o.invitations} isAdmin={o.role === 'admin'} />
+      <Members
+        org={org}
+        members={o.members}
+        invitations={o.invitations}
+        isAdmin={o.role === 'admin'}
+        subscribed={o.billing.standing === 'active' || o.billing.standing === 'past_due'}
+      />
       {o.role === 'admin' && (
         <DeleteOrg
           org={org}

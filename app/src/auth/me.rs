@@ -123,7 +123,7 @@ pub async fn me(
         for org in list.iter_mut() {
             let Some(id) = org.get("id").and_then(Value::as_i64) else { continue };
             let billing = match crate::models::Organization::find(id).await? {
-                Some(o) => crate::billing::summary(&o),
+                Some(o) => crate::billing::summary(&o).await?,
                 None => Value::Null,
             };
             if let Some(o) = org.as_object_mut() {
