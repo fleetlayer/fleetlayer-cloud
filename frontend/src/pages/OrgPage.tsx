@@ -63,7 +63,12 @@ export function OrgPage() {
       )}
 
       {planes.data?.planes[0] ? (
-        <PlaneCard plane={planes.data.planes[0]} org={org} isAdmin={o.role === 'admin'} />
+        <PlaneCard
+          plane={planes.data.planes[0]}
+          org={org}
+          isAdmin={o.role === 'admin'}
+          open={planes.data.hosted_open}
+        />
       ) : planes.data?.can_create && !planes.data.self_hosted ? (
         <section className="panel" aria-labelledby="plane-start">
           <h2 id="plane-start">Set up your control plane</h2>

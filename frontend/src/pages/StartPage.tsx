@@ -48,7 +48,7 @@ export function StartPage() {
         </div>
       </div>
       {plane ? (
-        <PlaneCard plane={plane} />
+        <PlaneCard plane={plane} open={q.data.hosted_open} />
       ) : q.data.self_hosted ? (
         <SelfHosted org={org} canChange={q.data.can_create} />
       ) : q.data.can_create ? (
@@ -202,8 +202,9 @@ function HostedForm({ org, planes }: { org: string; planes: Planes }) {
         </div>
       )}
       <div className="notice">
-        Hosted planes aren’t running yet. This keeps the name for your organization, and your plane starts at that
-        address when they open.
+        {planes.hosted_open
+          ? 'This keeps the name for your organization, and we start your plane at that address.'
+          : 'Hosted planes aren’t running yet. This keeps the name for your organization, and your plane starts at that address when they open.'}
       </div>
       {create.error != null && (
         <div className="field-error" role="alert">

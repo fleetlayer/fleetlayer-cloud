@@ -20,6 +20,7 @@ import type {
   Waitlist,
 } from './types'
 import type { Plane, PlaneNameCheck, Planes, SetupCode, StaffPlane } from './types'
+import { planeUnsettled } from './plane-state'
 
 const enc = encodeURIComponent
 const orgPath = (org: string) => `/api/ui/orgs/${enc(org)}`
@@ -427,6 +428,10 @@ export function useSetupCode(org: string, plane: string) {
 export function usePlanes(org: string) {
   return useQuery({
     queryKey: ['planes', org],
+    refetchInterval: (query) => {
+      const data = query.state.data
+      return data?.planes.some((p) => planeUnsettled(p, data.hosted_open)) ? 10_000 : false
+    },
     queryFn: async () => {
       try {
         return await get<Planes>(`${orgPath(org)}/planes`)

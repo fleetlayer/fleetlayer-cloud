@@ -30,6 +30,7 @@ const base: Planes = {
   planes: [],
   can_create: true,
   self_hosted: false,
+  hosted_open: false,
   domain: 'fleetlayer.cloud',
   regions: [{ key: 'eu', label: 'EU (Germany)' }],
 }
@@ -114,5 +115,22 @@ describe('the getting-started page', () => {
     planes = { ...base, can_create: false }
     const member = render(<StartPage />)
     expect(member.getByText('An admin of Acme chooses where its control plane runs.')).toBeTruthy()
+  })
+
+  it('says a kept name is being started only where hosted planes start (sc-10922)', () => {
+    planes = base
+    const closed = render(<StartPage />)
+    expect(closed.container.textContent).toContain('Hosted planes aren’t running yet.')
+    closed.unmount()
+
+    planes = { ...base, hosted_open: true }
+    const open = render(<StartPage />)
+    expect(open.container.textContent).not.toContain('aren’t running yet')
+    expect(open.container.textContent).toContain('we start your plane at that address')
+    open.unmount()
+
+    planes = { ...base, hosted_open: true, planes: [plane], can_create: false }
+    const kept = render(<StartPage />)
+    expect(kept.getByText('We’re starting it now. This page updates when it’s running.')).toBeTruthy()
   })
 })

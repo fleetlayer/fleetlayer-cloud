@@ -36,8 +36,23 @@ const PROBLEMS: Record<NonNullable<Plane['problem']>, string> = {
   lost: 'It isn’t answering because of a problem on our side. Our team has been alerted and is looking into it.',
 }
 
-export function PlaneCard({ plane, org, isAdmin = false }: { plane: Plane; org?: string; isAdmin?: boolean }) {
+// A kept name on a server where hosted planes start (sc-10922): the cells sync asks for it within a minute
+const STARTING = 'We’re starting it now. This page updates when it’s running.'
+
+export function PlaneCard({
+  plane,
+  org,
+  isAdmin = false,
+  open = false,
+}: {
+  plane: Plane
+  org?: string
+  isAdmin?: boolean
+  /** Hosted planes start on this server (`hosted_open`). */
+  open?: boolean
+}) {
   const s = STATES[plane.state]
+  const text = plane.state === 'requested' && open ? STARTING : s.text
   const setUp = plane.setup?.plane_id != null || plane.setup?.has_root
   const waiting = plane.state === 'ready' && !setUp && plane.setup?.waiting_for_owner
   return (
@@ -56,7 +71,7 @@ export function PlaneCard({ plane, org, isAdmin = false }: { plane: Plane; org?:
       ) : waiting ? (
         <SetUp plane={plane} org={org} isAdmin={isAdmin} />
       ) : (
-        <p className="muted">{s.text}</p>
+        <p className="muted">{text}</p>
       )}
       {plane.state === 'ready' && plane.hooks_url && (
         <div className="plane-setup">
