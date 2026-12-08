@@ -1,6 +1,6 @@
 # Support access to a customer's plane
 
-Status: a draft for Nathan's approval (sc-9532). The windows themselves are *not built* (sc-10773). Until they are, the
+Status: approved by Nathan on 8 Dec 2026 (sc-9532, decisions 5 and 6). The windows themselves are *not built* (sc-10773). Until they are, the
 interim rule below holds.
 
 ## What staff and agents may see
@@ -15,7 +15,9 @@ interim rule below holds.
 - **Never, window or not:** sealed messages, events, audit entries, backups or synced files. We don't hold the keys.
   We never approve anything or speak as a person.
 
-Agents doing support count as staff and follow the same rules.
+Agents doing support count as staff and follow the same rules. Every session that touches customer records or support
+mail runs on an AI account under commercial terms with a DPA (the Anthropic API or an equivalent), never on a
+subscription account.
 
 ## Until windows are built
 
