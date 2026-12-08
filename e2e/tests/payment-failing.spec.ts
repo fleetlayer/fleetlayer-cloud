@@ -2,6 +2,7 @@
 // the billing page. The subscription's state is seeded (e2e/'s fake Stripe sends no events yet).
 import { expect, test } from '@playwright/test'
 import { paymentFailing } from './seed'
+import { shot } from './shots'
 
 test('a failed payment shows on the organization page, with the date to pay by', async ({ page }) => {
   const res = await page.request.post('/auth/dev-login', { data: { email: 'pastdue@e2e.test' } })
@@ -12,15 +13,9 @@ test('a failed payment shows on the organization page, with the date to pay by',
   await expect(banner).toContainText('A payment for')
   await expect(banner).toContainText('to keep the Team plan.')
   await expect(page.getByText('Team, payment failed')).toBeVisible()
-  // The date moves with the clock: masked, so two runs give the same pixels
-  await page.waitForLoadState('networkidle')
-  await page.screenshot({
-    path: '../tmp/e2e/screenshots/org-payment-failing.png',
-    fullPage: true,
-    animations: 'disabled',
-    caret: 'hide',
-    mask: [banner.locator('time')],
-  })
+  // The date moves with the clock: masked by shot(), which also swaps its text for a fixed one, since a date of
+  // another width moved the rest of the line under a bare mask
+  await shot(page, 'org-payment-failing', [banner.locator('time')])
   await banner.getByRole('link', { name: 'Update the payment method' }).click()
   await expect(page).toHaveURL(/\/pastdue\/billing$/)
 })
