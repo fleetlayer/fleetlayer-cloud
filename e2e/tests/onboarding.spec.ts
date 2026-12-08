@@ -37,6 +37,8 @@ const keep = () => page.getByRole('button', { name: 'Keep this name' })
 test('hosted is offered first; the name is tidied and checked as it is typed', async () => {
   await start('orla')
   await expect(page.getByRole('radio', { name: /Hosted/ })).toBeChecked()
+  // Each screen has a title of its own, with the organization's name
+  await expect(page).toHaveTitle(/^Get started · .+ · Fleetlayer$/)
   await name('Admin', 'that name is reserved')
   await name('a', 'a name is 3 to 40 characters')
   await name('Orla Team', 'Available.')

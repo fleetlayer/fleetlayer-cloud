@@ -30,8 +30,6 @@ export function OrgsPage() {
         )}
       </div>
 
-      {me.heard_about_pending && me.heard_about_options && <HeardAboutCard options={me.heard_about_options} />}
-
       {orgs.length > 0 && (
         <ul className="rows">
           {orgs.map((o) => (
@@ -70,6 +68,7 @@ export function OrgsPage() {
           />
         </section>
       )}
+      {me.heard_about_pending && me.heard_about_options && <HeardAboutCard options={me.heard_about_options} />}
     </div>
   )
 }
