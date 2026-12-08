@@ -99,6 +99,8 @@ test('an ask goes to the owner’s phone; once approved it’s open, and a signe
 
 test('a close that can’t wait for a signature goes unsigned, after confirming', async () => {
   await ask(printed('support-window-ask'))
+  // The ask has reached the plane before the owner can approve it
+  await expect(rows().filter({ hasText: 'waiting' })).toHaveCount(1)
   await approveWindow(plane)
   const live = rows().filter({ hasText: 'open' }).first()
   await expect(live).toBeVisible({ timeout: 15_000 })
