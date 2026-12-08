@@ -233,6 +233,13 @@ plane (any admin, once they aren't one; sc-10760) gets a fresh code (`POST /api/
 shown once, replacing the one before, usable within about a minute. A plane that's set up (its ID or root recorded,
 or the provisioner's 409) gets no new code: its root takes only the code that made its keys.
 
+**The CLI confirms the plane its code belongs to** (sc-10896). The app keeps each new code's SHA-256
+(`planes.setup_code_sha256`, replaced with the code), never the code. `GET /api/v1/planes/by-setup-code/{sha256}` (no
+sign-in, `app/src/plane_setup.rs`) answers `{plane_id}`: the ID the cells job recorded from the provisioner, which
+learns it from the cell inside the cluster, never through the plane's public address; `null` until then, 404 for a hash
+no live plane holds. `fleetlayer plane root init` asks it after setting a plane up and refuses to make the root on
+another ID, so a wrong or impostor address never gets a root pinned to it.
+
 **Signing in to its dashboard** (sc-9994). Each cell's plane has a view-only dashboard at its own address, which the
 `cells` job records (`planes.dashboard_url`, checked as a public `https://` address, like `hooks_url`). Once the plane
 runs and is set up, its card links there, and to the dashboard's `/_/browser` page. That page, served by the cell,

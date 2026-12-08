@@ -11,14 +11,7 @@ use laravel::model::create;
 use laravel::testing::prelude::*;
 
 fn sellable_with_cells() -> Application {
-    use base64::Engine as _;
-    app::testing::configure()
-        .with_env("FLEETLAYER_STRIPE_SECRET_KEY", "sk_test_123")
-        .with_env("FLEETLAYER_ONBOARDING", "true")
-        .with_env("FLEETLAYER_CELLS_URL", "http://provisioner.test:7701")
-        .with_env("FLEETLAYER_CELLS_KEY_ID", "cloud-1")
-        .with_env("FLEETLAYER_CELLS_SIGNING_KEY", base64::engine::general_purpose::STANDARD.encode([7u8; 32]))
-        .create()
+    app::testing::with_cells().with_env("FLEETLAYER_STRIPE_SECRET_KEY", "sk_test_123").create()
 }
 
 fn provisioner() -> Provisioner {

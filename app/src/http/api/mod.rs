@@ -19,6 +19,7 @@ pub fn routes(route: &mut Router) {
     route.post("/v1/orgs/{org}/planes", planes::create);
     route.get("/v1/orgs/{org}/planes/{id}", planes::show);
     route.delete("/v1/orgs/{org}/planes/{id}", planes::delete);
+    route.get("/v1/planes/by-setup-code/{hash}", crate::plane_setup::by_setup_code);
     crate::auth::device::api_routes(route);
     route.fallback(async || laravel::abort(404));
 }

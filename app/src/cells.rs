@@ -14,13 +14,14 @@
 //!   that, and `plane_root` is true once the owner has made the plane's root. `hooks_url` and `dashboard_url` are the
 //!   cell's public addresses (`https://…`) from hosted infra's hostnames, null until the cell runs or when none is
 //!   published; the app records them and the plane card shows the webhook one (sc-9997).
-//! - `POST /v1/cells`'s answer carries `setup_code` once (in the answer that made the cell's secrets). The app drops it
-//!   unread: the sync runs with nobody to show it to, and a code nobody holds can't set the plane up.
+//! - `POST /v1/cells`'s answer carries no setup code (since hosted cells' sc-10760; an older provisioner's one-off
+//!   `setup_code` there is never read). The only code the app hands out is from `POST /v1/cells/{name}/setup-code`.
 //! - `POST /v1/cells/{name}/suspend` and `/resume` `{reason}` (sc-10756): suspensions are kept per reason and the
 //!   cell runs when none is left; both idempotent, answering the cell with `suspended_reasons` and `purge_at`
 //!   ([`Provisioner::suspension`]). The app only ever uses the reason `unpaid` (`crate::billing::lapse`).
-//! - `POST /v1/cells/{name}/setup-code`: 200 `{setup_code}`, a new code replacing the one before, usable within about
-//!   a minute; 409 once the plane is set up ([`Provisioner::setup_code`]).
+//! - `POST /v1/cells/{name}/setup-code` `{}`: 200 `{setup_code, expires_at}`, a new code replacing the one before,
+//!   usable within about a minute and for 15 minutes; 409 once the plane has a root, 404 for an unknown cell
+//!   ([`Provisioner::setup_code`]).
 //! - Every request is signed with the app's Ed25519 key ([`Provisioner::signature`]), over the time, a nonce, the
 //!   method, the host, the path and the body's SHA-256; the provisioner holds only the public keys, refuses a time more
 //!   than 300 seconds off and a nonce it has seen inside that window.
@@ -124,18 +125,19 @@ fn is_public_url(s: &str) -> bool {
         && path.bytes().all(|b| b.is_ascii_alphanumeric() || b"-._~/".contains(&b))
 }
 
-/// A plane ID as the plane makes them: `fp_` and 26 base32 letters.
+/// A plane ID as the plane makes them: `fk_` (a plane its owner's app set up, which every hosted one is: the kit mode
+/// is bound into the ID, fleetlayer sc-10929) or `fp_` (set up by hand), then 26 base32 letters.
 fn is_plane_id(s: &str) -> bool {
     s.len() == 29
-        && s.starts_with("fp_")
+        && (s.starts_with("fk_") || s.starts_with("fp_"))
         && s[3..].bytes().all(|b| b.is_ascii_lowercase() || (b'2'..=b'7').contains(&b))
 }
 
-/// A setup code as the cell makes them: `frs_` and 32 base32 letters (20 bytes).
+/// A setup code as the provisioner makes them: `frs_h_` (hosted, sc-10901) or, before that, `frs_`, then 32 base32
+/// letters (20 bytes).
 fn is_setup_code(s: &str) -> bool {
-    s.len() == 36
-        && s.starts_with("frs_")
-        && s[4..].bytes().all(|b| b.is_ascii_lowercase() || (b'2'..=b'7').contains(&b))
+    let rest = s.strip_prefix("frs_h_").or_else(|| s.strip_prefix("frs_")).unwrap_or_default();
+    rest.len() == 32 && rest.bytes().all(|b| b.is_ascii_lowercase() || (b'2'..=b'7').contains(&b))
 }
 
 impl Cell {

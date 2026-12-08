@@ -260,7 +260,7 @@ export interface Plane {
   dashboard_url: string | null
   /** How far its owner has set it up, from the cell's last report. */
   setup: {
-    /** `fp_…`, once the owner's app has set it up: compare it with the one the app shows. */
+    /** `fk_…` (`fp_…` for a plane set up by hand), once the owner's app has set it up: compare it with the one the app shows. */
     plane_id: string | null
     /** It runs and waits for its owner's app with a setup code. */
     waiting_for_owner: boolean

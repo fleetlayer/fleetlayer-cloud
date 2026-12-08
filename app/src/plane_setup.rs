@@ -1,12 +1,14 @@
 //! A hosted plane's setup code (sc-9504): an admin gets one to give the owner's Fleetlayer app, which sets the plane up
 //! around the owner's recovery key (the cells side's sc-9507). Each code comes fresh from the cell provisioner, replaces
-//! the one before, and is shown once: the app neither stores nor logs it.
+//! the one before, and is shown once: the app neither stores nor logs it, only its SHA-256, so the CLI can ask which
+//! plane ID the cell holding it reported ([`by_setup_code`], sc-10896).
 
 use laravel::auth::Authenticated;
 use laravel::config::Section;
 use laravel::db;
 use laravel::prelude::*;
-use serde_json::json;
+use serde_json::{Value, json};
+use sha2::{Digest as _, Sha256};
 
 use crate::auth::Role;
 use crate::config::Onboarding;
@@ -20,7 +22,7 @@ pub const SETUP_CODE_DELAY_SECS: i64 = 90;
 pub const SETUP_CODE_EVERY_SECS: i64 = 20;
 
 /// `POST /api/ui/orgs/{org}/planes/{id}/setup-code`: `{setup_code, usable_at}`, a new setup code for the plane,
-/// replacing the one before, which the cell takes by `usable_at`. Shown once: the app neither stores nor logs it. 403
+/// replacing the one before, which the cell takes by `usable_at`. Shown once: the app keeps only its SHA-256. 403
 /// for a member who isn't an admin, and for any admin but the one who asked for the plane while that one is still an
 /// admin; 409 while the plane isn't running, or once it's set up; 429 within
 /// [`SETUP_CODE_EVERY_SECS`] of the last one; 503 when the provisioner isn't configured or can't be reached.
@@ -84,6 +86,8 @@ pub async fn setup_code(
     let unavailable = || laravel::abort_with(503, "the plane's cell didn't answer: try again in a minute");
     match provisioner.setup_code(&name).await {
         Ok(crate::cells::SetupCode::New(code)) => {
+            let hash = hex::encode(Sha256::digest(code.as_bytes()));
+            db::query!("UPDATE planes SET setup_code_sha256 = {hash} WHERE pid::text = {pid}").update().await?;
             tracing::info!(org_id, plane = %pid, by = user.id, "new setup code");
             let usable_at =
                 laravel::now().timestamp() + laravel::time::SignedDuration::from_secs(SETUP_CODE_DELAY_SECS);
@@ -103,4 +107,22 @@ pub async fn setup_code(
             Err(unavailable())
         }
     }
+}
+
+/// `GET /api/v1/planes/by-setup-code/{sha256}`, no sign-in: `{plane_id}` for the plane whose latest setup code has this
+/// SHA-256 (lowercase hex). The ID is the one its cell reported to the provisioner inside the cluster (`crate::cells`),
+/// never anything that came through the plane's public address, so `fleetlayer plane root init` can check the plane it
+/// just set up is the one this code belongs to (sc-10896). `null` until the cells job has seen it (within about a
+/// minute); 404 for a hash no plane holds.
+pub async fn by_setup_code(Params(hash): Params<String>) -> laravel::Result<laravel::http::Response> {
+    if hash.len() != 64 || !hash.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) {
+        return Err(laravel::abort(404));
+    }
+    let row = db::query!("SELECT plane_id FROM planes WHERE setup_code_sha256 = {hash} AND deleted_at IS NULL")
+        .select_one()
+        .await?
+        .ok_or_else(|| laravel::abort(404))?;
+    let plane_id: Option<String> = row.try_get("plane_id")?;
+    let body: Value = json!({ "plane_id": plane_id });
+    Ok(laravel::http::Response::new(Json(body)).with_header("cache-control", "no-store"))
 }
