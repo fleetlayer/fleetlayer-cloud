@@ -5,4 +5,5 @@ REGOIN = "REGOIN"
 DATABSE = "DATABSE"
 
 [files]
-extend-exclude = ["target/", "frontend/node_modules/", "*.lock", "frontend/pnpm-lock.yaml"]
+# The provisioner's contract examples are copied verbatim, with base64 keys and signatures and hex fingerprints.
+extend-exclude = ["app/tests/provisioner-contract/*.json", "target/", "frontend/node_modules/", "*.lock", "frontend/pnpm-lock.yaml"]

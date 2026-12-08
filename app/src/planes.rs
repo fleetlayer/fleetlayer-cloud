@@ -45,6 +45,7 @@ pub fn routes(route: &mut Router) {
     route.put("/api/ui/orgs/{org}/plane-choice", choose);
     route.get("/api/ui/staff/planes", crate::plane_staff::staff_list);
     route.delete("/api/ui/staff/planes/{id}", crate::plane_staff::staff_release);
+    crate::support_staff::routes(route);
 }
 
 /// The domain planes live under.

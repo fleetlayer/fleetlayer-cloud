@@ -309,6 +309,9 @@ export interface StaffPlane {
   state: PlaneState
   /** Nothing runs behind it (requested or failed), so staff can release the name. */
   releasable: boolean
+  /** Its cell was asked for, so it can have support windows. */
+  sent: boolean
+  deleted_at: string | null
   organization: { slug: string; name: string }
   created_by: string | null
   created_at: string

@@ -35,6 +35,8 @@ const plane = (id: string, releasable: boolean) => ({
   address: `${id}.fleetlayer.cloud`,
   state: releasable ? 'requested' : 'ready',
   releasable,
+  sent: !releasable,
+  deleted_at: null,
   organization: { slug: 'acme', name: 'Acme' },
   created_by: null,
   created_at: '2026-12-01T09:00:00Z',
@@ -48,7 +50,7 @@ describe('the staff page', () => {
       },
       'GET /api/ui/staff/invitations': { invitations: [invitation] },
       'DELETE /api/ui/staff/invitations/inv1': [204, undefined],
-      'GET /api/ui/staff/planes': { planes: [plane('squat', true), plane('live', false)] },
+      'GET /api/ui/staff/planes': { planes: [plane('squat', true), plane('live', false)], support_windows: true },
       'DELETE /api/ui/staff/planes/squat': [409, { description: 'It has been sent to the provisioner.' }],
     })
     renderLive(<StaffPage />)
@@ -62,7 +64,10 @@ describe('the staff page', () => {
     await waitFor(() => expect(sent.some((s) => s.method === 'DELETE' && s.path.endsWith('/inv1'))).toBe(true))
 
     const squat = (await screen.findByText('squat.fleetlayer.cloud')).closest('tr')!
-    expect(within(screen.getByText('live.fleetlayer.cloud').closest('tr')!).queryByRole('button')).toBeNull()
+    const live = screen.getByText('live.fleetlayer.cloud').closest('tr')!
+    expect(within(live).queryByRole('button')).toBeNull()
+    expect(within(live).getByRole('link', { name: 'Support' }).getAttribute('href')).toBe('/staff/planes/live/support')
+    expect(within(squat).queryByRole('link', { name: 'Support' })).toBeNull()
     const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true)
     fireEvent.click(within(squat).getByRole('button', { name: 'Release' }))
     expect(sent.some((s) => s.path.endsWith('/planes/squat'))).toBe(false)

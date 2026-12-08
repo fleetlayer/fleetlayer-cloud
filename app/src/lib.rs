@@ -23,6 +23,8 @@ pub mod reporting;
 pub mod retention;
 #[path = "../database/seeders/mod.rs"]
 pub mod seeders;
+pub mod support_staff;
+pub mod support_windows;
 pub mod testing;
 pub mod waitlist;
 pub mod waitlist_pages;

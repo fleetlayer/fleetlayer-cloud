@@ -8,6 +8,7 @@ use std::path::PathBuf;
 
 use app::cells::{Cell, Provisioner, SetupCode, Suspension};
 use app::config::Cells;
+use app::support_windows::{Answer, Window};
 use base64::Engine as _;
 use laravel::http::client;
 use laravel::testing::prelude::*;
@@ -59,14 +60,63 @@ fn cell(body: &Value) -> Cell {
     }
 }
 
-/// What the app made of one example's answer, and what the example says it should have, for the assertion.
-async fn run(p: &Provisioner, request: &Value, status: u16, body: &Value) -> (String, String) {
+/// The support window the app should read from an answer's window object.
+fn window(w: &Value) -> Window {
+    let num = |k: &str| w[k].as_u64().expect("a number");
+    Window {
+        id: text(&w["id"]).expect("an id"),
+        state: text(&w["state"]).expect("a state"),
+        decides: text(&w["decides"]),
+        staff: text(&w["staff"]).expect("a staff pid"),
+        staff_name: text(&w["staff_name"]).expect("a staff name"),
+        agent: w["agent"].as_bool().expect("agent"),
+        key_fingerprint: text(&w["key_fingerprint"]).expect("a fingerprint"),
+        ticket: text(&w["ticket"]).expect("a ticket"),
+        reason: text(&w["reason"]).expect("a reason"),
+        minutes: num("minutes"),
+        asked_at: text(&w["asked_at"]).expect("asked_at"),
+        decided_at: text(&w["decided_at"]),
+        opened_at: text(&w["opened_at"]),
+        ends_at: text(&w["ends_at"]),
+        closed_at: text(&w["closed_at"]),
+        closed_by: text(&w["closed_by"]),
+    }
+}
+
+/// What the app should make of a support window's answer: `ok` read from the body, or the refusal.
+fn support<T>(status: u16, body: &Value, ok: impl FnOnce(&Value) -> T) -> Option<Answer<T>> {
+    match status {
+        200..300 => Some(Answer::Ok(ok(body))),
+        400..500 => Some(Answer::Refused {
+            status,
+            error: text(&body["error"]).expect("an error"),
+            window: (!body["window"].is_null()).then(|| Box::new(window(&body["window"]))),
+        }),
+        _ => None,
+    }
+}
+
+/// The examples of calls the app doesn't send yet, and why. Each is listed by name so a new one still fails the test.
+const NOT_SENT: &[&str] = &[
+    // Deleting a plane waits for the device-signed statements (sc-9504, sc-7992): add the client's call with them
+    "delete-accepted",
+    "delete-unpaid-accepted",
+    "error-changed",
+    "error-delete-bad-reason",
+    "error-delete-outside",
+    "error-undelete-purging",
+    "undelete",
+];
+
+/// What the app made of one example's answer, and what the example says it should have, for the assertion; `None` for
+/// a call the app doesn't send ([`NOT_SENT`]).
+async fn run(p: &Provisioner, request: &Value, status: u16, body: &Value) -> Option<(String, String)> {
     let ok = (200..300).contains(&status);
     let method = request["method"].as_str().expect("a method");
     let path = request["path"].as_str().expect("a path");
     let sent = &request["body"];
     let segments: Vec<&str> = path.trim_start_matches('/').split('/').collect();
-    match (method, segments.as_slice()) {
+    Some(match (method, segments.as_slice()) {
         ("POST", ["v1", "cells"]) => {
             let field = |k: &str| sent[k].as_str().expect("the create's fields").to_string();
             let got = p.create(&field("name"), &field("region"), &field("plane")).await;
@@ -109,8 +159,26 @@ async fn run(p: &Provisioner, request: &Value, status: u16, body: &Value) -> (St
             };
             (format!("{:?}", got.ok()), format!("{want:?}"))
         }
+        ("POST", ["v1", "cells", name, "support-windows"]) => {
+            let got = p.support_ask(name, serde_json::to_vec(sent).expect("JSON")).await;
+            (format!("{:?}", got.ok()), format!("{:?}", support(status, body, window)))
+        }
+        ("GET", ["v1", "cells", name, "support-windows"]) => {
+            let got = p.support_windows(name).await;
+            let all = |b: &Value| b["windows"].as_array().expect("windows").iter().map(window).collect::<Vec<_>>();
+            (format!("{:?}", got.ok()), format!("{:?}", support(status, body, all)))
+        }
+        ("GET", ["v1", "cells", name, "support-windows", id]) => {
+            let got = p.support_window(name, id).await;
+            (format!("{:?}", got.ok()), format!("{:?}", support(status, body, window)))
+        }
+        ("POST", ["v1", "cells", name, "support-windows", id, "close"]) => {
+            let got = p.support_close(name, id, serde_json::to_vec(sent).expect("JSON")).await;
+            (format!("{:?}", got.ok()), format!("{:?}", support(status, body, window)))
+        }
+        ("DELETE", ["v1", "cells", _]) | ("POST", ["v1", "cells", _, "undelete"]) => return None,
         _ => panic!("the app's client has no call for {method} {path}: add one, or say why it doesn't need it"),
-    }
+    })
 }
 
 #[laravel::test]
@@ -118,6 +186,7 @@ async fn the_apps_client_reads_every_answer_as_the_provisioner_gives_it(app: App
     let all = examples();
     assert!(all.len() >= 10, "only {} examples in {}", all.len(), dir().display());
     let p = provisioner();
+    let mut not_sent = Vec::new();
     for (name, example) in &all {
         let request = &example["request"];
         let status = u16::try_from(example["status"].as_u64().expect("a status")).expect("an HTTP status");
@@ -126,7 +195,11 @@ async fn the_apps_client_reads_every_answer_as_the_provisioner_gives_it(app: App
             &format!("provisioner.test:7701{path}"),
             client::response().status(status).json(example["body"].clone()),
         );
-        let (got, want) = run(&p, request, status, &example["body"]).await;
+        let Some((got, want)) = run(&p, request, status, &example["body"]).await else {
+            assert!(fake.sent().into_iter().next().is_none(), "{name}: not sent");
+            not_sent.push(name.as_str());
+            continue;
+        };
         assert_eq!(got, want, "{name}: the app read the answer differently");
 
         let sent: Vec<_> = fake.sent().into_iter().collect();
@@ -138,6 +211,7 @@ async fn the_apps_client_reads_every_answer_as_the_provisioner_gives_it(app: App
         let body: Value = if r.body().is_empty() { Value::Null } else { serde_json::from_slice(r.body())? };
         assert_eq!(body, request["body"], "{name}: the body the app sends");
     }
+    assert_eq!(not_sent, NOT_SENT, "the examples the app doesn't send: list each in NOT_SENT with why");
     let _ = app;
     Ok(())
 }

@@ -12,6 +12,7 @@ import { StaffFeedbackPage } from './pages/StaffFeedbackPage'
 import { StaffEmailsPage } from './pages/StaffEmailsPage'
 import { StaffPage } from './pages/StaffPage'
 import { StaffWaitlistPage } from './pages/StaffWaitlistPage'
+import { StaffSupportPage } from './pages/StaffSupportPage'
 import { AskPage } from './pages/AskPage'
 import { DevicePage } from './pages/DevicePage'
 import { StartPage } from './pages/StartPage'
@@ -59,6 +60,11 @@ const staffWaitlistRoute = createRoute({
   component: StaffWaitlistPage,
 })
 const staffRoute = createRoute({ getParentRoute: () => appRoute, path: 'staff', component: StaffPage })
+const staffSupportRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: 'staff/planes/$id/support',
+  component: StaffSupportPage,
+})
 const askRoute = createRoute({ getParentRoute: () => appRoute, path: 'account/ask', component: AskPage })
 // `device` is a reserved slug: the CLI's sign-in sends people here to approve its code.
 const deviceRoute = createRoute({ getParentRoute: () => appRoute, path: 'device', component: DevicePage })
@@ -94,6 +100,7 @@ const routeTree = rootRoute.addChildren([
     staffFeedbackRoute,
     staffEmailsRoute,
     staffWaitlistRoute,
+    staffSupportRoute,
     orgRoute,
     billingRoute,
     billingMethodsRoute,

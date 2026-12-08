@@ -11,3 +11,11 @@ regexes = [
   '''postgres://fleetlayer:(secret|fleetlayer)@''',
   '''PASSWORD: fleetlayer''',
 ]
+
+# The cell provisioner's contract examples (app/tests/provisioner-contract, copied from the public repository) carry
+# made-up keys and real signatures over them, which generic-api-key reads as API keys. Only that rule is allowed there:
+# a real token's own rule still fails in these files.
+[[allowlists]]
+description = "provisioner contract examples: made-up public keys and signatures"
+targetRules = ["generic-api-key"]
+paths = ['''^app/tests/provisioner-contract/[^/]+\.json$''']

@@ -171,6 +171,11 @@ function PlaneNames() {
                     {timeAgo(p.created_at)}
                   </td>
                   <td className="num">
+                    {q.data?.support_windows && p.sent && !p.deleted_at && (
+                      <Link to="/staff/planes/$id/support" params={{ id: p.id }} className="btn btn-ghost btn-sm">
+                        Support
+                      </Link>
+                    )}
                     {p.releasable && (
                       <Button
                         size="sm"

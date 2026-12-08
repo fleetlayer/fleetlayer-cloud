@@ -469,13 +469,13 @@ export function usePlaneChoice(org: string) {
   })
 }
 
-/** Staff: every plane asked for; `null` while onboarding is off. */
+/** Staff: every plane asked for, and whether support windows are on; `null` while onboarding is off. */
 export function useStaffPlanes() {
   return useQuery({
     queryKey: ['staff', 'planes'],
     queryFn: async () => {
       try {
-        return await get<{ planes: StaffPlane[] }>('/api/ui/staff/planes')
+        return await get<{ planes: StaffPlane[]; support_windows: boolean }>('/api/ui/staff/planes')
       } catch (e) {
         if (e instanceof ApiError && e.status === 404) return null
         throw e
