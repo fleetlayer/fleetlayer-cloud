@@ -15,4 +15,6 @@ heartbeats, and tests. See [NOTICE](NOTICE).
 
 ## License
 
-Apache-2.0: see [LICENSE](LICENSE) and [NOTICE](NOTICE).
+AGPL-3.0-only: see [LICENSE](LICENSE). It began as a copy of VisualCI, under the Apache License 2.0: the parts carried
+over keep that licence's notice ([NOTICE](NOTICE), [LICENSES/Apache-2.0.txt](LICENSES/Apache-2.0.txt)). The `envschema`
+crates in `crates/` stay Apache-2.0.

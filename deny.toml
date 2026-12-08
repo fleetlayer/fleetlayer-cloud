@@ -10,7 +10,8 @@ yanked = "deny"
 ignore = []
 
 [licenses]
-# Permissive licences only: no GPL, AGPL, LGPL or SSPL in the binary we ship.
+# Our dependencies: permissive licences only (no GPL, AGPL, LGPL or SSPL), so the app's own licence (AGPL-3.0-only)
+# is the only copyleft term on it. Our own unpublished crates are left out of the check (`private` below).
 allow = [
   "Apache-2.0",
   "Apache-2.0 WITH LLVM-exception",
@@ -24,6 +25,9 @@ allow = [
   "BSL-1.0",
 ]
 confidence-threshold = 0.9
+
+[licenses.private]
+ignore = true
 
 [bans]
 multiple-versions = "allow"
