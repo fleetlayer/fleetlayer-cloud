@@ -82,7 +82,7 @@ lap() { local m=$1; shift; docker exec -i "fl-stg-lap$m-$STAGING_ID" "$@"; }
 # The CLI asks on the terminal whether the plane's ID is the one its page shows; script(1) gives it one, and "y"
 # answers. A plane this run has just set up has no ID on its page yet, so the customer can only say yes.
 root_init="fleetlayer plane root init --url https://$host --kit-out /home/c/kit.txt"
-r=$(printf 'y\n' | lap a env FLEETLAYER_SETUP_CODE="$code" FLEETLAYER_DEVICE_PASSPHRASE="staging-passphrase-$STAGING_ID" \
+r=$(printf 'y\n' | lap a env FLEETLAYER_SETUP_CODE="$code" FLEETLAYER_DEVICE_PASSPHRASE="staging-passphrase-$STAGING_ID" FLEETLAYER_TEST_INSECURE_PASSPHRASE=1 \
   script -qec "$root_init" /dev/null 2>&1)
 if [ $? -eq 0 ]; then
   plane_id=$(grep -o 'fp_[a-z2-7]*' <<<"$r" | head -1)
