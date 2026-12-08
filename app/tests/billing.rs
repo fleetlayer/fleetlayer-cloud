@@ -357,7 +357,7 @@ fn with_live_key() -> Application {
 async fn the_decided_price_shows_with_a_live_key_to_people_signed_in(app: Application) -> laravel::Result<()> {
     let org = org().await?;
     let admin = user_in(org, "admin@example.com", "admin").await?;
-    app.get("/api/ui/billing/plans").await.assert_status(401);
+    app.get("/api/ui/billing/plans").header("accept", "application/json").await.assert_status(401);
     app.get("/api/ui/billing/plans")
         .acting_as(&admin)
         .await
