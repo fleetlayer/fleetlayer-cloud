@@ -267,6 +267,12 @@ if [ "${KEY_LOG_NODES:-0}" = 1 ]; then
     sleep $(( ${KEY_LOG_MAX_LAG:-3600} + 15 ))
     r=$(lap a env CLAUDE_CODE_SESSION_ID="$three" fleetlayer msg send --to "$four@laptop-b" "past max_lag, $STAGING_ID" 2>&1) &&
       note "a→b past max_lag: sent" || note "a→b past max_lag: refused: ${r:0:400}"
+    # A node refusing deliveries because its key log checks keep failing says so on its health.
+    for m in a b; do
+      h=$(health "$m")
+      [ "$h" != healthy ] && note "laptop-$m's health names the failing check: ${h:0:300}" ||
+        broke "laptop-$m refuses deliveries but its health is empty"
+    done
   else
     for m in a b; do
       v=$(lap "$m" cat /home/c/.local/state/fleetlayer/policy.json 2>/dev/null | jq -r '.default.version // empty' 2>/dev/null)
