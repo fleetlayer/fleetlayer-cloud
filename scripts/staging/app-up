@@ -63,3 +63,30 @@ done
 echo "app=http://$app_ip:$app_port" >>"$env_file"
 up() { curl -fsS "http://$app_ip:$app_port/up"; }
 wait_until "the app answers" 90 up
+# Over https too, as account.cells.test through the cluster's Traefik with the run's wildcard certificate: the CLI
+# checks a setup code only with an https account service (`plane root init --account-url`).
+k apply -f - >/dev/null <<YAML
+apiVersion: v1
+kind: Namespace
+metadata: {name: staging-account}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: account, namespace: staging-account}
+spec: {ports: [{name: http, port: 80, targetPort: $app_port}]}
+---
+apiVersion: v1
+kind: Endpoints
+metadata: {name: account, namespace: staging-account}
+subsets: [{addresses: [{ip: $app_ip}], ports: [{name: http, port: $app_port}]}]
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata: {name: account, namespace: staging-account}
+spec:
+  tls: [{hosts: [account.cells.test]}]
+  rules:
+    - host: account.cells.test
+      http: {paths: [{path: /, pathType: Prefix, backend: {service: {name: account, port: {number: 80}}}}]}
+YAML
+echo "account_url=https://account.cells.test" >>"$env_file"

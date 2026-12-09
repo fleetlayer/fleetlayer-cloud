@@ -77,14 +77,14 @@ wait_s=$(( $(date -d "$usable_at" +%s 2>/dev/null || date +%s) - $(date +%s) ))
 step "5. the customer's two machines; the CLI sets the plane up and makes its root, with one recovery kit"
 for m in a b; do
   docker run -d --name "fl-stg-lap$m-$STAGING_ID" --hostname "laptop-$m" --network "$net" \
-    --add-host "$host:$srv_ip" -e HOME=/home/c -e PATH=/opt/fl:/usr/local/bin:/usr/bin:/bin \
+    --add-host "$host:$srv_ip" --add-host "account.cells.test:$srv_ip" -e HOME=/home/c -e PATH=/opt/fl:/usr/local/bin:/usr/bin:/bin \
     -e SSL_CERT_FILE=/opt/tls/ca.crt -v "$FL_BIN:/opt/fl:ro" -v "$w/tls/ca.crt:/opt/tls/ca.crt:ro" \
     -v "$here/laptop.py:/opt/laptop.py:ro" python:3.13-slim sleep infinity >/dev/null || { broke "machine $m"; exit 1; }
 done
 lap() { local m=$1; shift; docker exec -i "fl-stg-lap$m-$STAGING_ID" "$@"; }
 # A plane this device sets up with a setup code needs no ID typed: the account confirms it.
 r=$(lap a env FLEETLAYER_SETUP_CODE="$code" FLEETLAYER_DEVICE_PASSPHRASE="staging-passphrase-$STAGING_ID" FLEETLAYER_TEST_INSECURE_PASSPHRASE=1 \
-  fleetlayer plane root init --url "https://$host" --account-url "$app" --kit-out /home/c/kit.txt </dev/null 2>&1)
+  fleetlayer plane root init --url "https://$host" --account-url "${account_url:?app-up sets it}" --kit-out /home/c/kit.txt </dev/null 2>&1)
 if [ $? -eq 0 ]; then
   plane_id=$(grep -o 'fp_[a-z2-7]*' <<<"$r" | head -1)
   note "plane $plane_id set up, root made: $(grep -o 'fr_[a-z2-7]*' <<<"$r" | head -1)"
