@@ -54,6 +54,9 @@ note "the card names the plane $(plane address), but nothing publishes that name
 step "3. the plane's three addresses through the ingress"
 by_hand sc-10767 "the operator made the cell's routes (Ingress) and its certificate (the run's wildcard, ended at Traefik, not in the cell)"
 cell_ingress "$cell"
+# Until the provisioner does it (sc-11041), the run tells its witnesses about the cell's key log.
+wait_until "the cell's key log registered with both witnesses" 120 "$here/witnesses" add-cell "$cell" &&
+  note "both witnesses know the cell's key log" || broke "the cell's key log never reached the witnesses"
 waiting() { [ "$(status_of "$(cell_https "$host" "https://$host/.well-known/fleetlayer-plane")")" = 503 ]; }
 wait_until "https://$host answers: waiting for its owner (503)" 90 waiting || broke "the plane's address doesn't answer through the ingress: $(cell_https "$host" "https://$host/.well-known/fleetlayer-plane")"
 r=$(cell_https "$cell.dash.cells.test" "https://$cell.dash.cells.test/_/browser")
@@ -74,19 +77,18 @@ wait_s=$(( $(date -d "$usable_at" +%s 2>/dev/null || date +%s) - $(date +%s) ))
 step "5. the customer's two machines; the CLI sets the plane up and makes its root, with one recovery kit"
 for m in a b; do
   docker run -d --name "fl-stg-lap$m-$STAGING_ID" --hostname "laptop-$m" --network "$net" \
-    --add-host "$host:$srv_ip" -e HOME=/home/c -e PATH=/opt/fl:/usr/local/bin:/usr/bin:/bin \
+    --add-host "$host:$srv_ip" --add-host "account.cells.test:$srv_ip" -e HOME=/home/c -e PATH=/opt/fl:/usr/local/bin:/usr/bin:/bin \
     -e SSL_CERT_FILE=/opt/tls/ca.crt -v "$FL_BIN:/opt/fl:ro" -v "$w/tls/ca.crt:/opt/tls/ca.crt:ro" \
     -v "$here/laptop.py:/opt/laptop.py:ro" python:3.13-slim sleep infinity >/dev/null || { broke "machine $m"; exit 1; }
 done
 lap() { local m=$1; shift; docker exec -i "fl-stg-lap$m-$STAGING_ID" "$@"; }
-# The CLI asks on the terminal whether the plane's ID is the one its page shows; script(1) gives it one, and "y"
-# answers. A plane this run has just set up has no ID on its page yet, so the customer can only say yes.
-root_init="fleetlayer plane root init --url https://$host --kit-out /home/c/kit.txt"
-r=$(printf 'y\n' | lap a env FLEETLAYER_SETUP_CODE="$code" FLEETLAYER_DEVICE_PASSPHRASE="staging-passphrase-$STAGING_ID" FLEETLAYER_TEST_INSECURE_PASSPHRASE=1 \
-  script -qec "$root_init" /dev/null 2>&1)
+# A plane this device sets up with a setup code needs no ID typed: the account confirms it.
+r=$(lap a env FLEETLAYER_SETUP_CODE="$code" FLEETLAYER_DEVICE_PASSPHRASE="staging-passphrase-$STAGING_ID" FLEETLAYER_TEST_INSECURE_PASSPHRASE=1 \
+  fleetlayer plane root init --url "https://$host" --account-url "${account_url:?app-up sets it}" --kit-out /home/c/kit.txt </dev/null 2>&1)
 if [ $? -eq 0 ]; then
-  plane_id=$(grep -o 'fp_[a-z2-7]*' <<<"$r" | head -1)
-  note "plane $plane_id set up, root made: $(grep -o 'fr_[a-z2-7]*' <<<"$r" | head -1)"
+  plane_id=$(grep -o 'f[kp]_[a-z2-7]*' <<<"$r" | head -1)
+  root_id=$(grep -o 'fr_[a-z2-7]*' <<<"$r" | head -1)
+  note "plane $plane_id set up, root made: $root_id"
   grep -q 'waits for its owner' <<<"$r" || broke "the CLI didn't say it set the waiting plane up: $r"
 else
   broke "plane root init: $r"; exit 1
@@ -98,6 +100,19 @@ wait_until "the account service's card shows plane $plane_id" 150 synced || brok
 rooted() { [ "$(plane setup.has_root)" = true ]; }
 wait_until "the card shows the plane has its root" 150 rooted || broke "the card never showed the root"
 lap a fleetlayer plane root show --url "https://$host" >/dev/null 2>&1 && note "plane root show checks the chain" || broke "plane root show failed"
+# The second machine pins the root by its ID, as the docs tell a person to: a node takes no signed rules without it.
+r=$(lap b fleetlayer plane root show --url "https://$host" --root "$root_id" </dev/null 2>&1) &&
+  note "laptop-b pinned root $root_id" || broke "laptop-b pinning the root: $(tail -c 300 <<<"$r")"
+# init also vouched for the key log's key, as an admin of the new root: nodes take the key only from such a binding.
+bound=$(cell_https "$host" "https://$host/.well-known/fleetlayer-key-log" | sed '$d' | jq '.bindings | length' 2>/dev/null)
+[ "${bound:-0}" -ge 1 ] && note "the key log's key has $bound admin binding(s)" || broke "no admin binding of the key log's key after root init"
+# The root is the key log's first record; the plane asks its witnesses to cosign within seconds of logging one.
+cosigned() { read -r one two <<<"$("$here/witnesses" size "$cell")"; [ "${one:--}" != - ] && [ "${two:--}" != - ] && [ "$one" -ge 1 ] && [ "$two" -ge 1 ]; }
+if wait_until "both witnesses cosigned the key log with the root in it" 180 cosigned; then
+  note "the witnesses have cosigned the key log at sizes $("$here/witnesses" size "$cell")"
+else
+  broke "the witnesses never cosigned the root: sizes $("$here/witnesses" size "$cell")"
+fi
 
 step "6. linking both machines"
 by_hand sc-10761 "the operator added the nodes with the cell's database (kubectl exec … fleetlayer-control node add)"
@@ -119,6 +134,16 @@ plugins:
     config:
       hooks: false
 YAML
+  # Nodes that check the key log take a root or policy version only with these witnesses' cosignatures, which they
+  # check with the keys here, never contacting the witnesses (fleetlayer's nodes, once they check: KEY_LOG_NODES=1).
+  # shellcheck disable=SC2154 # cluster-up's witnesses, in the env file
+  [ "${KEY_LOG_NODES:-0}" = 1 ] && lap "$1" sh -c "cat >> ~/.config/fleetlayer/node.yaml" <<YAML
+key_log:
+  witnesses: ["$witness1_vkey", "$witness2_vkey"]
+  quorum: 2${KEY_LOG_MAX_LAG:+
+  max_lag: $KEY_LOG_MAX_LAG}
+YAML
+  return 0
 }
 # The slim image has no pkill: the node's pid is kept in a file, so a restart stops the old one first.
 start_node() {
@@ -164,8 +189,15 @@ if wait_until "the close is waiting for approval" 60 pending; then
   list=$(k exec -n "cell-$cell" deploy/control -c control -- fleetlayer-control approvals list 2>&1)
   note "waiting: $(grep -i pending <<<"$list" | head -1)"
   id=$(grep -i pending <<<"$list" | grep -oE 'ap_[a-z0-9]+' | head -1)
-  by_hand sc-10762 "the operator approved it with the cell's admin token (fleetlayer-control approvals approve): the owner has no way to yet"
-  k exec -n "cell-$cell" deploy/control -c control -- fleetlayer-control approvals approve "$id" >/dev/null 2>&1 || broke "approving $id: $list"
+  # On a hosted plane only a device on the person's own chain approves (fleetlayer#129): laptop-a, which made the root,
+  # starts the person's chain and approves from it. Approving always reads the passphrase at a terminal, never from the
+  # environment, then asks for "yes": script(1) is the terminal, fed both lines.
+  r=$(lap a env FLEETLAYER_DEVICE_PASSPHRASE="staging-passphrase-$STAGING_ID" FLEETLAYER_TEST_INSECURE_PASSPHRASE=1 \
+    fleetlayer plane chain start --url "https://$host" --handle casey 2>&1) && note "laptop-a started casey's device chain" ||
+    broke "plane chain start: $(tail -c 300 <<<"$r")"
+  r=$(printf 'staging-passphrase-%s\nyes\n' "$STAGING_ID" |
+    lap a script -qec "fleetlayer plane chain approve --url https://$host $id" /dev/null 2>&1) &&
+    note "casey approved $id from laptop-a, a device on their chain" || broke "plane chain approve $id: $(tail -c 400 <<<"$r")"
   # The close doesn't wait: it answers "try again once they've approved it" (-32011), so the agent asks again, as an
   # agent would, every 10 seconds (faster trips the per-session limit: -32016, 10 actions a minute).
   done=
@@ -188,6 +220,69 @@ if wait_until "the close is waiting for approval" 60 pending; then
   fi
 else
   broke "no approval was asked for: the close says $(lap a cat /home/c/close.out)"
+fi
+
+if [ "${KEY_LOG_NODES:-0}" = 1 ]; then
+  step "9. a policy version, taken by nodes only with their witnesses' cosignatures"
+  health() { lap "$1" fleetlayer --json status 2>/dev/null | jq -r '.health // "healthy"'; }
+  for m in a b; do note "laptop-$m before: $(health "$m")"; done
+  if [ "${WITNESS_DOWN:-0}" = 1 ]; then
+    docker stop "fl-stg-wit2-$STAGING_ID" >/dev/null && note "witness 2 stopped: the nodes' quorum of 2 can't be met"
+  fi
+  before=$("$here/witnesses" size "$cell")
+  printf 'version: 2\ndefault: allow\n' | lap a sh -c 'cat > /home/c/policy.yaml'
+  r=$(lap a env FLEETLAYER_DEVICE_PASSPHRASE="staging-passphrase-$STAGING_ID" FLEETLAYER_TEST_INSECURE_PASSPHRASE=1 \
+    fleetlayer plane root sign-policy --url "https://$host" --policy /home/c/policy.yaml </dev/null 2>&1) &&
+    note "laptop-a signed policy version 1: $(tail -1 <<<"$r")" || broke "sign-policy: $(tail -c 400 <<<"$r")"
+  # One cosigning round a minute at most, then the nodes' next read of the log.
+  grown() { read -r one _ <<<"$("$here/witnesses" size "$cell")"; [ "${one:--}" != - ] && [ "$one" -gt "${before%% *}" ]; }
+  wait_until "witness 1 cosigned the log with the policy in it" 240 grown ||
+    broke "witness 1 never cosigned past ${before%% *}: $("$here/witnesses" size "$cell")"
+  sleep "${KEY_LOG_SETTLE:-120}"
+  note "witness sizes: before $before, after $("$here/witnesses" size "$cell")"
+  # A node takes a signed policy version only with a message to one of its sessions that carries it: two fresh
+  # sessions, since step 8 closed one.
+  three=11111111-2222-4333-8444-$(printf '%012d' 3)
+  four=11111111-2222-4333-8444-$(printf '%012d' 4)
+  lap a sh -c "nohup python3 /opt/laptop.py session $three quokka-three /home/c/work-three >/home/c/session3.log 2>&1 &"
+  lap b sh -c "nohup python3 /opt/laptop.py session $four quokka-four /home/c/work-four >/home/c/session4.log 2>&1 &"
+  listed2() { fleet | jq -e --arg a "$three" --arg b "$four" '[.sessions[].sessionId] | index($a) and index($b)' >/dev/null; }
+  wait_until "the plane lists the two new sessions" 90 listed2 || broke "the new sessions never showed"
+  ab=$(lap a env CLAUDE_CODE_SESSION_ID="$three" fleetlayer msg send --to "$four@laptop-b" "after policy v1, $STAGING_ID" 2>&1) &&
+    note "a→b after signing: sent" || note "a→b after signing: refused: ${ab:0:500}"
+  r=$(lap b env CLAUDE_CODE_SESSION_ID="$four" fleetlayer msg send --to "$three@laptop-a" "after policy v1 too, $STAGING_ID" 2>&1) &&
+    note "b→a after signing: sent" || note "b→a after signing: refused: ${r:0:500}"
+  sleep 5
+  for m in a b; do
+    st=/home/c/.local/state/fleetlayer
+    note "laptop-$m policy.json: $(lap "$m" cat "$st/policy.json" 2>/dev/null | jq -c '{default: (.default.version // null)}' 2>/dev/null || echo none)"
+    note "laptop-$m key-log.json: $(lap "$m" cat "$st/key-log.json" 2>/dev/null | jq -c '{key: (.key // "" | split("+")[0]), size, checkedSize, checkedAt, forked, unresolved}' 2>/dev/null || echo none)"
+  done
+  if [ "${WITNESS_DOWN:-0}" = 1 ]; then
+    v=$(lap b cat /home/c/.local/state/fleetlayer/policy.json 2>/dev/null | jq -r '.default.version // empty' 2>/dev/null)
+    [ -z "$v" ] || broke "laptop-b took policy version $v with one of its two witnesses down"
+    grep -qi 'witnessed\|not yet\|cosign' <<<"$ab" && note "with one witness down, laptop-b refused version 1: its quorum of cosignatures was out of reach" ||
+      broke "with one witness down, the a→b refusal doesn't say the version isn't witnessed: ${ab:0:300}"
+    # Past max_lag, version 1 has been logged unwitnessed long enough that what the node holds is stale too.
+    sleep $(( ${KEY_LOG_MAX_LAG:-3600} + 15 ))
+    r=$(lap a env CLAUDE_CODE_SESSION_ID="$three" fleetlayer msg send --to "$four@laptop-b" "past max_lag, $STAGING_ID" 2>&1) &&
+      note "a→b past max_lag: sent" || note "a→b past max_lag: refused: ${r:0:400}"
+    # A node refusing deliveries because its key log checks keep failing says so on its health.
+    for m in a b; do
+      h=$(health "$m")
+      [ "$h" != healthy ] && note "laptop-$m's health names the failing check: ${h:0:300}" ||
+        broke "laptop-$m refuses deliveries but its health is empty"
+    done
+  else
+    for m in a b; do
+      v=$(lap "$m" cat /home/c/.local/state/fleetlayer/policy.json 2>/dev/null | jq -r '.default.version // empty' 2>/dev/null)
+      [ "$v" = 1 ] && note "laptop-$m holds policy version 1" || broke "laptop-$m holds policy version ${v:-none}, not 1"
+    done
+  fi
+  for m in a b; do
+    note "laptop-$m after: $(health "$m")"
+    lap "$m" grep -i 'key log' /home/c/node.log | tail -5 | while IFS= read -r l; do note "  laptop-$m log: ${l:0:300}"; done
+  done
 fi
 
 step "what the cell uses (debug builds: an upper bound for release images)"

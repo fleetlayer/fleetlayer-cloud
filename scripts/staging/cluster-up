@@ -26,7 +26,7 @@ hb_ip=172.30.$octet.12
 w=$STAGING_WORK
 
 step "network $subnet"
-docker network create --subnet "$subnet" "$net" >/dev/null
+docker network create --subnet "$subnet" --gateway "172.30.$octet.1" "$net" >/dev/null
 
 step "a CA for the run, and the wildcard certificate Traefik serves"
 mkdir -p "$w/tls" "$w/s3"
@@ -118,6 +118,12 @@ spec:
   defaultCertificate: {secretName: cells-wildcard}
 EOF
 
+# The key log's witnesses, before the cells: each cell asks them to cosign from its start (docs/cells.md).
+subnet=$subnet "$here/witnesses" || exit 1
+# shellcheck disable=SC1091 # written by witnesses
+. "$w/witnesses.env"
+: "${witness1_url:?}" "${witness1_vkey:?}" "${witness2_url:?}" "${witness2_vkey:?}"
+
 step "the cell manager and the provisioner"
 request_public=$("$FL_BIN/fleetlayer-cells" new-request-key "$w/request-key")
 cat >"$w/cells.yaml" <<EOF
@@ -131,7 +137,7 @@ replica:
 network:
   ingress_namespaces: [kube-system]
   egress:
-    - { cidr: "$subnet", ports: [8333] }
+    - { cidr: "$subnet", ports: [8333, 7380] }
 health:
   interval_secs: 15
 heartbeat:
@@ -142,6 +148,9 @@ heartbeat:
 ${FAILOVER_MAX_PER_HOUR:+failover: { max_cells_per_hour: $FAILOVER_MAX_PER_HOUR \}}
 provisioner:
   region: eu
+  key_log_witnesses:
+    - { url: "$witness1_url", key: "$witness1_vkey" }
+    - { url: "$witness2_url", key: "$witness2_vkey" }
   release: "1.0.0"
   shared_key: true
   keys: [{ id: staging, public_key: "$request_public" }]
@@ -169,4 +178,5 @@ subnet=$subnet
 agents=$agents
 prov=http://$srv_ip:$prov_port
 EOF
+cat "$w/witnesses.env" >>"$env_file"
 step "cluster up: provisioner at http://$srv_ip:$prov_port, ingress at $srv_ip (80 and 443)"
