@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
-# Two key-log witnesses for a staging run (hosted policy's change B: a node that doesn't trust its plane takes no new
-# root or policy version without witnessed inclusion). litewitness from FiloSottile/torchwood (BSD-3-Clause), run as a
-# binary and never vendored, built once per box. Each witness has its own Ed25519 key, made here, held by its own
-# ssh-agent, and gone with the run: a fresh witness can't roll back a checkpoint it never saw. Its state is in the run's
-# folder, which outlives the container. Sourced by cluster-up after the network exists; writes witness<n>_url and
-# witness<n>_vkey into the run's env file.
-#   witnesses              start both
-#   witnesses add <origin> <log vkey>   register a cell's key log with both (until sc-11041's provisioner does it)
+# Two key-log witnesses for a staging run: each cell's key log asks them to cosign its checkpoints
+# (provisioner.key_log_witnesses, docs/cells.md), and nodes take a new root or policy version only with their
+# cosignatures (KEY_LOG_NODES=1, once fleetlayer's nodes check them). litewitness from FiloSottile/torchwood
+# (BSD-3-Clause), run as a binary and never vendored, built once per box. Each witness has its own Ed25519 key, made
+# here, held by its own ssh-agent, and gone with the run: a fresh witness can't roll back a checkpoint it never saw. Its
+# state is in the run's folder, which outlives the container.
+#   witnesses                start both (cluster-up, before the cells); writes $STAGING_WORK/witnesses.env
+#   witnesses add-cell <c>   register cell c's key log with both (until the provisioner does it, sc-11041)
+#   witnesses add-cells      every cell whose control plane answers and isn't registered yet
+#   witnesses size <c>       the size of cell c's key log each witness has cosigned, "-" for one that hasn't
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 # shellcheck source=lib.sh
@@ -15,21 +17,58 @@ w=$STAGING_WORK
 bin=/opt/fl-staging-witness
 image=golang:1.27-bookworm
 version=${LITEWITNESS_VERSION:-v0.11.0}
-octet=$(cut -d. -f3 <<<"${subnet:?run cluster-up first}")
+octet=$(cut -d. -f3 <<<"${subnet:?no subnet: cluster-up sets it}")
 
-if [ "${1:-}" = add ]; then
-  origin=${2:?origin} vkey=${3:?log vkey}
+add_log() { # add_log <origin> <log vkey>: both witnesses learn the log, from size 0
   for n in 1 2; do
     c=fl-stg-wit$n-$STAGING_ID
-    docker exec "$c" /opt/w/witnessctl add-log -db /w/litewitness.db -origin "$origin" &&
-      docker exec "$c" /opt/w/witnessctl add-key -db /w/litewitness.db -origin "$origin" -key "$vkey" ||
-      { broke "witness $n: adding $origin"; exit 1; }
+    docker exec "$c" /opt/w/witnessctl add-log -db /w/litewitness.db -origin "$1" >/dev/null 2>&1 &&
+      docker exec "$c" /opt/w/witnessctl add-key -db /w/litewitness.db -origin "$1" -key "$2" >/dev/null 2>&1 ||
+      { broke "witness $n: adding $1"; return 1; }
   done
-  note "both witnesses know $origin"
-  exit 0
-fi
+}
+# The cell's key log's key, as its control plane serves it (GET /.well-known/fleetlayer-key-log), read over the cell's
+# public route as anyone outside would (the cells' network policy lets only the ingress in). The key's name is the
+# log's origin.
+cell_key() {
+  local host=$1.cells.test
+  curl -sS -m 5 --cacert "$w/tls/ca.crt" --resolve "$host:443:$srv_ip" "https://$host/.well-known/fleetlayer-key-log" \
+    2>/dev/null | jq -r '.key // empty' 2>/dev/null
+}
+done_file=$w/witnessed.txt
+add_cell() {
+  local cell=$1 key
+  grep -qx "$cell" "$done_file" 2>/dev/null && return 0
+  cell_ingress "$cell"
+  key=$(cell_key "$cell")
+  [ -n "$key" ] || return 1
+  add_log "${key%%+*}" "$key" || return 1
+  echo "$cell" >>"$done_file"
+}
+case ${1:-} in
+  add-cell)
+    # Quiet while the cell's control plane doesn't answer yet: callers wait on it. A witness refusing is broke.
+    add_cell "${2:?cell}" || exit 1
+    exit 0 ;;
+  add-cells)
+    n=0
+    for cell in $(k get cells -o jsonpath='{.items[*].metadata.name}' </dev/null 2>/dev/null); do
+      grep -qx "$cell" "$done_file" 2>/dev/null && continue
+      add_cell "$cell" && n=$((n + 1))
+    done
+    [ "$n" = 0 ] || note "$n more cells' key logs registered with the witnesses"
+    exit 0 ;;
+  size)
+    key=$(cell_key "${2:?cell}")
+    for n in 1 2; do
+      docker exec "fl-stg-wit$n-$STAGING_ID" /opt/w/witnessctl list-logs -db /w/litewitness.db 2>/dev/null |
+        jq -r --arg o "${key%%+*}" 'select(.origin == $o) | .size' | grep . || echo -
+    done | paste -sd' ' -
+    exit 0 ;;
+esac
 
 step "key-log witnesses (litewitness, two keys)"
+: >"$w/witnesses.env"
 if [ ! -x "$bin/litewitness" ] || [ ! -x "$bin/witnessctl" ]; then
   mkdir -p "$bin"
   docker run --rm -v "$bin:/out" -e GOBIN=/out -e CGO_ENABLED=0 "$image" \
@@ -52,7 +91,7 @@ for n in 1 2; do
     sleep 1
   done
   [ -n "$vkey" ] || { broke "witness $n didn't start: $(docker logs --tail 3 "$c" 2>&1 | tr '\n' ' ')"; exit 1; }
-  echo "witness${n}_url=http://$ip:7380" >>"$env_file"
-  echo "witness${n}_vkey=$vkey" >>"$env_file"
+  echo "witness${n}_url=http://$ip:7380" >>"$w/witnesses.env"
+  echo "witness${n}_vkey=$vkey" >>"$w/witnesses.env"
   note "witness $n at http://$ip:7380, $vkey"
 done

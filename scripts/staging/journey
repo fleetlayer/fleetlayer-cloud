@@ -54,6 +54,9 @@ note "the card names the plane $(plane address), but nothing publishes that name
 step "3. the plane's three addresses through the ingress"
 by_hand sc-10767 "the operator made the cell's routes (Ingress) and its certificate (the run's wildcard, ended at Traefik, not in the cell)"
 cell_ingress "$cell"
+# Until the provisioner does it (sc-11041), the run tells its witnesses about the cell's key log.
+wait_until "the cell's key log registered with both witnesses" 120 "$here/witnesses" add-cell "$cell" &&
+  note "both witnesses know the cell's key log" || broke "the cell's key log never reached the witnesses"
 waiting() { [ "$(status_of "$(cell_https "$host" "https://$host/.well-known/fleetlayer-plane")")" = 503 ]; }
 wait_until "https://$host answers: waiting for its owner (503)" 90 waiting || broke "the plane's address doesn't answer through the ingress: $(cell_https "$host" "https://$host/.well-known/fleetlayer-plane")"
 r=$(cell_https "$cell.dash.cells.test" "https://$cell.dash.cells.test/_/browser")
@@ -79,11 +82,9 @@ for m in a b; do
     -v "$here/laptop.py:/opt/laptop.py:ro" python:3.13-slim sleep infinity >/dev/null || { broke "machine $m"; exit 1; }
 done
 lap() { local m=$1; shift; docker exec -i "fl-stg-lap$m-$STAGING_ID" "$@"; }
-# The CLI asks on the terminal whether the plane's ID is the one its page shows; script(1) gives it one, and "y"
-# answers. A plane this run has just set up has no ID on its page yet, so the customer can only say yes.
-root_init="fleetlayer plane root init --url https://$host --kit-out /home/c/kit.txt"
-r=$(printf 'y\n' | lap a env FLEETLAYER_SETUP_CODE="$code" FLEETLAYER_DEVICE_PASSPHRASE="staging-passphrase-$STAGING_ID" FLEETLAYER_TEST_INSECURE_PASSPHRASE=1 \
-  script -qec "$root_init" /dev/null 2>&1)
+# A plane this device sets up with a setup code needs no ID typed: the account confirms it.
+r=$(lap a env FLEETLAYER_SETUP_CODE="$code" FLEETLAYER_DEVICE_PASSPHRASE="staging-passphrase-$STAGING_ID" FLEETLAYER_TEST_INSECURE_PASSPHRASE=1 \
+  fleetlayer plane root init --url "https://$host" --kit-out /home/c/kit.txt </dev/null 2>&1)
 if [ $? -eq 0 ]; then
   plane_id=$(grep -o 'fp_[a-z2-7]*' <<<"$r" | head -1)
   note "plane $plane_id set up, root made: $(grep -o 'fr_[a-z2-7]*' <<<"$r" | head -1)"
@@ -98,6 +99,16 @@ wait_until "the account service's card shows plane $plane_id" 150 synced || brok
 rooted() { [ "$(plane setup.has_root)" = true ]; }
 wait_until "the card shows the plane has its root" 150 rooted || broke "the card never showed the root"
 lap a fleetlayer plane root show --url "https://$host" >/dev/null 2>&1 && note "plane root show checks the chain" || broke "plane root show failed"
+# init also vouched for the key log's key, as an admin of the new root: nodes take the key only from such a binding.
+bound=$(cell_https "$host" "https://$host/.well-known/fleetlayer-key-log" | sed '$d' | jq '.bindings | length' 2>/dev/null)
+[ "${bound:-0}" -ge 1 ] && note "the key log's key has $bound admin binding(s)" || broke "no admin binding of the key log's key after root init"
+# The root is the key log's first record; the plane asks its witnesses to cosign within seconds of logging one.
+cosigned() { read -r one two <<<"$("$here/witnesses" size "$cell")"; [ "${one:--}" != - ] && [ "${two:--}" != - ] && [ "$one" -ge 1 ] && [ "$two" -ge 1 ]; }
+if wait_until "both witnesses cosigned the key log with the root in it" 120 cosigned; then
+  note "the witnesses have cosigned the key log at sizes $("$here/witnesses" size "$cell")"
+else
+  broke "the witnesses never cosigned the root: sizes $("$here/witnesses" size "$cell")"
+fi
 
 step "6. linking both machines"
 by_hand sc-10761 "the operator added the nodes with the cell's database (kubectl exec … fleetlayer-control node add)"
@@ -119,6 +130,15 @@ plugins:
     config:
       hooks: false
 YAML
+  # Nodes that check the key log take a root or policy version only with these witnesses' cosignatures, which they
+  # check with the keys here, never contacting the witnesses (fleetlayer's nodes, once they check: KEY_LOG_NODES=1).
+  # shellcheck disable=SC2154 # cluster-up's witnesses, in the env file
+  [ "${KEY_LOG_NODES:-0}" = 1 ] && lap "$1" sh -c "cat >> ~/.config/fleetlayer/node.yaml" <<YAML
+key_log:
+  witnesses: ["$witness1_vkey", "$witness2_vkey"]
+  quorum: 2
+YAML
+  return 0
 }
 # The slim image has no pkill: the node's pid is kept in a file, so a restart stops the old one first.
 start_node() {
@@ -164,8 +184,15 @@ if wait_until "the close is waiting for approval" 60 pending; then
   list=$(k exec -n "cell-$cell" deploy/control -c control -- fleetlayer-control approvals list 2>&1)
   note "waiting: $(grep -i pending <<<"$list" | head -1)"
   id=$(grep -i pending <<<"$list" | grep -oE 'ap_[a-z0-9]+' | head -1)
-  by_hand sc-10762 "the operator approved it with the cell's admin token (fleetlayer-control approvals approve): the owner has no way to yet"
-  k exec -n "cell-$cell" deploy/control -c control -- fleetlayer-control approvals approve "$id" >/dev/null 2>&1 || broke "approving $id: $list"
+  # On a hosted plane only a device on the person's own chain approves (fleetlayer#129): laptop-a, which made the root,
+  # starts the person's chain and approves from it. Approving always reads the passphrase at a terminal, never from the
+  # environment, then asks for "yes": script(1) is the terminal, fed both lines.
+  r=$(lap a env FLEETLAYER_DEVICE_PASSPHRASE="staging-passphrase-$STAGING_ID" FLEETLAYER_TEST_INSECURE_PASSPHRASE=1 \
+    fleetlayer plane chain start --url "https://$host" --handle casey 2>&1) && note "laptop-a started casey's device chain" ||
+    broke "plane chain start: $(tail -c 300 <<<"$r")"
+  r=$(printf 'staging-passphrase-%s\nyes\n' "$STAGING_ID" |
+    lap a script -qec "fleetlayer plane chain approve --url https://$host $id" /dev/null 2>&1) &&
+    note "casey approved $id from laptop-a, a device on their chain" || broke "plane chain approve $id: $(tail -c 400 <<<"$r")"
   # The close doesn't wait: it answers "try again once they've approved it" (-32011), so the agent asks again, as an
   # agent would, every 10 seconds (faster trips the per-session limit: -32016, 10 actions a minute).
   done=
