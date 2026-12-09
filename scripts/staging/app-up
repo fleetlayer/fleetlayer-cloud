@@ -24,14 +24,17 @@ wait_until "Postgres ready after its first start" 60 docker exec "$pg" psql -U p
 mkdir -p "$w/app/storage/app" "$w/app/storage/framework" "$w/app/storage/logs"
 ln -s "$CLOUD_DIR/frontend/dist" "$w/app/public"
 app_port=$((5200 + ${srv_ip##*.}))
+# On the run network's gateway: the box and the run's containers reach it (the laptops' CLI checks a setup code with
+# it), nothing outside the box does.
+app_ip=${subnet:?cluster-up sets it}; app_ip=${app_ip%.0/24}.1
 seed=$(cat "$w/request-key")
 cat >"$w/app.env" <<ENV
 APP_ENV=local
 APP_BASE_PATH=$w/app
-APP_URL=http://127.0.0.1:$app_port
-FLEETLAYER_APP_URL=http://127.0.0.1:$app_port
+APP_URL=http://$app_ip:$app_port
+FLEETLAYER_APP_URL=http://$app_ip:$app_port
 APP_KEY=base64:$(head -c 32 /dev/urandom | base64)
-SERVER_HOST=127.0.0.1
+SERVER_HOST=$app_ip
 SERVER_PORT=$app_port
 LOG_CHANNEL=stderr
 DATABASE_URL=postgres://postgres:staging@127.0.0.1:$pg_port/cloud
@@ -57,6 +60,6 @@ for p in serve schedule:work queue:work; do
   (exec env -i PATH="$PATH" HOME="$HOME" "${app_env[@]}" nohup "$bin" "$p" >"$w/app/${p%%:*}.log" 2>&1) &
   echo $! >>"$w/app.pids"
 done
-echo "app=http://127.0.0.1:$app_port" >>"$env_file"
-up() { curl -fsS "http://127.0.0.1:$app_port/up"; }
+echo "app=http://$app_ip:$app_port" >>"$env_file"
+up() { curl -fsS "http://$app_ip:$app_port/up"; }
 wait_until "the app answers" 90 up

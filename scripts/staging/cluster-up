@@ -26,7 +26,7 @@ hb_ip=172.30.$octet.12
 w=$STAGING_WORK
 
 step "network $subnet"
-docker network create --subnet "$subnet" "$net" >/dev/null
+docker network create --subnet "$subnet" --gateway "172.30.$octet.1" "$net" >/dev/null
 
 step "a CA for the run, and the wildcard certificate Traefik serves"
 mkdir -p "$w/tls" "$w/s3"

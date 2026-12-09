@@ -8,6 +8,7 @@
 #   witnesses                start both (cluster-up, before the cells); writes $STAGING_WORK/witnesses.env
 #   witnesses add-cell <c>   register cell c's key log with both (until the provisioner does it, sc-11041)
 #   witnesses add-cells      every cell whose control plane answers and isn't registered yet
+#   witnesses count          how many key logs each witness knows
 #   witnesses size <c>       the size of cell c's key log each witness has cosigned, "-" for one that hasn't
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -51,12 +52,28 @@ case ${1:-} in
     add_cell "${2:?cell}" || exit 1
     exit 0 ;;
   add-cells)
+    # A cell's route answers a few seconds after its ingress is made, so the cells left over are tried again, for up
+    # to REGISTER_WAIT seconds.
     n=0
-    for cell in $(k get cells -o jsonpath='{.items[*].metadata.name}' </dev/null 2>/dev/null); do
-      grep -qx "$cell" "$done_file" 2>/dev/null && continue
-      add_cell "$cell" && n=$((n + 1))
+    deadline=$((SECONDS + ${REGISTER_WAIT:-180}))
+    while :; do
+      left=0
+      for cell in $(k get cells -o jsonpath='{.items[*].metadata.name}' </dev/null 2>/dev/null); do
+        grep -qx "$cell" "$done_file" 2>/dev/null && continue
+        if add_cell "$cell"; then n=$((n + 1)); else left=$((left + 1)); fi
+      done
+      [ "$left" = 0 ] || [ $SECONDS -ge $deadline ] && break
+      sleep 5
     done
-    [ "$n" = 0 ] || note "$n more cells' key logs registered with the witnesses"
+    note "$n more cells' key logs registered with the witnesses"
+    [ "$left" = 0 ] || broke "$left cells' key logs not registered after ${REGISTER_WAIT:-180}s"
+    exit 0 ;;
+  count)
+    # How many fleetlayer key logs each witness knows.
+    for n in 1 2; do
+      docker exec "fl-stg-wit$n-$STAGING_ID" /opt/w/witnessctl list-logs -db /w/litewitness.db 2>/dev/null |
+        jq -r '.origin' 2>/dev/null | grep -c '^fleetlayer-keys'
+    done | paste -sd' ' -
     exit 0 ;;
   size)
     key=$(cell_key "${2:?cell}")

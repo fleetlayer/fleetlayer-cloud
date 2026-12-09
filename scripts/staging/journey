@@ -84,7 +84,7 @@ done
 lap() { local m=$1; shift; docker exec -i "fl-stg-lap$m-$STAGING_ID" "$@"; }
 # A plane this device sets up with a setup code needs no ID typed: the account confirms it.
 r=$(lap a env FLEETLAYER_SETUP_CODE="$code" FLEETLAYER_DEVICE_PASSPHRASE="staging-passphrase-$STAGING_ID" FLEETLAYER_TEST_INSECURE_PASSPHRASE=1 \
-  fleetlayer plane root init --url "https://$host" --kit-out /home/c/kit.txt </dev/null 2>&1)
+  fleetlayer plane root init --url "https://$host" --account "$app" --kit-out /home/c/kit.txt </dev/null 2>&1)
 if [ $? -eq 0 ]; then
   plane_id=$(grep -o 'fp_[a-z2-7]*' <<<"$r" | head -1)
   note "plane $plane_id set up, root made: $(grep -o 'fr_[a-z2-7]*' <<<"$r" | head -1)"
