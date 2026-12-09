@@ -86,7 +86,7 @@ lap() { local m=$1; shift; docker exec -i "fl-stg-lap$m-$STAGING_ID" "$@"; }
 r=$(lap a env FLEETLAYER_SETUP_CODE="$code" FLEETLAYER_DEVICE_PASSPHRASE="staging-passphrase-$STAGING_ID" FLEETLAYER_TEST_INSECURE_PASSPHRASE=1 \
   fleetlayer plane root init --url "https://$host" --account-url "${account_url:?app-up sets it}" --kit-out /home/c/kit.txt </dev/null 2>&1)
 if [ $? -eq 0 ]; then
-  plane_id=$(grep -o 'fp_[a-z2-7]*' <<<"$r" | head -1)
+  plane_id=$(grep -o 'f[kp]_[a-z2-7]*' <<<"$r" | head -1)
   note "plane $plane_id set up, root made: $(grep -o 'fr_[a-z2-7]*' <<<"$r" | head -1)"
   grep -q 'waits for its owner' <<<"$r" || broke "the CLI didn't say it set the waiting plane up: $r"
 else
