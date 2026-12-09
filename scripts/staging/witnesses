@@ -20,12 +20,19 @@ image=golang:1.27-bookworm
 version=${LITEWITNESS_VERSION:-v0.11.0}
 octet=$(cut -d. -f3 <<<"${subnet:?no subnet: cluster-up sets it}")
 
-add_log() { # add_log <origin> <log vkey>: both witnesses learn the log, from size 0
+add_log() { # add_log <origin> <log vkey>: both witnesses learn the log, from size 0. Safe to repeat.
+  local n c have out
   for n in 1 2; do
     c=fl-stg-wit$n-$STAGING_ID
-    docker exec "$c" /opt/w/witnessctl add-log -db /w/litewitness.db -origin "$1" >/dev/null 2>&1 &&
-      docker exec "$c" /opt/w/witnessctl add-key -db /w/litewitness.db -origin "$1" -key "$2" >/dev/null 2>&1 ||
-      { broke "witness $n: adding $1"; return 1; }
+    have=$(docker exec "$c" /opt/w/witnessctl list-logs -db /w/litewitness.db 2>/dev/null |
+      jq -r --arg o "$1" 'select(.origin == $o) | .keys[]' 2>/dev/null)
+    [ "$have" = "$2" ] && continue
+    if [ -z "$(docker exec "$c" /opt/w/witnessctl list-logs -db /w/litewitness.db 2>/dev/null | jq -r --arg o "$1" 'select(.origin == $o) | .origin')" ]; then
+      out=$(docker exec "$c" /opt/w/witnessctl add-log -db /w/litewitness.db -origin "$1" 2>&1) ||
+        { broke "witness $n: add-log $1: ${out:0:300}"; return 1; }
+    fi
+    out=$(docker exec "$c" /opt/w/witnessctl add-key -db /w/litewitness.db -origin "$1" -key "$2" 2>&1) ||
+      { broke "witness $n: add-key $1: ${out:0:300}"; return 1; }
   done
 }
 # The cell's key log's key, as its control plane serves it (GET /.well-known/fleetlayer-key-log), read over the cell's
@@ -69,10 +76,10 @@ case ${1:-} in
     [ "$left" = 0 ] || broke "$left cells' key logs not registered after ${REGISTER_WAIT:-180}s"
     exit 0 ;;
   count)
-    # How many fleetlayer key logs each witness knows.
+    # How many fleetlayer key logs each witness knows, with a key.
     for n in 1 2; do
       docker exec "fl-stg-wit$n-$STAGING_ID" /opt/w/witnessctl list-logs -db /w/litewitness.db 2>/dev/null |
-        jq -r '.origin' 2>/dev/null | grep -c '^fleetlayer-keys'
+        jq -r 'select(.keys | length > 0) | .origin' 2>/dev/null | grep -c '^fleetlayer-keys'
     done | paste -sd' ' -
     exit 0 ;;
   size)
