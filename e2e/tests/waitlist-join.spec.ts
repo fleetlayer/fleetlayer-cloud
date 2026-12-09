@@ -34,6 +34,8 @@ test('an address joins in one post, confirms, and answers the questions after', 
 })
 
 test('a confirmed address typed again hears it is on the list, with a link to its answers', async ({ page }) => {
+  // One email to an address in ten minutes: as if the confirmation went eleven minutes ago
+  await sql("UPDATE waitlist SET confirmation_sent_at = now() - interval '11 minutes' WHERE email = $1", [address])
   const again = await page.request.post('/waitlist/join', { data: { email: address, audience: null } })
   expect(again.status()).toBe(202)
   const email = await emailTo(address, "You're already on the Fleetlayer waitlist")
