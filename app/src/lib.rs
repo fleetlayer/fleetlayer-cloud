@@ -27,6 +27,7 @@ pub mod support_staff;
 pub mod support_windows;
 pub mod testing;
 pub mod waitlist;
+pub mod waitlist_join;
 pub mod waitlist_pages;
 
 use laravel::Application;
@@ -52,6 +53,7 @@ pub fn configure() -> ApplicationBuilder {
             config.section::<config::DevLogin>().check(&config.app.env)?;
             config.section::<config::Postmark>().check(&config.app.env)?;
             config.section::<config::Terms>().check()?;
+            config.section::<config::WaitlistOrigins>().check(production)?;
             Ok(())
         })
         // Errors to Sentry, when FLEETLAYER_SENTRY_DSN is set (reporting.rs)
@@ -92,6 +94,9 @@ pub fn configure() -> ApplicationBuilder {
                     route.post("/webhooks/stripe", billing::webhook::handle);
                     route.get("/status", http::status::status);
                     route.get("/.well-known/security.txt", http::security_txt::security_txt);
+                    // fleetlayer.ai's form posts here from another site, so it's outside the `web` group: no session
+                    // and no CSRF token, which that page can't hold. Double opt-in and the rate limits protect it.
+                    waitlist_join::routes(route);
                 })
                 .health("/up");
         })

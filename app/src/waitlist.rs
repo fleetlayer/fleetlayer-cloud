@@ -1,8 +1,9 @@
 //! The waitlist for hosted Fleetlayer, at the app's front page (`app.fleetlayer.ai`).
 //!
-//! - **Joining** (`POST /waitlist`): an email address, and optionally who it's for (their own agents or their team's),
-//!   how they run their agents today and a GitHub or X handle. It answers the same "check your inbox" page whatever happened, so
-//!   the page never says whether an address is on the list.
+//! - **Joining** (`POST /waitlist`, or in one step from fleetlayer.ai: [`crate::waitlist_join`]): an email address,
+//!   and optionally who it's for (their own agents or their team's), how they run their agents today and a GitHub or X
+//!   handle. It answers the same "check your inbox" page whatever happened, so the page never says whether an address
+//!   is on the list.
 //! - **Double opt-in:** the confirmation email ([`Kind::WaitlistConfirm`]) has a link to confirm and one to leave. Each
 //!   link opens a page with a button that posts, so a mail scanner that follows links confirms or deletes nothing.
 //!   Only the token's SHA-256 is kept; the outbox's copy of the email is cleared an hour after it's sent ([`prune`]).
@@ -50,6 +51,7 @@ pub fn routes(route: &mut Router) {
     route.get("/waitlist/sent", crate::waitlist_pages::sent);
     route.get("/waitlist/confirm", confirm_page);
     route.post("/waitlist/confirm", confirm);
+    route.post("/waitlist/about", crate::waitlist_pages::about);
     route.get("/waitlist/leave", leave_page);
     route.post("/waitlist/leave", leave);
     route.get("/api/ui/staff/waitlist", staff_list);
@@ -108,31 +110,14 @@ pub(crate) fn keyed_hash(value: &str) -> String {
 #[middleware]
 pub async fn limit_joins(request: Request, next: Next) -> Response {
     let address = keyed_hash(&request.ip().to_string());
-    let counts = db::query!(
-        "SELECT count(*) FILTER (WHERE created_at > now() - interval '10 minutes') AS recent, count(*) AS today \
-         FROM waitlist_attempts WHERE address_hash = {address} AND created_at > now() - interval '1 day'"
-    )
-    .select_one()
-    .await;
-    match counts {
-        Ok(Some(row)) => {
-            let recent: i64 = row.try_get("recent").unwrap_or(0);
-            let today: i64 = row.try_get("today").unwrap_or(0);
-            if recent >= JOINS_PER_ADDRESS_10_MIN || today >= JOINS_PER_ADDRESS_DAY {
-                return html_page(
-                    "Too many tries",
-                    "<h1>Too many tries</h1><p>We've had a lot of sign-ups from your network just now. Try again in a \
-                     few minutes.</p>",
-                )
-                .with_status(429)
-                .with_header("retry-after", "600");
-            }
-        }
-        Ok(None) => {}
-        Err(e) => tracing::warn!(error = %e, "waitlist rate limit"),
-    }
-    if let Err(e) = db::query!("INSERT INTO waitlist_attempts (address_hash) VALUES ({address})").insert().await {
-        tracing::warn!(error = %e, "recording a waitlist try");
+    if crate::waitlist_join::over_limit(&address).await {
+        return html_page(
+            "Too many tries",
+            "<h1>Too many tries</h1><p>We've had a lot of sign-ups from your network just now. Try again in a few \
+             minutes.</p>",
+        )
+        .with_status(429)
+        .with_header("retry-after", "600");
     }
     let mut http = request.into_http();
     http.extensions_mut().insert(AddressHash(address));
@@ -159,7 +144,7 @@ pub struct Join {
     pub handle: Option<String>,
 }
 
-fn clean(value: Option<&str>, max: usize) -> Option<String> {
+pub(crate) fn clean(value: Option<&str>, max: usize) -> Option<String> {
     let value: String = value?.chars().filter(|c| !c.is_control() || *c == '\n').collect();
     let value = value.trim();
     (!value.is_empty()).then(|| value.chars().take(max).collect())
@@ -330,7 +315,7 @@ pub struct TokenInput {
 }
 
 /// The waitlist entry a link's token names: its ID and address.
-async fn by_token(token: Option<&str>) -> laravel::Result<Option<(i64, String, bool)>> {
+pub(crate) async fn by_token(token: Option<&str>) -> laravel::Result<Option<(i64, String, bool)>> {
     let Some(token) = token.map(str::trim).filter(|t| !t.is_empty() && t.len() <= 100) else { return Ok(None) };
     let hash = token_hash(token);
     let row =
@@ -340,7 +325,7 @@ async fn by_token(token: Option<&str>) -> laravel::Result<Option<(i64, String, b
     row.map(|r| Ok((r.try_get("id")?, r.try_get("email")?, r.try_get("confirmed")?))).transpose()
 }
 
-fn gone() -> laravel::http::Response {
+pub(crate) fn gone() -> laravel::http::Response {
     html_page(
         "This link doesn't work any more",
         "<h1>This link doesn't work any more</h1><p>The address was taken off the waitlist, a newer email replaced this \
@@ -369,7 +354,7 @@ fn button_page(session: &Session, title: &str, intro: &str, action: &str, token:
 pub async fn confirm_page(session: Session, Query(q): Query<TokenQuery>) -> laravel::Result<laravel::http::Response> {
     let Some((_, email, confirmed)) = by_token(q.t.as_deref()).await? else { return Ok(gone()) };
     if confirmed {
-        return crate::waitlist_pages::confirmed(&email).await;
+        return crate::waitlist_pages::confirmed(&email, Some((&session, q.t.as_deref().unwrap_or_default()))).await;
     }
     Ok(button_page(
         &session,
@@ -382,12 +367,12 @@ pub async fn confirm_page(session: Session, Query(q): Query<TokenQuery>) -> lara
 }
 
 /// `POST /waitlist/confirm`.
-pub async fn confirm(Valid(p): Valid<TokenInput>) -> laravel::Result<laravel::http::Response> {
+pub async fn confirm(session: Session, Valid(p): Valid<TokenInput>) -> laravel::Result<laravel::http::Response> {
     let Some((id, email, _)) = by_token(p.t.as_deref()).await? else { return Ok(gone()) };
     db::query!("UPDATE waitlist SET confirmed_at = COALESCE(confirmed_at, now()), updated_at = now() WHERE id = {id}")
         .update()
         .await?;
-    crate::waitlist_pages::confirmed(&email).await
+    crate::waitlist_pages::confirmed(&email, Some((&session, p.t.as_deref().unwrap_or_default()))).await
 }
 
 /// `GET /waitlist/leave?t=…`: the button that leaves.
@@ -468,7 +453,7 @@ pub async fn prune() -> laravel::Result<Pruned> {
         db::query!("DELETE FROM waitlist_attempts WHERE created_at < now() - interval '1 day'").delete().await?;
     let emails_cleared = db::query!(
         "UPDATE emails SET data = '{{}}'::jsonb, text_body = NULL, html_body = NULL, updated_at = now() \
-         WHERE kind = 'waitlist_confirm' AND state = 'sent' AND sent_at < now() - interval '1 hour' \
+         WHERE kind IN ('waitlist_confirm', 'waitlist_already') AND state = 'sent' AND sent_at < now() - interval '1 hour' \
            AND (data <> '{{}}'::jsonb OR text_body IS NOT NULL OR html_body IS NOT NULL)"
     )
     .update()
@@ -519,6 +504,7 @@ pub async fn staff_list(Authenticated(user): Authenticated<User>) -> laravel::Re
         // Beta invitations: pending (and still usable), and those that made an account
         "invited": counts.try_get::<i64>("invited")?,
         "joined": counts.try_get::<i64>("joined")?,
+        "weeks": crate::waitlist_join::weeks().await?,
         "entries": entries(1000).await?,
     })))
 }

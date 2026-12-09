@@ -32,7 +32,8 @@ test.describe('signed in as staff', () => {
     await page.goto('/staff/waitlist')
     await expect(page.getByRole('heading', { name: 'Waitlist' })).toBeVisible()
     await expect(page.getByText(visitor)).toBeVisible()
-    await shot(page, 'staff-waitlist')
+    // The weeks are dated from today
+    await shot(page, 'staff-waitlist', [page.locator('.waitlist-weeks td.week')])
 
     const csv = await page.request.get('/staff/waitlist.csv')
     expect(csv.status()).toBe(200)

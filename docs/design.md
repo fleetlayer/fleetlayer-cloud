@@ -56,9 +56,30 @@ The app host's `/` shows a signed-out visitor the form; a signed-in person gets 
    address, and gets no account. People with an account sign in as usual. Staff accounts are made with
    `user:create --email … --name … --staff`.
 
-Staff see the list at `/staff/waitlist` in the React app (`GET /api/ui/staff/waitlist`: totals and the newest
-1,000) and export every row at `/staff/waitlist.csv`. CSV fields that start with `=`, `+`, `-` or `@` are made
-inert.
+### Joining in one step from fleetlayer.ai (`app/src/waitlist_join.rs`)
+
+fleetlayer.ai's homepage form posts straight to `POST /waitlist/join` on the app host: `{email, audience:
+"own"|"team"|null, website}` as JSON from its script, or the same fields as an ordinary form post without one.
+
+- Every well-formed address gets a 202, whether it's new, waiting or confirmed, so the answer never says who's on
+  the list. A waiting address gets its confirmation (step 3 above). A confirmed one gets a short "you're already on
+  the list" email (`waitlist_already`) with fresh links, which replace the old ones; it counts against the same
+  limit as a confirmation (3 emails to an address in all, 10 minutes apart). A filled honeypot is a 202 with nothing
+  kept. A malformed address is a 422 and too many tries a 429 (the same per-network limit), each with a `message`.
+  A form post gets a 303 back to the page instead: `?waitlist=sent|invalid|busy#waitlist`.
+- CORS answers only the origins in `FLEETLAYER_WAITLIST_ORIGINS`, with no credentials; production allows only public
+  `https://` origins. A request from another origin is a 403. The route is outside the `web` group: a page on
+  another site can't hold a CSRF token, and this way no session or cookie is made for it. Double opt-in and the rate
+  limits are its protection: nothing joins until the address's owner confirms.
+- The survey (how they run their agents, a handle) is on the confirmed page, posted to `POST /waitlist/about` with
+  the link's token and saved against the confirmed row. The app's own form (`/`, with `?email=` to fill it in) works
+  as before.
+
+Staff see the list at `/staff/waitlist` in the React app (`GET /api/ui/staff/waitlist`: totals, the newest
+1,000, and the last 12 weeks' joins against confirmations) and export every row at `/staff/waitlist.csv`. CSV fields
+that start with `=`, `+`, `-` or `@` are made inert. The weekly counts are in `waitlist_weeks`, kept up by a trigger
+on `waitlist`: counts alone, nothing about anyone, so they outlast the prune and people leaving. A confirmation counts
+in the week its row was added. The app sends no analytics anywhere.
 
 `/status` reports the waitlist's size, how many confirmed, and the oldest unconfirmed row's age, next to the job
 queue's and the email outbox's, and the days until the app's security.txt expires (`app/src/http/security.txt`,
@@ -297,7 +318,7 @@ periods are settings (`FLEETLAYER_RETAIN_*`).
 | Sign-in links and tries (`email_logins`, `sign_in_link` emails) | 1 day |
 | Device codes (`device_logins`) | 1 day after they expire |
 | Beta and organization invitations nobody used | 7 days after they expire, with their emails |
-| The link in a sent `waitlist_confirm`, `beta_invite` or `sign_in_link` email | cleared after an hour |
+| The link in a sent `waitlist_confirm`, `waitlist_already`, `beta_invite` or `sign_in_link` email | cleared after an hour |
 | Every other sent email's body and data (`welcome`, `invited`, `added_to_org`, `removed_from_org`, `device_sign_in`, `token_created`, `identity_linked`, `billing_owner_changed`, `new_signup`, the billing and plane notices, `org_deleted`, `subscription_ended_with_org`, `account_deleted`) | cleared after 30 days; a failed one 30 days after staff dismiss it |
 | Outbox rows (kind, recipient, subject, time) | 1 year; a pending one stays until it's sent |
 | Staff actions (`admin_audit`) | 3 years, the security record. It also holds each account deletion, to apply again after a restore, so it must outlive the oldest backup |

@@ -3162,6 +3162,11 @@ a.stat-cell:hover {
   color: var(--color-ink);
 }
 
+.waitlist-weeks {
+  max-width: 32rem;
+  margin-bottom: var(--space-6);
+}
+
 .waitlist-note {
   max-width: 28rem;
   white-space: pre-wrap;

@@ -64,6 +64,13 @@ pub fn samples() -> Vec<(&'static str, Kind)> {
             },
         ),
         (
+            "Waitlist: already on it",
+            Kind::WaitlistAlready {
+                about_url: "https://app.fleetlayer.ai/waitlist/confirm?t=sample".into(),
+                leave_url: "https://app.fleetlayer.ai/waitlist/leave?t=sample".into(),
+            },
+        ),
+        (
             "Beta invitation",
             Kind::BetaInvite {
                 join_url: "https://app.fleetlayer.ai/join/sample".into(),

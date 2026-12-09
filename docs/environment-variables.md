@@ -156,6 +156,14 @@ The published texts and their version.
 | `FLEETLAYER_DPA_URL` | string |  | The data processing agreement. Example: `https://fleetlayer.ai/dpa`. |
 | `FLEETLAYER_TERMS_CHANGES_URL` | string |  | What changed since earlier versions, shown to someone who accepted one. Example: `https://fleetlayer.ai/changelog`. |
 
+## Waitlist
+
+Who may post to `POST /waitlist/join` from another origin.
+
+| Variable | Type | Default | Description |
+| --- | --- | --- | --- |
+| `FLEETLAYER_WAITLIST_ORIGINS` | comma-separated list |  | The origins of the pages that post to `POST /waitlist/join` (fleetlayer.ai's homepage form), comma-separated, each a scheme and host with no path. Outside production one may end in `:*` for any port, for a dev server (`http://10.5.7.37:*`). In production each must be `https://` with a public host name: never `localhost` or a private network's address. Unset, no other origin may post. Example: `https://fleetlayer.ai`. |
+
 ## Laravel Rust
 
 The framework reads these itself, under its own names.

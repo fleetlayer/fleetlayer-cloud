@@ -46,3 +46,9 @@ export async function shot(page: Page, name: string, mask: Locator[] = []) {
     })
   }
 }
+
+/** A screenshot of one part of the page for VisualCI, named `<name>.png`, as `shot()` takes a whole page. */
+export async function shotOf(part: Locator, name: string) {
+  await part.page().waitForLoadState('networkidle')
+  await part.screenshot({ path: `../tmp/e2e/screenshots/${name}.png`, animations: 'disabled', caret: 'hide' })
+}

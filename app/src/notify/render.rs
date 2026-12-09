@@ -91,6 +91,12 @@ pub enum Kind {
         confirm_url: String,
         leave_url: String,
     },
+    /// A confirmed address asked to join again: it's on the list already. Fresh links to answer the optional questions
+    /// and to leave (they replace the old ones). To an address, not an account.
+    WaitlistAlready {
+        about_url: String,
+        leave_url: String,
+    },
     /// Staff invited an address to the beta: the link that makes its account. To an address, not an account.
     BetaInvite {
         join_url: String,
@@ -144,6 +150,7 @@ impl Kind {
             Self::SubscriptionEndedWithOrg { .. } => "subscription_ended_with_org",
             Self::AccountDeleted { .. } => "account_deleted",
             Self::WaitlistConfirm { .. } => "waitlist_confirm",
+            Self::WaitlistAlready { .. } => "waitlist_already",
             Self::BetaInvite { .. } => "beta_invite",
             Self::SignInLink { .. } => "sign_in_link",
             Self::NewSignup { .. } => "new_signup",
@@ -431,6 +438,16 @@ pub fn render(kind: &Kind, about: &About<'_>) -> Rendered {
                 format!("To leave the waitlist and delete everything we keep about you: {leave_url}"),
             ],
             ("Confirm my address".into(), confirm_url.clone()),
+        ),
+        Kind::WaitlistAlready { about_url, leave_url } => (
+            "You're already on the Fleetlayer waitlist".to_string(),
+            vec![
+                "Someone, hopefully you, asked to join the waitlist for hosted Fleetlayer with this address. It's on \
+                 the list and confirmed already, so there's nothing to do: we'll email you when it opens."
+                    .to_string(),
+                format!("To leave the waitlist and delete everything we keep about you: {leave_url}"),
+            ],
+            ("Tell us how you run your agents".into(), about_url.clone()),
         ),
         Kind::BetaInvite { join_url, days, forges } => (
             "You're invited to hosted Fleetlayer".to_string(),

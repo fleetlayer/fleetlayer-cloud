@@ -247,8 +247,14 @@ export type Waitlist = {
   /** Beta invitations still pending, and those that made an account. */
   invited: number
   joined: number
+  /** The last 12 weeks, newest first: joins that week, and how many of those confirmed. Kept apart from the list, so
+   * they outlast the prune of unconfirmed addresses and people leaving. */
+  weeks: WaitlistWeek[]
   entries: WaitlistEntry[]
 }
+
+/** A week (its Monday, `YYYY-MM-DD`) of joins and confirmations. */
+export type WaitlistWeek = { week: string; submitted: number; confirmed: number }
 
 // Hosted planes (sc-9535): an organization's request for a control plane of its own, while FLEETLAYER_ONBOARDING is on.
 export type PlaneState = 'requested' | 'creating' | 'ready' | 'failed' | 'suspended'
