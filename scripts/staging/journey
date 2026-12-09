@@ -236,6 +236,30 @@ if [ "${KEY_LOG_NODES:-0}" = 1 ]; then
     broke "witness 1 never cosigned past ${before%% *}: $("$here/witnesses" size "$cell")"
   sleep "${KEY_LOG_SETTLE:-120}"
   note "witness sizes: before $before, after $("$here/witnesses" size "$cell")"
+  # A node takes a signed policy version only with a message to one of its sessions that carries it.
+  r=$(lap a env CLAUDE_CODE_SESSION_ID="$one" fleetlayer msg send --to "$two@laptop-b" "after policy v1, $STAGING_ID" 2>&1) &&
+    note "a→b after signing: sent" || note "a→b after signing: refused: ${r:0:400}"
+  r=$(lap b env CLAUDE_CODE_SESSION_ID="$two" fleetlayer msg send --to "$one@laptop-a" "after policy v1 too, $STAGING_ID" 2>&1) &&
+    note "b→a after signing: sent" || note "b→a after signing: refused: ${r:0:400}"
+  sleep 5
+  for m in a b; do
+    st=/home/c/.local/state/fleetlayer
+    note "laptop-$m policy.json: $(lap "$m" cat "$st/policy.json" 2>/dev/null | jq -c '{default: (.default.version // null)}' 2>/dev/null || echo none)"
+    note "laptop-$m key-log.json: $(lap "$m" cat "$st/key-log.json" 2>/dev/null | jq -c '{key: (.key // "" | split("+")[0]), size, checked_size, checked_at, forked, unresolved}' 2>/dev/null || echo none)"
+  done
+  if [ "${WITNESS_DOWN:-0}" = 1 ]; then
+    v=$(lap b cat /home/c/.local/state/fleetlayer/policy.json 2>/dev/null | jq -r '.default.version // empty' 2>/dev/null)
+    [ -z "$v" ] && note "with one witness down, laptop-b didn't take version 1" || broke "laptop-b took policy version $v with one of its two witnesses down"
+    # Past max_lag, version 1 has been logged unwitnessed long enough that what the node holds is stale too.
+    sleep $(( ${KEY_LOG_MAX_LAG:-3600} + 15 ))
+    r=$(lap a env CLAUDE_CODE_SESSION_ID="$one" fleetlayer msg send --to "$two@laptop-b" "past max_lag, $STAGING_ID" 2>&1) &&
+      note "a→b past max_lag: sent" || note "a→b past max_lag: refused: ${r:0:400}"
+  else
+    for m in a b; do
+      v=$(lap "$m" cat /home/c/.local/state/fleetlayer/policy.json 2>/dev/null | jq -r '.default.version // empty' 2>/dev/null)
+      [ "$v" = 1 ] && note "laptop-$m holds policy version 1" || broke "laptop-$m holds policy version ${v:-none}, not 1"
+    done
+  fi
   for m in a b; do
     note "laptop-$m after: $(health "$m")"
     lap "$m" grep -i 'key log' /home/c/node.log | tail -5 | while IFS= read -r l; do note "  laptop-$m log: ${l:0:300}"; done
