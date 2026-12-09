@@ -218,6 +218,30 @@ else
   broke "no approval was asked for: the close says $(lap a cat /home/c/close.out)"
 fi
 
+if [ "${KEY_LOG_NODES:-0}" = 1 ]; then
+  step "9. a policy version, taken by nodes only with their witnesses' cosignatures"
+  health() { lap "$1" fleetlayer --json status 2>/dev/null | jq -r '.health // "healthy"'; }
+  for m in a b; do note "laptop-$m before: $(health "$m")"; done
+  if [ "${WITNESS_DOWN:-0}" = 1 ]; then
+    docker stop "fl-stg-wit2-$STAGING_ID" >/dev/null && note "witness 2 stopped: the nodes' quorum of 2 can't be met"
+  fi
+  before=$("$here/witnesses" size "$cell")
+  printf 'version: 2\ndefault: allow\n' | lap a sh -c 'cat > /home/c/policy.yaml'
+  r=$(lap a env FLEETLAYER_DEVICE_PASSPHRASE="staging-passphrase-$STAGING_ID" FLEETLAYER_TEST_INSECURE_PASSPHRASE=1 \
+    fleetlayer plane root sign-policy --url "https://$host" --policy /home/c/policy.yaml </dev/null 2>&1) &&
+    note "laptop-a signed policy version 1: $(tail -1 <<<"$r")" || broke "sign-policy: $(tail -c 400 <<<"$r")"
+  # One cosigning round a minute at most, then the nodes' next read of the log.
+  grown() { read -r one _ <<<"$("$here/witnesses" size "$cell")"; [ "${one:--}" != - ] && [ "$one" -gt "${before%% *}" ]; }
+  wait_until "witness 1 cosigned the log with the policy in it" 240 grown ||
+    broke "witness 1 never cosigned past ${before%% *}: $("$here/witnesses" size "$cell")"
+  sleep "${KEY_LOG_SETTLE:-120}"
+  note "witness sizes: before $before, after $("$here/witnesses" size "$cell")"
+  for m in a b; do
+    note "laptop-$m after: $(health "$m")"
+    lap "$m" grep -i 'key log' /home/c/node.log | tail -5 | while IFS= read -r l; do note "  laptop-$m log: ${l:0:300}"; done
+  done
+fi
+
 step "what the cell uses (debug builds: an upper bound for release images)"
 for n in "$srv" $(for i in $(seq 1 "$agents"); do agent_name "$i"; done); do
   docker exec "$n" crictl stats --label "io.kubernetes.pod.namespace=cell-$cell" 2>/dev/null | sed 1d |
