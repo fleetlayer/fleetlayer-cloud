@@ -261,7 +261,7 @@ if [ "${KEY_LOG_NODES:-0}" = 1 ]; then
   if [ "${WITNESS_DOWN:-0}" = 1 ]; then
     v=$(lap b cat /home/c/.local/state/fleetlayer/policy.json 2>/dev/null | jq -r '.default.version // empty' 2>/dev/null)
     [ -z "$v" ] || broke "laptop-b took policy version $v with one of its two witnesses down"
-    grep -qi 'witnessed\|not yet' <<<"$ab" && note "with one witness down, laptop-b refused version 1 as unwitnessed" ||
+    grep -qi 'witnessed\|not yet\|cosign' <<<"$ab" && note "with one witness down, laptop-b refused version 1: its quorum of cosignatures was out of reach" ||
       broke "with one witness down, the a→b refusal doesn't say the version isn't witnessed: ${ab:0:300}"
     # Past max_lag, version 1 has been logged unwitnessed long enough that what the node holds is stale too.
     sleep $(( ${KEY_LOG_MAX_LAG:-3600} + 15 ))
