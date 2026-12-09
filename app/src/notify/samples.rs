@@ -6,7 +6,6 @@ use super::Kind;
 #[must_use]
 pub fn samples() -> Vec<(&'static str, Kind)> {
     vec![
-        ("Plan changed", Kind::PlanChanged { from: "No plan".into(), to: "Fleetlayer Cloud".into() }),
         ("Subscription ended", Kind::SubscriptionEnded),
         ("Payment stopped", Kind::PaymentStopped),
         ("Trial ending", Kind::TrialEnding { days: 3, ends: "21 December 2026".into() }),

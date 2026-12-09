@@ -490,8 +490,8 @@ function BillingEmail({ org, current }: { org: string; current: string | null })
         <h2>
           Billing email{' '}
           <Help label="About the billing email">
-            Failed payments and plan changes go here instead of to the billing owner. Leave it empty to send them to the
-            billing owner.
+            Billing emails, such as failed payments, go here instead of to the billing owner. Leave it empty to send
+            them to the billing owner.
           </Help>
         </h2>
       </div>

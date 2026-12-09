@@ -647,48 +647,6 @@ select.input {
   color: var(--color-removed);
 }
 
-.check {
-  display: flex;
-  gap: var(--space-3);
-  align-items: flex-start;
-  cursor: pointer;
-}
-
-.check input {
-  margin: 3px 0 0;
-  width: 16px;
-  height: 16px;
-  accent-color: var(--color-accent);
-  flex: none;
-}
-
-.check > span {
-  display: grid;
-  gap: 2px;
-}
-
-.check strong {
-  color: var(--color-ink);
-  font-weight: 500;
-}
-
-/* Checkboxes one under another, spaced like the rows of a settings group. */
-.check-list {
-  display: grid;
-  gap: var(--space-5);
-}
-
-.check-inline {
-  align-items: center;
-  gap: 6px;
-  font-size: var(--text-sm);
-  white-space: nowrap;
-}
-
-.check-inline input {
-  margin: 0;
-}
-
 .form-actions {
   display: flex;
   gap: var(--space-2);

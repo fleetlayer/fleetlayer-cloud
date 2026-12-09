@@ -18,7 +18,6 @@ use crate::notify::{self, Kind, To};
 
 pub fn routes(route: &mut Router) {
     route.get("/api/ui/me", me);
-    route.patch("/api/ui/me/notifications", update_notifications);
     route.post("/api/ui/me/heard-about", heard_about);
     route.post("/api/ui/requests", create_request);
     route.put("/api/ui/orgs/{org}/billing-email", update_billing_email);
@@ -105,7 +104,7 @@ pub async fn me(
 ) -> laravel::Result<Json<Value>> {
     let user_id = user.id;
     let row = db::query!(
-        "SELECT staff, heard_about_pending, email_receipts, \
+        "SELECT staff, heard_about_pending, \
            COALESCE((SELECT json_agg(json_build_object('forge', forge, 'login', login) ORDER BY id) \
              FROM identities WHERE user_id = {user_id}), '[]'::json)::text AS identities, \
            COALESCE((SELECT json_agg(json_build_object('id', o.id, 'slug', o.slug, 'name', o.name, 'role', m.role) \
@@ -144,37 +143,11 @@ pub async fn me(
         // Ask "How did you hear about Fleetlayer?" (once, after sign-up), with these choices.
         "heard_about_pending": row.try_get::<bool>("heard_about_pending")?,
         "heard_about_options": OPTIONS,
-        // Emails people can turn off; security emails and billing problems always go.
-        "notifications": {
-            "receipts": row.try_get::<bool>("email_receipts")?,
-        },
         // What stops this person deleting their account (empty when nothing does).
         "delete_blocked": crate::auth::account_delete::why_not(user.id).await?,
         // The terms to accept before using the app (null when none are set).
         "terms": crate::auth::terms::for_me(user.id).await?,
     })))
-}
-
-#[laravel::input]
-#[validate(authenticated)]
-pub struct NotificationsInput {
-    receipts: Option<bool>,
-}
-
-/// `PATCH /api/ui/me/notifications`: turn receipt-style emails (plan changes) on or off for yourself.
-pub async fn update_notifications(
-    Authenticated(user): Authenticated<User>,
-    Valid(p): Valid<NotificationsInput>,
-) -> laravel::Result<Json<Value>> {
-    let (user_id, receipts) = (user.id, p.receipts);
-    let row = db::query!(
-        "UPDATE users SET email_receipts = COALESCE({receipts}, email_receipts), updated_at = now() \
-         WHERE id = {user_id} RETURNING email_receipts"
-    )
-    .select_one()
-    .await?
-    .ok_or_else(|| laravel::abort(401))?;
-    Ok(Json(json!({ "receipts": row.try_get::<bool>("email_receipts")? })))
 }
 
 #[laravel::input]

@@ -106,9 +106,6 @@ async fn subscriptions_set_the_plan_and_older_events_change_nothing(app: Applica
     // Checkout records the subscription and the plan, but not a status: that's the subscription's own events'
     post(&app, checkout_completed(org, "sub_1", "cloud", 100)).await.assert_ok();
     assert_eq!(state(org).await?, ("cloud".into(), None, false, None, Some("sub_1".into()), None));
-    let emails =
-        || async { db::query!("SELECT count(*) FROM emails WHERE kind = 'plan_changed'").scalar::<i64>().await };
-    assert_eq!(emails().await?, Some(0), "nothing's paid yet");
     // The subscription's created event, older than Checkout's, still applies
     post(&app, subscription("created", org, "sub_1", "active", "cloud", 90)).await.assert_ok();
     assert_eq!(state(org).await?.1.as_deref(), Some("active"));
@@ -128,7 +125,6 @@ async fn subscriptions_set_the_plan_and_older_events_change_nothing(app: Applica
         state(org).await?,
         ("cloud".into(), Some("active".into()), true, Some(1_900_000_000), Some("sub_1".into()), None)
     );
-    assert_eq!(emails().await?, Some(0), "one plan: no plan change to announce");
     let seats: Option<i32> = db::query!("SELECT seats FROM organizations WHERE id = {org}").scalar().await?.flatten();
     assert_eq!(seats, None, "a legacy price's quantity isn't the plan's seats");
 

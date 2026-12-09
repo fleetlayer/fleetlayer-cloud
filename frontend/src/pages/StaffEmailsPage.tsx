@@ -4,7 +4,7 @@ import { useResolveEmail, useStaffEmails } from '../api/hooks'
 import type { FailedEmail } from '../api/types'
 import { errorMessage } from '../api/client'
 import { QueryState } from '../components/QueryState'
-import { Button, Pill } from '../components/ui'
+import { Button } from '../components/ui'
 import { timeAgo } from '../lib/format'
 
 /** Staff only: every customer email rendered with sample data, for reviewing the copy and the layout. */
@@ -41,8 +41,7 @@ export function StaffEmailsPage() {
         {q.data.emails.map((e) => (
           <section key={e.label} className="email-preview">
             <div className="email-preview-head">
-              <strong>{e.label}</strong> <code className="mono">{e.kind}</code>{' '}
-              {e.can_turn_off && <Pill>can be turned off</Pill>}
+              <strong>{e.label}</strong> <code className="mono">{e.kind}</code>
               <div className="muted">Subject: {e.subject}</div>
             </div>
             {view === 'html' ? (

@@ -72,20 +72,6 @@ describe('the account page', () => {
     await waitFor(() => expect(sent.some((s) => s.method === 'DELETE' && s.path === '/api/ui/me/tokens/7')).toBe(true))
   })
 
-  it('turns plan-change emails off, and shows the server’s refusal', async () => {
-    const sent = serve({
-      'GET /api/ui/me': me(),
-      'GET /api/ui/me/tokens': { tokens: [] },
-      'PATCH /api/ui/me/notifications': [500, { error: 'server', description: 'Try again later.' }],
-    })
-    renderLive(<AccountPage />)
-    const box = (await screen.findByRole('checkbox', { name: 'Plan changes' })) as HTMLInputElement
-    expect(box.checked).toBe(true)
-    fireEvent.click(box)
-    expect(await screen.findByText('Try again later.')).toBeTruthy()
-    expect(sent.find((s) => s.method === 'PATCH')?.body).toEqual({ receipts: false })
-  })
-
   it('says when the tokens could not be loaded', async () => {
     serve({ 'GET /api/ui/me': me(), 'GET /api/ui/me/tokens': [500, { description: 'Database unavailable' }] })
     renderLive(<AccountPage />)

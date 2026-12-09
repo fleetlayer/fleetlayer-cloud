@@ -34,7 +34,7 @@ async fn staff_see_sign_ups_and_emails_and_resolve_failures(app: Application) ->
     .await?
     .unwrap();
     let page = app.get("/api/ui/staff/emails").acting_as(&grace).await;
-    page.assert_ok().assert_json_path("failed.0.id", failed).assert_json_path("emails.0.kind", "plan_changed");
+    page.assert_ok().assert_json_path("failed.0.id", failed).assert_json_path("emails.0.kind", "subscription_ended");
     let resolve = |who: &User, action: &str| {
         app.post(format!("/api/ui/staff/emails/{failed}/resolve"))
             .acting_as(who)

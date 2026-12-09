@@ -104,19 +104,3 @@ async function feedback(token: string) {
   await expect(item).not.toContainText('not emailed yet')
   await staff.close()
 }
-
-// With one plan there's no plan to switch to (sc-9579), so no plan-change email to send here: the setting alone
-test('plan-change emails can be turned off, and on again', async () => {
-  await page.goto('/account')
-  const receipts = page.getByRole('checkbox', { name: 'Plan changes' })
-  await expect(receipts).toBeChecked()
-  // It follows the saved setting, so it changes once the server has it
-  await receipts.click()
-  await expect(receipts).not.toBeChecked()
-  await page.reload()
-  await expect(receipts).not.toBeChecked()
-  await receipts.click()
-  await expect(receipts).toBeChecked()
-  await page.reload()
-  await expect(receipts).toBeChecked()
-})

@@ -163,8 +163,8 @@ Carried over from VisualCI and kept working, though only staff use them while th
   `error_if_incomplete`, so a declined card changes nothing, and a subscription whose payment failed takes no
   additions until the card is fixed. The card and invoices go through Stripe's portal. The webhook keeps the plan (from the plan item's lookup key), its seats, status, renewal date, cancellation and
   storage packs on the organization. Only a subscription's own events set its status (Checkout's only records it); an ended subscription keeps its ID so late events can't revive it; a second live subscription shows a notice until one is cancelled, and cancelling the tracked one adopts the other. `unpaid` (Stripe gave up) counts as lapsed.
-  The billing contact is emailed when the plan changes, when the subscription ends (its own email, which nobody can
-  turn off) and once when Stripe gives up on a payment (`unpaid`); Stripe emails each failed payment itself. While the
+  The billing contact is emailed when the subscription ends and once when Stripe gives up on a payment (`unpaid`);
+  with one plan there's no plan change to announce, and no email can be turned off; Stripe emails each failed payment itself. While the
   plans can be bought, an organization with no plan hears three days before its trial ends and once it's over
   (`app/src/billing/notices.rs`, hourly, once per trial end); one made after its person's trial ended hears nothing. Prices show only in the signed-in app
   (`GET /api/ui/billing/plans` needs a session), never on the waitlist or fleetlayer.ai; `billing::PRICES_DECIDED`

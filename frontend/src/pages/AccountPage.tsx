@@ -2,9 +2,9 @@
 import { forgeLabel } from '../lib/forges'
 import { useState } from 'react'
 import { TrashIcon } from '@phosphor-icons/react'
-import { useCreateUserToken, useDeleteUserToken, useMe, useUpdateNotifications, useUserTokens } from '../api/hooks'
+import { useCreateUserToken, useDeleteUserToken, useMe, useUserTokens } from '../api/hooks'
 import { errorMessage } from '../api/client'
-import type { Notifications, Token } from '../api/types'
+import type { Token } from '../api/types'
 import { QueryState } from '../components/QueryState'
 import { DeleteAccount } from '../components/DeleteAccount'
 import { Button, CopyButton, Help, TableWrap } from '../components/ui'
@@ -106,7 +106,6 @@ export function AccountPage() {
           {!q.data ? <QueryState error={q.error} isPending={q.isPending} /> : <TokenTable tokens={q.data.tokens} />}
         </section>
 
-        {me && <NotificationSettings notifications={me.notifications} />}
         {me && <DeleteAccount email={me.user.email} blocked={me.delete_blocked ?? []} />}
       </div>
     </div>
@@ -167,39 +166,5 @@ function TokenTable({ tokens }: { tokens: Token[] }) {
         </tbody>
       </table>
     </TableWrap>
-  )
-}
-
-/** The emails a person can turn off. Security emails and billing problems always go. */
-function NotificationSettings({ notifications }: { notifications: Notifications }) {
-  const update = useUpdateNotifications()
-  const items: { key: keyof Notifications; label: string }[] = [{ key: 'receipts', label: 'Plan changes' }]
-  return (
-    <section>
-      <div className="section-head">
-        <h2>
-          Notifications{' '}
-          <Help label="About notification emails">
-            For organizations whose billing you manage. Security emails and failed payments always go.
-          </Help>
-        </h2>
-      </div>
-      <div className="check-list">
-        {items.map((i) => (
-          <label className="check" key={i.key}>
-            <input
-              type="checkbox"
-              checked={notifications[i.key]}
-              disabled={update.isPending}
-              onChange={(e) => update.mutate({ [i.key]: e.target.checked })}
-            />
-            <span>
-              <strong>{i.label}</strong>
-            </span>
-          </label>
-        ))}
-      </div>
-      {update.isError && <p className="field-error">{errorMessage(update.error)}</p>}
-    </section>
   )
 }
