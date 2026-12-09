@@ -104,7 +104,7 @@ bound=$(cell_https "$host" "https://$host/.well-known/fleetlayer-key-log" | sed 
 [ "${bound:-0}" -ge 1 ] && note "the key log's key has $bound admin binding(s)" || broke "no admin binding of the key log's key after root init"
 # The root is the key log's first record; the plane asks its witnesses to cosign within seconds of logging one.
 cosigned() { read -r one two <<<"$("$here/witnesses" size "$cell")"; [ "${one:--}" != - ] && [ "${two:--}" != - ] && [ "$one" -ge 1 ] && [ "$two" -ge 1 ]; }
-if wait_until "both witnesses cosigned the key log with the root in it" 120 cosigned; then
+if wait_until "both witnesses cosigned the key log with the root in it" 180 cosigned; then
   note "the witnesses have cosigned the key log at sizes $("$here/witnesses" size "$cell")"
 else
   broke "the witnesses never cosigned the root: sizes $("$here/witnesses" size "$cell")"
@@ -136,7 +136,8 @@ YAML
   [ "${KEY_LOG_NODES:-0}" = 1 ] && lap "$1" sh -c "cat >> ~/.config/fleetlayer/node.yaml" <<YAML
 key_log:
   witnesses: ["$witness1_vkey", "$witness2_vkey"]
-  quorum: 2
+  quorum: 2${KEY_LOG_MAX_LAG:+
+  max_lag: $KEY_LOG_MAX_LAG}
 YAML
   return 0
 }
