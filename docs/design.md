@@ -71,8 +71,10 @@ fleetlayer.ai's homepage form posts straight to `POST /waitlist/join` on the app
   `https://` origins. A request from another origin is a 403. The route is outside the `web` group: a page on
   another site can't hold a CSRF token, and this way no session or cookie is made for it. Double opt-in and the rate
   limits are its protection: nothing joins until the address's owner confirms.
-- The survey (how they run their agents, a handle) is on the confirmed page, posted to `POST /waitlist/about` with
-  the link's token and saved against the confirmed row. The app's own form (`/`, with `?email=` to fill it in) works
+- The survey (who it's for, how they run their agents, a handle) is on the confirmed page, posted to
+  `POST /waitlist/about` with the link's token and saved against the confirmed row, filled in with what the row
+  holds. Who it's for (`for`, saved to `use_case`) is there in case the homepage stops asking: no choice leaves the
+  `audience` the homepage sent, and a choice replaces it. The app's own form (`/`, with `?email=` to fill it in) works
   as before.
 
 Staff see the list at `/staff/waitlist` in the React app (`GET /api/ui/staff/waitlist`: totals, the newest

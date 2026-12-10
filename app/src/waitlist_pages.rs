@@ -1,8 +1,8 @@
 //! The waitlist's answer pages, after joining and after confirming, out of `waitlist.rs` (which is at its length
 //! cap). Each says where the person stands, from the first-customer walk (sc-10784): the address a confirmation went
 //! to, so a typo shows, and for someone invited or signed up already, that the waitlist isn't where they're waiting.
-//! The confirmed page also asks how they run their agents and for a handle, both optional, which fleetlayer.ai's
-//! one-step form doesn't ask ([`crate::waitlist_join`]): saved against the confirmed address by its link's token.
+//! The confirmed page also asks who it's for, how they run their agents and for a handle, all optional, which
+//! fleetlayer.ai's one-step form may not ask ([`crate::waitlist_join`]): saved against the confirmed address by its link's token.
 
 use laravel::db;
 use laravel::prelude::*;
@@ -68,14 +68,20 @@ pub async fn confirmed(email: &str, survey: Option<(&Session, &str)>) -> laravel
 
 /// The optional questions, with what the address told us already.
 async fn survey_form(session: &Session, token: &str, email: &str) -> laravel::Result<String> {
-    let row = db::query!("SELECT note, handle FROM waitlist WHERE lower(email) = {email}").select_one().await?;
-    let (note, handle): (Option<String>, Option<String>) = match row {
-        Some(r) => (r.try_get("note")?, r.try_get("handle")?),
-        None => (None, None),
+    let row =
+        db::query!("SELECT use_case, note, handle FROM waitlist WHERE lower(email) = {email}").select_one().await?;
+    let (use_case, note, handle): (Option<String>, Option<String>, Option<String>) = match row {
+        Some(r) => (r.try_get("use_case")?, r.try_get("note")?, r.try_get("handle")?),
+        None => (None, None, None),
     };
+    let checked = |want: &str| if use_case.as_deref() == Some(want) { " checked" } else { "" };
     Ok(format!(
         "<form method=\"post\" action=\"/waitlist/about\" class=\"form\">\
            <input type=\"hidden\" name=\"_token\" value=\"{csrf}\"><input type=\"hidden\" name=\"t\" value=\"{token}\">\
+           <fieldset><legend>Who's it for? <span class=\"optional\">Optional</span></legend>\
+             <label class=\"choice\"><input type=\"radio\" name=\"for\" value=\"own\"{own}> My own agents</label>\
+             <label class=\"choice\"><input type=\"radio\" name=\"for\" value=\"team\"{team}> My team's agents</label>\
+           </fieldset>\
            <label for=\"note\">How do you run your agents today? <span class=\"optional\">Optional</span></label>\
            <textarea id=\"note\" name=\"note\" rows=\"3\" maxlength=\"1000\" \
              placeholder=\"6 Claude Code sessions in tmux on a home server, Codex on my laptop\">{note}</textarea>\
@@ -86,6 +92,8 @@ async fn survey_form(session: &Session, token: &str, email: &str) -> laravel::Re
          </form>",
         csrf = escape(&session.token()),
         token = escape(token),
+        own = checked("own"),
+        team = checked("team"),
         note = escape(note.as_deref().unwrap_or_default()),
         handle = escape(handle.as_deref().unwrap_or_default()),
     ))
@@ -95,20 +103,31 @@ async fn survey_form(session: &Session, token: &str, email: &str) -> laravel::Re
 #[validate(anyone)]
 pub struct AboutInput {
     t: Option<String>,
+    #[serde(rename = "for")]
+    use_case: Option<String>,
     note: Option<String>,
     handle: Option<String>,
 }
 
-/// `POST /waitlist/about`: the survey's answers, for a confirmed address. An empty answer clears the one kept.
+/// `POST /waitlist/about`: the survey's answers, for a confirmed address. An empty note or handle clears the one
+/// kept; no choice of who it's for leaves the one the homepage sent, since the radios can't be unticked.
 ///
 /// # Errors
 /// On a database error.
 pub async fn about(Valid(p): Valid<AboutInput>) -> laravel::Result<laravel::http::Response> {
     let Some((id, _, true)) = by_token(p.t.as_deref()).await? else { return Ok(gone()) };
     let (note, handle) = (clean(p.note.as_deref(), 1000), clean(p.handle.as_deref(), 100));
-    db::query!("UPDATE waitlist SET note = {note}, handle = {handle}, updated_at = now() WHERE id = {id}")
-        .update()
-        .await?;
+    let use_case = match p.use_case.as_deref().map(str::trim) {
+        Some("own") => Some("own"),
+        Some("team") => Some("team"),
+        _ => None,
+    };
+    db::query!(
+        "UPDATE waitlist SET use_case = COALESCE({use_case}, use_case), note = {note}, handle = {handle}, \
+         updated_at = now() WHERE id = {id}"
+    )
+    .update()
+    .await?;
     Ok(html_page(
         "Thanks for telling us",
         "<h1>Thanks for telling us</h1><p>It helps us build hosted Fleetlayer for the way you work. We'll email you \
