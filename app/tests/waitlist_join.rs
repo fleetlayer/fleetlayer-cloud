@@ -162,33 +162,27 @@ async fn confirm(app: &Application, email: &str) -> laravel::Result<String> {
 async fn a_confirmed_address_hears_it_is_on_the_list_and_answers_the_survey(app: Application) -> laravel::Result<()> {
     join_json(&app, Some(SITE), json!({ "email": "ada@example.com", "audience": "team" })).await.assert_status(202);
     let first = confirm(&app, "ada@example.com").await?;
-    let use_case = || async { db::query!("SELECT use_case FROM waitlist").scalar::<Option<String>>().await };
 
-    // The survey, saved against the confirmed address; no choice of who it's for leaves the homepage's
+    // The survey, saved against the confirmed address; who it's for is the homepage's question, which it leaves alone
     app.post("/waitlist/about")
         .header("sec-fetch-site", "same-origin")
         .header("content-type", "application/x-www-form-urlencoded")
-        .body(format!("t={first}&note=%20tmux%20on%20a%20homelab%20&handle=%40ada"))
+        .body(format!("t={first}&for=own&note=%20tmux%20on%20a%20homelab%20&handle=%40ada"))
         .await
         .assert_ok()
         .assert_see("Thanks for telling us");
-    let row = db::query!("SELECT note, handle FROM waitlist").select_one().await?.unwrap();
-    let (note, handle): (Option<String>, Option<String>) = (row.try_get("note")?, row.try_get("handle")?);
-    assert_eq!((note.as_deref(), handle.as_deref()), (Some("tmux on a homelab"), Some("@ada")));
-    assert_eq!(use_case().await?.flatten().as_deref(), Some("team"));
-    // A choice made there replaces it
-    app.post("/waitlist/about")
-        .header("sec-fetch-site", "same-origin")
-        .header("content-type", "application/x-www-form-urlencoded")
-        .body(format!("t={first}&for=own&note=tmux%20on%20a%20homelab&handle=%40ada"))
-        .await
-        .assert_ok();
-    assert_eq!(use_case().await?.flatten().as_deref(), Some("own"));
+    let row = db::query!("SELECT use_case, note, handle FROM waitlist").select_one().await?.unwrap();
+    let (use_case, note, handle): (Option<String>, Option<String>, Option<String>) =
+        (row.try_get("use_case")?, row.try_get("note")?, row.try_get("handle")?);
+    assert_eq!(
+        (use_case.as_deref(), note.as_deref(), handle.as_deref()),
+        (Some("team"), Some("tmux on a homelab"), Some("@ada"))
+    );
 
     // Joining again, once ten minutes have passed since the confirmation went: the same answer, and a short email
     // with fresh links that replace the old ones
     db::query!("UPDATE waitlist SET confirmation_sent_at = now() - interval '11 minutes'").update().await?;
-    join_json(&app, Some(SITE), json!({ "email": "ada@example.com", "audience": "team" })).await.assert_status(202);
+    join_json(&app, Some(SITE), json!({ "email": "ada@example.com", "audience": "own" })).await.assert_status(202);
     let (sent, fresh) = mail("waitlist_already", "ada@example.com").await?;
     assert_eq!(sent, 1);
     let fresh = fresh.expect("a token");
@@ -197,9 +191,9 @@ async fn a_confirmed_address_hears_it_is_on_the_list_and_answers_the_survey(app:
         .await
         .assert_ok()
         .assert_see("tmux on a homelab")
-        .assert_see("value=\"@ada\"")
-        .assert_see("value=\"own\" checked");
-    assert_eq!(use_case().await?.flatten().as_deref(), Some("own"), "someone typing the address changes nothing");
+        .assert_see("value=\"@ada\"");
+    let use_case: Option<String> = db::query!("SELECT use_case FROM waitlist").scalar().await?.flatten();
+    assert_eq!(use_case.as_deref(), Some("team"), "someone typing the address changes nothing");
     // Ten minutes apart, and at most three emails in all
     join_json(&app, Some(SITE), json!({ "email": "ada@example.com" })).await.assert_status(202);
     assert_eq!(mail("waitlist_already", "ada@example.com").await?.0, 1);

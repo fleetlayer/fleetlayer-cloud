@@ -24,11 +24,10 @@ test('an address joins in one post, confirms, and answers the questions after', 
   await page.getByRole('button', { name: 'Confirm' }).click()
   await expect(page.getByRole('heading', { name: "You're on the waitlist" })).toBeVisible()
   await expect(page.getByLabel(/How do you run your agents today/)).toBeVisible()
-  // Who it's for, as the homepage sent it
-  await expect(page.getByLabel("My team's agents")).toBeChecked()
+  // Who it's for is the homepage's question alone
+  await expect(page.getByLabel('My own agents')).toHaveCount(0)
   await shotEveryLook(page, 'waitlist-confirmed-questions')
 
-  await page.getByLabel('My own agents').check()
   await page.getByLabel(/How do you run your agents today/).fill('Four Codex sessions on a build box')
   await page.getByLabel(/GitHub or X handle/).fill('@onestep')
   await page.getByRole('button', { name: 'Save' }).click()
@@ -48,7 +47,6 @@ test('a confirmed address typed again hears it is on the list, with a link to it
     'Four Codex sessions on a build box',
   )
   await expect(page.getByLabel(/GitHub or X handle/)).toHaveValue('@onestep')
-  await expect(page.getByLabel('My own agents')).toBeChecked()
 })
 
 test('a form post without script goes back to the page that sent it', async ({ page }) => {
