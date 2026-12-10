@@ -109,7 +109,7 @@ pub(crate) fn keyed_hash(value: &str) -> String {
 /// answer is a 429 page.
 #[middleware]
 pub async fn limit_joins(request: Request, next: Next) -> Response {
-    let address = keyed_hash(&request.ip().to_string());
+    let address = keyed_hash(&crate::waitlist_join::network(request.ip()));
     if crate::waitlist_join::over_limit(&address).await {
         return html_page(
             "Too many tries",

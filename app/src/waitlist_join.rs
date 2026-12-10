@@ -131,6 +131,22 @@ pub fn routes(route: &mut Router) {
     route.options("/waitlist/join", preflight);
 }
 
+/// A network address as the rate limits count it: an IPv4 address whole, an IPv6 address by its /64 (one site's, which
+/// can hand out as many addresses as it likes). `POST /waitlist`, `POST /waitlist/join` and the emailed sign-in link
+/// all key on it (sc-12240).
+pub(crate) fn network(ip: std::net::IpAddr) -> String {
+    match ip {
+        std::net::IpAddr::V4(v4) => v4.to_string(),
+        std::net::IpAddr::V6(v6) => match v6.to_ipv4_mapped() {
+            Some(v4) => v4.to_string(),
+            None => {
+                let s = v6.segments();
+                format!("{:x}:{:x}:{:x}:{:x}::/64", s[0], s[1], s[2], s[3])
+            }
+        },
+    }
+}
+
 /// Count a try from `address` (an HMAC of the network address), unless it's over [`JOINS_PER_ADDRESS_10_MIN`] in ten
 /// minutes or [`JOINS_PER_ADDRESS_DAY`] in a day. Returns whether it's over. A database error lets the try through.
 pub(crate) async fn over_limit(address: &str) -> bool {
@@ -219,7 +235,7 @@ pub async fn preflight(origins: Section<WaitlistOrigins>, headers: HeaderMap) ->
 /// Route middleware for `POST /waitlist/join`: a refused origin and too many tries from one network stop here.
 #[middleware]
 pub async fn guard(request: Request, next: Next) -> Response {
-    let address = keyed_hash(&request.ip().to_string());
+    let address = keyed_hash(&network(request.ip()));
     let config = laravel::config();
     let (origins, hosts) = (config.section::<WaitlistOrigins>(), config.section::<HostUrls>());
     let caller = Caller::new(request.header(CONTENT_TYPE), request.header(ORIGIN), origins);
