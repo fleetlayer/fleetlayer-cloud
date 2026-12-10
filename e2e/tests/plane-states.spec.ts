@@ -93,3 +93,20 @@ test('once it pays and the plane is resumed, the card says it is running', async
   await expect(card().getByRole('alert')).toHaveCount(0)
   await expect(card()).not.toContainText('stop')
 })
+
+test('a plane its owner made the fleet key for, still on the default rules, asks for rules of its own (sc-11257)', async () => {
+  const id = `fk_${'a'.repeat(26)}`
+  await plane(`state = 'ready', plane_id = '${id}', waiting_for_owner = false, has_root = true, own_policy = false`)
+  await open()
+  const rules = card().getByRole('region', { name: 'Your rules' })
+  await expect(rules).toContainText('Your plane uses the default rules')
+  await expect(rules).toContainText('key-log check --url https://pia-plane.fleetlayer.cloud --no-witnesses')
+  await expect(rules).toContainText('sign-policy --url https://pia-plane.fleetlayer.cloud --policy policy.yaml')
+  await expect(rules).toContainText('without witnesses')
+  await shot(page, 'plane-default-rules')
+  // Once the sync records the owner's signed rules, the card asks nothing more
+  await plane('own_policy = true')
+  await open()
+  await expect(card().getByText('Running', { exact: true })).toBeVisible()
+  await expect(card().getByRole('region', { name: 'Your rules' })).toHaveCount(0)
+})

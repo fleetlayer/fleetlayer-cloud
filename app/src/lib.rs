@@ -3,6 +3,7 @@
 
 pub mod auth;
 pub mod billing;
+pub mod cell_setup;
 pub mod cells;
 pub mod config;
 pub mod console;

@@ -419,7 +419,7 @@ async fn an_admin_gets_a_setup_code_for_a_running_plane_until_its_set_up(app: Ap
     let page = app.get("/api/ui/orgs/acme/planes").acting_as(&bob).await;
     assert_eq!(
         page.json()["planes"][0]["setup"],
-        json!({ "plane_id": null, "waiting_for_owner": true, "has_root": false, "codes_by": null })
+        json!({ "plane_id": null, "waiting_for_owner": true, "has_root": false, "own_policy": false, "codes_by": null })
     );
     assert_eq!(page.json()["planes"][0]["hooks_url"], serde_json::Value::Null);
     assert_eq!(page.json()["planes"][0]["dashboard_url"], serde_json::Value::Null);

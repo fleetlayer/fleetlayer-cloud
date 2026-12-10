@@ -223,26 +223,32 @@ async fn how_far_the_owner_has_set_the_plane_up_is_recorded(app: Application) ->
         client::sequence()
             .push(ready(json!({ "plane_id": null, "waiting_for": "owner", "plane_root": false })))
             .push(ready(json!({ "plane_id": id, "waiting_for": null, "plane_root": true })))
+            .push(ready(json!({ "plane_id": id, "waiting_for": null, "plane_root": true, "plane_policy": true })))
             .push(ready(json!({ "plane_id": other, "waiting_for": null, "plane_root": true })))
             .push(ready(json!({ "plane_id": "not-an-id", "plane_root": true }))),
     );
     let setup = || async {
-        let row = db::query!("SELECT plane_id, waiting_for_owner, has_root FROM planes WHERE name = 'acme'")
-            .select_one()
-            .await?
-            .expect("the plane");
+        let row =
+            db::query!("SELECT plane_id, waiting_for_owner, has_root, own_policy FROM planes WHERE name = 'acme'")
+                .select_one()
+                .await?
+                .expect("the plane");
         Ok::<_, laravel::Error>((
             row.try_get::<Option<String>>("plane_id")?,
             row.try_get::<bool>("waiting_for_owner")?,
             row.try_get::<bool>("has_root")?,
+            row.try_get::<bool>("own_policy")?,
         ))
     };
     let p = provisioner();
 
     assert!(sync(&p).await?.is_empty());
-    assert_eq!(setup().await?, (None, true, false));
+    assert_eq!(setup().await?, (None, true, false, false));
     assert!(sync(&p).await?.is_empty());
-    assert_eq!(setup().await?, (Some(id.clone()), false, true));
+    assert_eq!(setup().await?, (Some(id.clone()), false, true, false));
+    // The owner signed rules of their own (sc-11257)
+    assert!(sync(&p).await?.is_empty());
+    assert_eq!(setup().await?, (Some(id.clone()), false, true, true));
     // Another ID at the same address would be another plane: an alert, and the recorded one stays
     let problems = sync(&p).await?.join("\n");
     assert!(problems.contains("another plane ID than the one recorded"), "{problems}");

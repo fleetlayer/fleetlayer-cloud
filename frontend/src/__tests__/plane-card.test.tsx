@@ -36,6 +36,29 @@ function plane(
 }
 
 describe('the plane card', () => {
+  it('asks a plane on the built-in rules for its own, with the two commands, and no other plane (sc-11257)', () => {
+    const made = { plane_id: 'fk_abc', has_root: true }
+    const { container, getByRole } = render(<PlaneCard plane={plane('ready', made)} />)
+    expect(getByRole('region', { name: 'Your rules' })).toBeTruthy()
+    expect(container.textContent).toContain('Your plane uses the default rules')
+    const text = container.textContent ?? ''
+    expect(text).toContain('fleetlayer plane root key-log check --url https://acme.fleetlayer.cloud --no-witnesses')
+    expect(text).toContain('fleetlayer plane root sign-policy --url https://acme.fleetlayer.cloud --policy policy.yaml')
+    // Said plainly: the check has no witnesses, and nothing claims one's protection
+    expect(text).toContain('without witnesses')
+    expect(text).not.toMatch(/witnessed by|cosigned by/i)
+    cleanup()
+    const own = render(<PlaneCard plane={plane('ready', { ...made, own_policy: true })} />)
+    expect(own.container.textContent).not.toContain('Your rules')
+    cleanup()
+    // Before its fleet key is made, or while it isn't running, there's nothing to sign with
+    for (const p of [plane('ready', { waiting_for_owner: true }), plane('suspended', made), plane('creating')]) {
+      const other = render(<PlaneCard plane={p} />)
+      expect(other.container.textContent).not.toContain('Your rules')
+      cleanup()
+    }
+  })
+
   it('shows every state the API sends', () => {
     for (const state of states) {
       const { container } = render(<PlaneCard plane={plane(state)} />)

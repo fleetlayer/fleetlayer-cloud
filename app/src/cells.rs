@@ -8,10 +8,10 @@
 //! - `POST /v1/cells` `{name, region, plane}`: 202 `{name, state}`. The same name and plane again gives the same
 //!   answer; a different plane for a name in use is a 409.
 //! - `GET /v1/cells/{name}`: `{name, state, address, release, updated_at, plane_id, waiting_for, plane_root,
-//!   hooks_url, dashboard_url}`,
+//!   plane_policy, hooks_url, dashboard_url}`,
 //!   `state` being `creating`, `ready`, `failed`, `suspended`, `deleted` or `purging`; 404 for a cell it doesn't know.
 //!   `plane_id` is set once the owner's app has set the plane up, `waiting_for` is `"owner"` while the cell waits for
-//!   that, and `plane_root` is true once the owner has made the plane's root. `hooks_url` and `dashboard_url` are the
+//!   that, `plane_root` is true once the owner has made the plane's root and `plane_policy` once they signed rules. `hooks_url` and `dashboard_url` are the
 //!   cell's public addresses (`https://…`) from hosted infra's hostnames, null until the cell runs or when none is
 //!   published; the app records them and the plane card shows the webhook one (sc-9997).
 //! - `POST /v1/cells`'s answer carries no setup code (since hosted cells' sc-10760; an older provisioner's one-off
@@ -259,7 +259,7 @@ pub fn summary(problems: &[String]) -> String {
 pub async fn sync(provisioner: &Provisioner) -> laravel::Result<Vec<String>> {
     let rows = db::query!(
         "SELECT id, pid::text AS pid, organization_id, name, region, state, address, plane_id, waiting_for_owner, \
-           has_root, api_url, hooks_url, dashboard_url, problem, \
+           has_root, own_policy, api_url, hooks_url, dashboard_url, problem, \
            extract(epoch FROM now() - updated_at)::bigint / 60 AS minutes \
          FROM planes WHERE deleted_at IS NULL ORDER BY id"
     )
@@ -270,8 +270,12 @@ pub async fn sync(provisioner: &Provisioner) -> laravel::Result<Vec<String>> {
         let (id, pid, name, region): (i64, String, String, String) =
             (row.try_get("id")?, row.try_get("pid")?, row.try_get("name")?, row.try_get("region")?);
         let (state, address): (String, Option<String>) = (row.try_get("state")?, row.try_get("address")?);
-        let setup: (Option<String>, bool, bool) =
-            (row.try_get("plane_id")?, row.try_get("waiting_for_owner")?, row.try_get("has_root")?);
+        let setup = crate::cell_setup::Setup {
+            plane_id: row.try_get("plane_id")?,
+            waiting_for_owner: row.try_get("waiting_for_owner")?,
+            has_root: row.try_get("has_root")?,
+            own_policy: row.try_get("own_policy")?,
+        };
         let urls: (Option<String>, Option<String>, Option<String>) =
             (row.try_get("api_url")?, row.try_get("hooks_url")?, row.try_get("dashboard_url")?);
         let minutes: i64 = row.try_get::<Option<i64>>("minutes")?.unwrap_or(0);
@@ -318,22 +322,7 @@ pub async fn sync(provisioner: &Provisioner) -> laravel::Result<Vec<String>> {
             problems.push(format!("plane {name}: the provisioner says its cell is {}", cell.state));
             continue;
         }
-        let cell_setup = (cell.plane_id.clone(), cell.waiting_for_owner, cell.has_root);
-        if cell_setup != setup {
-            let (plane_id, waiting, root) = cell_setup;
-            // A plane's ID, once set, is never replaced: a different one would be another plane at the same address
-            let changed_id = setup.0.as_ref().is_some_and(|old| plane_id.as_ref() != Some(old));
-            if changed_id {
-                problems.push(format!("plane {name}: the provisioner reports another plane ID than the one recorded"));
-            } else {
-                db::query!(
-                    "UPDATE planes SET plane_id = {plane_id}, waiting_for_owner = {waiting}, has_root = {root} \
-                     WHERE id = {id}"
-                )
-                .update()
-                .await?;
-            }
-        }
+        crate::cell_setup::record(id, &name, setup, &cell, &mut problems).await?;
         if (&cell.api_url, &cell.hooks_url, &cell.dashboard_url) != (&urls.0, &urls.1, &urls.2) {
             let (api, hooks, dashboard) =
                 (cell.api_url.as_deref(), cell.hooks_url.as_deref(), cell.dashboard_url.as_deref());

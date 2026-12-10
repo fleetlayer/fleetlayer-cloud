@@ -9,6 +9,7 @@ import type { Plane, PlaneState, SetupCode } from '../api/types'
 import { useSetupCode } from '../api/hooks'
 import { ApiError } from '../api/client'
 import { Button, CopyButton, Pill, type Tone } from './ui'
+import { PlaneRules, needsRules } from './PlaneRules'
 
 const STATES: Record<PlaneState, { label: string; tone: Tone; text: string }> = {
   requested: {
@@ -73,6 +74,7 @@ export function PlaneCard({
       ) : (
         <p className="muted">{text}</p>
       )}
+      {needsRules(plane) && <PlaneRules address={plane.address} />}
       {plane.state === 'ready' && plane.hooks_url && (
         <div className="plane-setup">
           <h3>Webhooks</h3>
