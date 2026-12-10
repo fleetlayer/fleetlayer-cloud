@@ -26,7 +26,6 @@ test('an address joins in one post, confirms, and answers the questions after', 
   await expect(page.getByLabel(/How do you run your agents today/)).toBeVisible()
   // Who it's for is the homepage's question alone
   await expect(page.getByLabel('My own agents')).toHaveCount(0)
-  await shotEveryLook(page, 'waitlist-confirmed-questions')
 
   await page.getByLabel(/How do you run your agents today/).fill('Four Codex sessions on a build box')
   await page.getByLabel(/GitHub or X handle/).fill('@onestep')
