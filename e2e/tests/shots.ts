@@ -52,3 +52,17 @@ export async function shotOf(part: Locator, name: string) {
   await part.page().waitForLoadState('networkidle')
   await part.screenshot({ path: `../tmp/e2e/screenshots/${name}.png`, animations: 'disabled', caret: 'hide' })
 }
+
+/** `shot()`, then the same page again at a phone's width (`<name>-phone`, 390 px) and in the dark theme
+ * (`<name>-dark`), as phone-dark.spec.ts takes the pages a fresh session can open: for a page reached only by a
+ * link, such as an email's. The page is put back as it was afterwards. */
+export async function shotEveryLook(page: Page, name: string) {
+  await shot(page, name)
+  const size = page.viewportSize()
+  await page.setViewportSize({ width: 390, height: 844 })
+  await shot(page, `${name}-phone`)
+  if (size) await page.setViewportSize(size)
+  await page.emulateMedia({ colorScheme: 'dark' })
+  await shot(page, `${name}-dark`)
+  await page.emulateMedia({ colorScheme: 'light' })
+}

@@ -4,7 +4,7 @@
 import { expect, test } from '@playwright/test'
 import { emailTo, linkTo } from './mail'
 import { sql } from './seed'
-import { shot, shotOf } from './shots'
+import { shotEveryLook, shotOf } from './shots'
 
 const address = 'onestep@e2e.test'
 
@@ -26,14 +26,14 @@ test('an address joins in one post, confirms, and answers the questions after', 
   await expect(page.getByLabel(/How do you run your agents today/)).toBeVisible()
   // Who it's for, as the homepage sent it
   await expect(page.getByLabel("My team's agents")).toBeChecked()
-  await shot(page, 'waitlist-confirmed-questions')
+  await shotEveryLook(page, 'waitlist-confirmed-questions')
 
   await page.getByLabel('My own agents').check()
   await page.getByLabel(/How do you run your agents today/).fill('Four Codex sessions on a build box')
   await page.getByLabel(/GitHub or X handle/).fill('@onestep')
   await page.getByRole('button', { name: 'Save' }).click()
   await expect(page.getByRole('heading', { name: 'Thanks for telling us' })).toBeVisible()
-  await shot(page, 'waitlist-questions-saved')
+  await shotEveryLook(page, 'waitlist-questions-saved')
 })
 
 test('a confirmed address typed again hears it is on the list, with a link to its answers', async ({ page }) => {

@@ -149,10 +149,11 @@ pub(crate) async fn over_limit(address: &str) -> bool {
             }
         }
         Ok(None) => {}
-        Err(e) => tracing::warn!(error = %e, "waitlist rate limit"),
+        // Open on a database error, which suits a waitlist; at error, so the alerting sees the limit is off
+        Err(e) => tracing::error!(error = %e, "waitlist rate limit: letting the try through"),
     }
     if let Err(e) = db::query!("INSERT INTO waitlist_attempts (address_hash) VALUES ({address})").insert().await {
-        tracing::warn!(error = %e, "recording a waitlist try");
+        tracing::error!(error = %e, "recording a waitlist try");
     }
     false
 }
