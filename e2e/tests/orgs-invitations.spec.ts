@@ -9,7 +9,7 @@ import { type Page, expect, test } from '@playwright/test'
 import { emailTo, emailsTo, linkTo } from './mail'
 import { acceptTerms, expireInvitations } from './seed'
 import { signedIn } from './session'
-import { shot } from './shots'
+import { shot, shotEveryLook } from './shots'
 
 const owner = 'olive@e2e.test'
 const org = { name: 'Northwind Labs', slug: 'northwind-labs' }
@@ -47,7 +47,7 @@ test('staff invite someone from the waitlist into the beta, and they join by the
   await page.goto(linkTo(await emailTo(owner, 'Confirm your place on the Fleetlayer waitlist'), '/waitlist/confirm'))
   await page.getByRole('button', { name: 'Confirm' }).click()
   await expect(page.getByRole('heading', { name: "You're on the waitlist" })).toBeVisible()
-  await shot(page, 'waitlist-confirmed')
+  await shotEveryLook(page, 'waitlist-confirmed')
 
   // Staff invite her into the beta from the waitlist page
   const staff = await signedIn(browser, 'staff@e2e.test')

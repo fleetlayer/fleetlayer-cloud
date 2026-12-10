@@ -1,7 +1,7 @@
 import { Link } from '@tanstack/react-router'
 import { useInviteFromWaitlist, useStaffWaitlist } from '../api/hooks'
 import { errorMessage } from '../api/client'
-import type { WaitlistEntry } from '../api/types'
+import type { WaitlistEntry, WaitlistWeek } from '../api/types'
 import { QueryState } from '../components/QueryState'
 import { Button, Empty, Pill, TableWrap } from '../components/ui'
 import { fullDate, n, timeAgo } from '../lib/format'
@@ -14,7 +14,7 @@ export function StaffWaitlistPage() {
   const q = useStaffWaitlist()
   const invite = useInviteFromWaitlist()
   if (!q.data) return <QueryState error={q.error} isPending={q.isPending} />
-  const { total, confirmed, last_7_days, invited, joined, entries } = q.data
+  const { total, confirmed, last_7_days, invited, joined, weeks, entries } = q.data
   return (
     <div className="page">
       <div className="page-head">
@@ -51,6 +51,7 @@ export function StaffWaitlistPage() {
           <dd className="mono">{n(joined)}</dd>
         </div>
       </dl>
+      {weeks.length > 0 && <Weeks weeks={weeks} />}
       {invite.isError && (
         <p className="field-error" role="alert">
           {errorMessage(invite.error)}
@@ -120,6 +121,38 @@ export function StaffWaitlistPage() {
         </TableWrap>
       )}
     </div>
+  )
+}
+
+const WEEK = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' })
+
+/** Each week's joins against how many of them confirmed, from our own counts: no analytics. */
+function Weeks({ weeks }: { weeks: WaitlistWeek[] }) {
+  return (
+    <TableWrap label="Joined and confirmed by week">
+      <table className="tbl waitlist-weeks">
+        <thead>
+          <tr>
+            <th>Week of</th>
+            <th className="num">Joined</th>
+            <th className="num">Confirmed</th>
+            <th className="num">Rate</th>
+          </tr>
+        </thead>
+        <tbody>
+          {weeks.map((w) => (
+            <tr key={w.week}>
+              <td className="week">{WEEK.format(new Date(`${w.week}T00:00:00Z`))}</td>
+              <td className="num mono">{n(w.submitted)}</td>
+              <td className="num mono">{n(w.confirmed)}</td>
+              <td className="num mono muted">
+                {w.submitted ? `${Math.round((100 * w.confirmed) / w.submitted)}%` : '—'}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </TableWrap>
   )
 }
 

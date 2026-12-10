@@ -2,14 +2,8 @@
 // Stripe giving up on a payment, the trial ending and over, and a lapsed organization's plane stopping). Staff review
 // each one's copy on /staff/emails, which renders every email with sample data; the tests that send them for real are
 // in app/tests (billing.rs, trial_notices.rs, plane_lapses.rs), until e2e/'s fake Postmark lets these read the sent ones.
-import { expect, test, type Locator } from '@playwright/test'
-import { shot } from './shots'
-
-/** A screenshot of one part of the page for VisualCI, named `<name>.png`, as `shot()` takes a whole page. */
-async function shotOf(part: Locator, name: string) {
-  await part.page().waitForLoadState('networkidle')
-  await part.screenshot({ path: `../tmp/e2e/screenshots/${name}.png`, animations: 'disabled', caret: 'hide' })
-}
+import { expect, test } from '@playwright/test'
+import { shot, shotOf } from './shots'
 
 test.describe('the billing emails, as staff review them', () => {
   test.beforeEach(async ({ page }) => {

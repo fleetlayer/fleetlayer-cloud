@@ -16,6 +16,10 @@ const data: Waitlist = {
   last_7_days: 2,
   invited: 0,
   joined: 0,
+  weeks: [
+    { week: '2026-11-30', submitted: 4, confirmed: 3 },
+    { week: '2026-11-23', submitted: 0, confirmed: 0 },
+  ],
   entries: [
     {
       id: 'a',
@@ -60,7 +64,15 @@ describe('the staff waitlist page', () => {
     const { container, getByText } = render(<StaffWaitlistPage />)
     const totals = Array.from(container.querySelectorAll('.waitlist-totals dd')).map((d) => d.textContent)
     expect(totals).toEqual(['2', '1', '2', '0', '0'])
-    expect(container.querySelectorAll('tbody tr')).toHaveLength(2)
+    expect(container.querySelectorAll('table:not(.waitlist-weeks) tbody tr')).toHaveLength(2)
+    // Each week's joins against confirmations
+    const weeks = Array.from(container.querySelectorAll('.waitlist-weeks tbody tr')).map((r) =>
+      Array.from(r.querySelectorAll('td')).map((d) => d.textContent),
+    )
+    expect(weeks).toEqual([
+      ['30 Nov 2026', '4', '3', '75%'],
+      ['23 Nov 2026', '0', '0', '—'],
+    ])
     expect(getByText('A team')).toBeTruthy()
     expect(getByText('Not yet')).toBeTruthy()
     // An organization's invitation that couldn't admit them: staff see who invited them (sc-10757)

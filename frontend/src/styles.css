@@ -3162,6 +3162,11 @@ a.stat-cell:hover {
   color: var(--color-ink);
 }
 
+/* The weekly counts span the card like the sign-ups table under them; the gap between the two is outside the card */
+.table-wrap:has(> .waitlist-weeks) {
+  margin-bottom: var(--space-6);
+}
+
 .waitlist-note {
   max-width: 28rem;
   white-space: pre-wrap;

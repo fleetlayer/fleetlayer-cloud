@@ -16,6 +16,7 @@ pub use crate::auth::terms::Terms;
 pub use crate::heartbeat::Heartbeats;
 pub use crate::reporting::Reporting;
 pub use crate::retention::Retention;
+pub use crate::waitlist_join::WaitlistOrigins;
 
 /// The prefix of every Fleetlayer setting.
 pub const PREFIX: &str = "FLEETLAYER_";
@@ -51,6 +52,8 @@ pub struct Config {
     pub retention: Retention,
     #[settings(nested)]
     pub terms: Terms,
+    #[settings(nested)]
+    pub waitlist: WaitlistOrigins,
 }
 
 /// Routing by hostname: one server answers for the app and the API, and each host serves only its own paths. Set all
@@ -304,6 +307,7 @@ pub fn install(config: &mut laravel::config::Config, env: &laravel::config::Env)
         .set(settings.support.clone())
         .set(settings.retention.clone())
         .set(settings.terms.clone())
+        .set(settings.waitlist.clone())
         .set(settings);
 }
 
