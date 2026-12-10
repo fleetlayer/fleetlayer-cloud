@@ -49,7 +49,7 @@ pub struct NetworkHash(pub String);
 /// a 429 page. Tries are counted by the links sent; each one is recorded, sent or not.
 #[middleware]
 pub async fn limit_tries(request: Request, next: Next) -> Response {
-    let address = crate::waitlist::keyed_hash(&network(request.ip()));
+    let address = crate::waitlist::keyed_hash(&crate::waitlist_join::network(request.ip()));
     let tries: laravel::Result<Option<i64>> = db::query!(
         "SELECT count(*) FROM email_logins WHERE address_hash = {address} AND created_at > now() - interval '1 hour'"
     )
@@ -63,20 +63,6 @@ pub async fn limit_tries(request: Request, next: Next) -> Response {
     let mut http = request.into_http();
     http.extensions_mut().insert(NetworkHash(address));
     next.run(Request::from_http(http)).await
-}
-
-/// A network address as the limit counts it: an IPv4 address whole, an IPv6 address by its /64 (one site's).
-fn network(ip: std::net::IpAddr) -> String {
-    match ip {
-        std::net::IpAddr::V4(v4) => v4.to_string(),
-        std::net::IpAddr::V6(v6) => match v6.to_ipv4_mapped() {
-            Some(v4) => v4.to_string(),
-            None => {
-                let s = v6.segments();
-                format!("{:x}:{:x}:{:x}:{:x}::/64", s[0], s[1], s[2], s[3])
-            }
-        },
-    }
 }
 
 fn too_many() -> Response {
