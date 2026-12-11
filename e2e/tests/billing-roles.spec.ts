@@ -52,7 +52,8 @@ test('a member sees the plan and nothing to change: no payment tabs, cap or bill
   await expect(mona.getByLabel('Billing email', { exact: true })).toHaveCount(0)
   await expect(mona.locator('.plans').getByRole('button', { name: 'Subscribe' })).toBeDisabled()
   await expect(mona.getByText('Only admins and the billing owner can subscribe.')).toBeVisible()
-  await shot(mona, 'billing-member')
+  // The trial's end comes from today's date: masked, so the shot doesn't change day to day
+  await shot(mona, 'billing-member', [mona.getByText(/^Ends /), mona.getByText(/first charge comes when the trial ends/)])
   // Nor does the API hand a member what the page leaves out, or take a change
   const shown = await (await mona.request.get(`/api/ui/orgs/${org}`, { headers: sameOrigin })).json()
   expect([shown.spending, shown.billing_email, shown.can_manage_billing]).toEqual([null, null, false])
