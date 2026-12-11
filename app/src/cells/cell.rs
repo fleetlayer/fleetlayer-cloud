@@ -24,6 +24,8 @@ pub struct Cell {
     pub waiting_for_owner: bool,
     /// The owner has made the plane's root.
     pub has_root: bool,
+    /// The owner signed rules of their own: until then the plane runs on the built-in ones.
+    pub own_policy: bool,
     /// The plane's own public address (`https://<name>.<zone>`), which nodes join and the owner's apps open; none
     /// until it runs, and when the cluster serves it without TLS.
     pub api_url: Option<String>,
@@ -121,6 +123,7 @@ impl Cell {
             plane_id,
             waiting_for_owner: body["waiting_for"].as_str() == Some("owner"),
             has_root: body["plane_root"].as_bool() == Some(true),
+            own_policy: body["plane_policy"].as_bool() == Some(true),
             api_url,
             hooks_url,
             dashboard_url,

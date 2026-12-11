@@ -165,7 +165,7 @@ pub(crate) fn enabled(onboarding: &Onboarding) -> laravel::Result<()> {
 pub(crate) async fn planes_json(org_id: i64, pid: Option<&str>, viewer: i64) -> laravel::Result<Vec<Value>> {
     let suspend_days = crate::billing::lapse::SUSPEND_DAYS;
     db::query!(
-        "SELECT p.pid::text AS id, p.name, p.region, p.state, p.plane_id, p.waiting_for_owner, p.has_root, \
+        "SELECT p.pid::text AS id, p.name, p.region, p.state, p.plane_id, p.waiting_for_owner, p.has_root, p.own_policy, \
            p.api_url, p.hooks_url, p.dashboard_url, c.name AS codes_by, c.id = {viewer} AS codes_yours, \
            to_char(p.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS created_at, \
            p.unpaid_suspended_at IS NOT NULL AS unpaid, p.problem, \
@@ -201,6 +201,7 @@ pub(crate) async fn planes_json(org_id: i64, pid: Option<&str>, viewer: i64) -> 
                 "plane_id": r.try_get::<Option<String>>("plane_id")?,
                 "waiting_for_owner": r.try_get::<bool>("waiting_for_owner")?,
                 "has_root": r.try_get::<bool>("has_root")?,
+                "own_policy": r.try_get::<bool>("own_policy")?,
                 // Who may get its setup codes: whoever asked for it, while they're an admin; null: any admin
                 "codes_by": r.try_get::<Option<String>>("codes_by")?.map(|name| -> laravel::Result<Value> {
                     Ok(json!({ "name": name, "you": r.try_get::<Option<bool>>("codes_yours")?.unwrap_or(false) }))

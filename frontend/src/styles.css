@@ -3212,6 +3212,27 @@ a.stat-cell:hover {
   justify-items: start;
 }
 
+/* The plane's first rules (sc-11257): numbered commands, each with its note */
+.plane-steps {
+  display: grid;
+  gap: var(--space-4);
+  margin: 0;
+  padding-left: var(--space-5);
+}
+
+/* Items stay list items (display: grid would drop the number); their parts are spaced by margin */
+.plane-steps li {
+  min-width: 0;
+}
+
+.plane-steps li > * {
+  margin: 0;
+}
+
+.plane-steps li > * + * {
+  margin-top: var(--space-2);
+}
+
 .setup-code,
 .plane-hooks {
   display: flex;

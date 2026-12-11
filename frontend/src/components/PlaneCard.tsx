@@ -9,6 +9,8 @@ import type { Plane, PlaneState, SetupCode } from '../api/types'
 import { useSetupCode } from '../api/hooks'
 import { ApiError } from '../api/client'
 import { Button, CopyButton, Pill, type Tone } from './ui'
+import { planeUrl } from '../lib/planes'
+import { PlaneRules, needsRules } from './PlaneRules'
 
 const STATES: Record<PlaneState, { label: string; tone: Tone; text: string }> = {
   requested: {
@@ -73,6 +75,7 @@ export function PlaneCard({
       ) : (
         <p className="muted">{text}</p>
       )}
+      {needsRules(plane) && <PlaneRules url={planeUrl(plane)} />}
       {plane.state === 'ready' && plane.hooks_url && (
         <div className="plane-setup">
           <h3>Webhooks</h3>
@@ -94,12 +97,6 @@ export function PlaneCard({
       )}
     </section>
   )
-}
-
-/** The plane's own https address, as its cell publishes it (sc-10918); only a cluster without TLS publishes none, and
- * then its host stands in. */
-function planeUrl(plane: Plane): string {
-  return (plane.api_url ?? `https://${plane.address}`).replace(/\/+$/, '')
 }
 
 /** The running plane's address and ID as a QR code, for a phone to scan: `<api_url>/#plane=<id>`. Only those two,
