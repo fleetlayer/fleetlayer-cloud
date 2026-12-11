@@ -9,6 +9,7 @@ import {
   useStaffSignups,
 } from '../api/hooks'
 import { QueryState } from '../components/QueryState'
+import { roleLabel } from '../components/roles'
 import { Button, Empty, Pill, TableWrap } from '../components/ui'
 import { fullDate, timeAgo } from '../lib/format'
 
@@ -99,7 +100,7 @@ function OpenInvitations() {
               {q.data.invitations.map((i) => (
                 <tr key={i.id}>
                   <td>
-                    <span className="mono">{i.invitee}</span> <Pill>{i.role}</Pill>
+                    <span className="mono">{i.invitee}</span> <Pill>{roleLabel(i.role)}</Pill>
                   </td>
                   <td>{i.organization.name}</td>
                   <td className="hide-sm">

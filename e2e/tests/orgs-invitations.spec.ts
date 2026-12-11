@@ -10,6 +10,8 @@ import { emailTo, emailsTo, linkTo } from './mail'
 import { acceptTerms, expireInvitations } from './seed'
 import { signedIn } from './session'
 import { shot, shotEveryLook } from './shots'
+import { checkA11y } from './a11y'
+import { pick } from './select'
 
 const owner = 'olive@e2e.test'
 const org = { name: 'Northwind Labs', slug: 'northwind-labs' }
@@ -22,7 +24,7 @@ async function members(page: Page) {
 
 async function invite(page: Page, invitee: string, role = 'Member') {
   await page.getByLabel('Email address or GitHub login').fill(invitee)
-  await page.getByLabel('Role', { exact: true }).selectOption({ label: role })
+  await pick(page, 'Role', role)
   await page.getByRole('button', { name: 'Invite', exact: true }).click()
 }
 
@@ -113,7 +115,7 @@ test('someone without an account is invited, signs in by the emailed link, and a
 
   await invite(page, pat)
   await expect(page.getByText(`Invited ${pat}. They join when they next sign in.`)).toBeVisible()
-  await expect(row(page, pat)).toContainText('member')
+  await expect(row(page, pat)).toContainText('Member')
   await shot(page, 'org-invited')
 
   const email = await emailTo(pat, `olive invited you to ${org.name} on Fleetlayer`)
@@ -147,7 +149,7 @@ test('someone without an account is invited, signs in by the emailed link, and a
   expect(refused.status()).toBe(403)
 
   await members(page)
-  await expect(page.getByLabel('Role for pat')).toHaveValue('member')
+  await expect(page.getByRole('combobox', { name: 'Role for pat' })).toHaveText('Member')
   await expect(row(page, 'pat')).not.toContainText('Expires')
 })
 
@@ -220,10 +222,16 @@ test('an admin changes a role and removes a member, who is told; the last admin 
   await members(page)
   await expect(row(page, 'olive')).toContainText('Only admin')
 
-  await page.getByLabel('Role for pat').selectOption({ label: 'Read' })
-  await expect(page.getByLabel('Role for pat')).toHaveValue('read')
+  // The role list open, with what each role can do. shot() would scroll and move the focus, which closes it, so the
+  // list is checked and shot as it is. It's modal: Radix hides the page from screen readers and keeps the focus in the
+  // list, so the page's buttons, hidden but not disabled, can't be reached; axe's aria-hidden-focus still counts them.
+  await page.getByRole('combobox', { name: 'Role for pat' }).click()
+  await checkA11y(page, 'org-role-list', ['aria-hidden-focus'])
+  await page.getByRole('listbox').screenshot({ path: '../tmp/e2e/screenshots/org-role-list.png', animations: 'disabled' })
+  await page.getByRole('option', { name: /^Read\b/ }).click()
+  await expect(page.getByRole('combobox', { name: 'Role for pat' })).toHaveText('Read')
   await page.reload()
-  await expect(page.getByLabel('Role for pat')).toHaveValue('read')
+  await expect(page.getByRole('combobox', { name: 'Role for pat' })).toHaveText('Read')
   await shot(page, 'org-members')
 
   await row(page, 'pat').getByRole('button', { name: 'Remove' }).click()

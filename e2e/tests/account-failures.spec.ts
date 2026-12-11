@@ -5,6 +5,7 @@
 // trial_notices.rs, plane_lapses.rs) for the rest.
 import { expect, test } from '@playwright/test'
 import { shot, shotOf } from './shots'
+import { pick } from './select'
 
 test.describe('the billing emails, as staff review them', () => {
   test.beforeEach(async ({ page }) => {
@@ -82,7 +83,7 @@ test.describe('inviting someone who is already in the organization', () => {
     const slug: string = me.organizations[0].slug
     await page.goto(`/${slug}`)
     await page.getByLabel('Email address or GitHub login').fill(admin)
-    await page.getByLabel('Role').selectOption('admin')
+    await pick(page, 'Role', 'Admin')
     await page.getByRole('button', { name: 'Invite', exact: true }).click()
     await expect(page.getByText("they're already an admin here")).toBeVisible()
     await shot(page, 'invite-already-a-member')

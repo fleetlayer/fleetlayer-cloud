@@ -14,12 +14,8 @@ import {
 import type { Invitation, Member, MemberSource, Role } from '../api/types'
 import { Avatar, Button, Help, Pill, TableWrap } from './ui'
 import { fullDate, timeAgo } from '../lib/format'
-
-const ROLES: { value: Role; label: string; body: string }[] = [
-  { value: 'admin', label: 'Admin', body: 'Settings, billing and members.' },
-  { value: 'member', label: 'Member', body: 'Uses the organization’s fleet.' },
-  { value: 'read', label: 'Read', body: 'Looks only; changes nothing.' },
-]
+import { Select } from './Select'
+import { ROLE_OPTIONS, roleLabel } from './roles'
 
 const SOURCE: Record<MemberSource, string> = {
   invite: 'Invited',
@@ -112,21 +108,18 @@ export function Members({
                   </td>
                   <td>
                     {isAdmin && !roleLocked ? (
-                      <select
-                        className="input input-short"
+                      <Select
+                        size="sm"
+                        className="select-fit"
+                        align="end"
                         aria-label={`Role for ${m.name}`}
                         value={m.role}
                         disabled={update.isPending}
-                        onChange={(e) => update.mutate({ id: m.id, role: e.target.value as Role })}
-                      >
-                        {ROLES.map((r) => (
-                          <option key={r.value} value={r.value}>
-                            {r.label}
-                          </option>
-                        ))}
-                      </select>
+                        options={ROLE_OPTIONS}
+                        onValueChange={(role) => update.mutate({ id: m.id, role })}
+                      />
                     ) : (
-                      <Pill tone={m.role === 'admin' ? 'accent' : 'neutral'}>{m.role}</Pill>
+                      <Pill tone={m.role === 'admin' ? 'accent' : 'neutral'}>{roleLabel(m.role)}</Pill>
                     )}
                   </td>
                   <td className="hide-sm muted" title={fullDate(m.since)}>
@@ -195,7 +188,7 @@ export function Members({
                   )}
                 </td>
                 <td>
-                  <Pill>{i.role}</Pill>
+                  <Pill>{roleLabel(i.role)}</Pill>
                 </td>
                 <td className="hide-sm muted">
                   {i.expired ? (
@@ -272,13 +265,14 @@ function InviteForm({ org }: { org: string }) {
             setInvitee(e.target.value)
           }}
         />
-        <select className="input" aria-label="Role" value={role} onChange={(e) => setRole(e.target.value as Role)}>
-          {ROLES.map((r) => (
-            <option key={r.value} value={r.value} title={r.body}>
-              {r.label}
-            </option>
-          ))}
-        </select>
+        <Select
+          className="select-fit"
+          aria-label="Role"
+          value={role}
+          align="end"
+          options={ROLE_OPTIONS}
+          onValueChange={setRole}
+        />
         <Button type="submit" variant="primary" loading={invite.isPending} disabled={!invitee.trim()}>
           Invite
         </Button>
