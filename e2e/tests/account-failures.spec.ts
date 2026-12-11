@@ -1,7 +1,8 @@
 // What a customer hears when something goes wrong with their account: the billing emails (the subscription ending,
 // Stripe giving up on a payment, the trial ending and over, and a lapsed organization's plane stopping). Staff review
-// each one's copy on /staff/emails, which renders every email with sample data; the tests that send them for real are
-// in app/tests (billing.rs, trial_notices.rs, plane_lapses.rs), until e2e/'s fake Postmark lets these read the sent ones.
+// each one's copy on /staff/emails, which renders every email with sample data. Those sent for real are read from the
+// fake Postmark where e2e drives them (billing-failures.spec.ts, provisioner.spec.ts), and in app/tests (billing.rs,
+// trial_notices.rs, plane_lapses.rs) for the rest.
 import { expect, test } from '@playwright/test'
 import { shot, shotOf } from './shots'
 

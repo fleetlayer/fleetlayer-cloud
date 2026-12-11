@@ -1,5 +1,6 @@
 // A failed payment on the organization page (sc-10760): its banner says by when to pay, and links whoever can pay to
-// the billing page. The subscription's state is seeded (e2e/'s fake Stripe sends no events yet).
+// the billing page. The subscription's state is seeded here; billing-failures.spec.ts drives the same failures
+// through the fake Stripe's events.
 import { expect, test } from '@playwright/test'
 import { paymentFailing } from './seed'
 import { shot } from './shots'

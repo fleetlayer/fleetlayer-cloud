@@ -1,5 +1,5 @@
 // The account page (frontend/src/pages/AccountPage.tsx): a personal access token is shown once, works on the API as
-// its owner, and stops working when it's deleted; the plan-change emails' setting is saved.
+// its owner, and stops working when it's deleted.
 import { type Page, expect, request, test } from '@playwright/test'
 import { emailTo, emailsTo } from './mail'
 import { signedIn } from './session'
