@@ -92,3 +92,6 @@ it may go private again later, so nothing in it may depend on its being public.
   substantially; new files don't need one.
 - Any UI design: load the `hallmark` skill and the frontend design skills before writing markup or CSS. The waitlist
   pages follow fleetlayer.ai's look (system theme, light and dark, the cobalt accent).
+- No browser `<select>` (Nathan, 8 Dec 2026, for every product): use `Select` from `frontend/src/components/Select.tsx`,
+  which is as tall as the inputs beside it and draws its own chevron and list. oxlint fails a bare `<select>`. In e2e
+  tests, pick an option with `pick()` from `e2e/tests/select.ts`: Playwright's `selectOption` can't reach the list.

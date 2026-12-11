@@ -24,6 +24,24 @@
   "overrides": [
     {
       "files": [
+        "src/**/*.{tsx,jsx}"
+      ],
+      "rules": {
+        "react/forbid-elements": [
+          "error",
+          {
+            "forbid": [
+              {
+                "element": "select",
+                "message": "use Select from src/components/Select.tsx: the browser's select is shorter than the inputs beside it and draws its own arrow"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": [
         "src/__tests__/**"
       ],
       "rules": {
