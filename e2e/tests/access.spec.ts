@@ -34,9 +34,15 @@ test('another organization’s pages are not found, so they don’t say it exist
     await expect(vera.getByText('It doesn’t exist, or your account isn’t a member of its organization.')).toBeVisible()
   }
   await shot(vera, 'org-not-found')
-  // An organization that doesn't exist reads the same
+  // An organization that doesn't exist reads the same, word for word, and the API answers both alike
+  const seen = await vera.locator('main').innerText()
   await vera.goto('/no-such-org-here')
   await expect(vera.getByRole('heading', { name: 'Not found' })).toBeVisible()
+  expect((await vera.locator('main').innerText()).replace('no-such-org-here', 'owner')).toBe(seen)
+  for (const slug of ['owner', 'no-such-org-here']) {
+    const res = await vera.request.get(`/api/ui/orgs/${slug}`, { headers: { accept: 'application/json' } })
+    expect(res.status(), slug).toBe(404)
+  }
   // The way back leads to her own organization, the one she has
   await vera.getByRole('link', { name: 'Your organizations' }).click()
   await expect(vera).toHaveURL(/\/vera$/)
