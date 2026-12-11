@@ -113,6 +113,9 @@ test('when Stripe gives up on a payment there is no plan, and when the subscript
   await expect(panel()).toContainText('A payment wasn’t made in time, so the plan has stopped.')
   await expect(panel().getByRole('link', { name: 'Invoices' })).toBeVisible()
   await expect(subscribeButton()).toHaveCount(0)
+  // Its two storage packs stay on the unpaid subscription, so they come back with the plan
+  await expect(page.getByText('(none until the open invoice is paid, when its 2 storage packs come back)')).toBeVisible()
+  await expect(page.getByText('Storage packs can be added once the organization subscribes.')).toHaveCount(0)
   await shot(page, 'billing-unpaid')
 
   await end(ids.subscription)
