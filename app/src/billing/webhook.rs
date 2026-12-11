@@ -1,8 +1,8 @@
 //! Stripe's webhook (`POST /webhooks/stripe`), ported from today's server. Every event is safe to receive twice.
 //!
 //! - `customer.subscription.created` and `.updated`: the plan (from its price's lookup key, so a change made in the
-//!   portal shows), its quantity (`seats`, while on the plan's current price), its discount (the beta's coupon, read
-//!   from Stripe when the event names it only by ID), status, renewal date and whether it renews. Past due or unpaid shows a billing problem; paid up
+//!   portal shows), its quantity (`seats`, while on the plan's current price), its discount (read from Stripe, as
+//!   the event names it only by ID), status, renewal date and whether it renews. Past due or unpaid shows a billing problem; paid up
 //!   clears it. Only these events set a subscription's state.
 //! - `checkout.session.completed`: records the subscription, its customer and the plan chosen, and nothing else: its
 //!   status comes from the subscription's own events, which Stripe may send before or after it.
@@ -46,6 +46,16 @@ pub async fn handle(
         && event["livemode"].as_bool() != Some(live)
     {
         return Err(laravel::abort_with(400, "the event's livemode doesn't match the Stripe key"));
+    }
+    // The shapes read here are the pinned version's: an endpoint made in another one is refused, and Stripe retries
+    // the event while staff (told by the error) make the endpoint again (`stripe:setup` checks it)
+    if event["api_version"].as_str() != Some(super::stripe::API_VERSION) {
+        tracing::error!(
+            version = event["api_version"].as_str(),
+            pinned = super::stripe::API_VERSION,
+            "a Stripe event in another API version: make the webhook endpoint again in the pinned one"
+        );
+        return Err(laravel::abort_with(400, "the event isn't in the API version billing reads"));
     }
     let object = &event["data"]["object"];
     let text = |v: &Value| v.as_str().map(str::to_string);
@@ -152,29 +162,25 @@ struct State {
     discount: Option<(f64, Option<i64>)>,
 }
 
-/// A subscription's discount: percent off and its end. Stripe gives it as `discount` (older API versions) or as
-/// expanded `discounts`; a coupon named only by ID is known when it's the beta's.
+/// A subscription's discount: percent off and its end, from its expanded `discounts` (each one's coupon under
+/// `source.coupon`). A coupon named only by ID is known when it's the beta's.
 fn discount_of(object: &Value) -> Option<(f64, Option<i64>)> {
-    let d = if object["discount"].is_object() {
-        &object["discount"]
-    } else {
-        object["discounts"].as_array()?.iter().find(|d| d.is_object())?
-    };
-    let coupon = if d["coupon"].is_null() { &d["source"]["coupon"] } else { &d["coupon"] };
+    let d = object["discounts"].as_array()?.iter().find(|d| d.is_object())?;
+    let coupon = &d["source"]["coupon"];
     let beta = super::BETA_COUPON;
     let percent =
         coupon["percent_off"].as_f64().or_else(|| (coupon.as_str() == Some(beta.id)).then_some(beta.percent_off))?;
     Some((percent, d["end"].as_i64()))
 }
 
-/// The subscription with its discounts expanded, when the event names them only by ID (newer API versions) and
-/// there's a key to ask Stripe with. Only `discounts` is taken from Stripe's answer: the rest is the event's.
+/// The subscription with its discounts and their coupons expanded, as an event names them only by ID, when there's a
+/// key to ask Stripe with. Only `discounts` is taken from Stripe's answer: the rest is the event's.
 async fn with_discounts(stripe: &Stripe, object: &Value) -> laravel::Result<Option<Value>> {
     let ids = object["discounts"].as_array().is_some_and(|d| !d.is_empty() && d.iter().all(Value::is_string));
     let key = stripe.secret_key.as_deref().filter(|k| !k.is_empty());
     let (true, Some(key), Some(id)) = (ids, key, object["id"].as_str()) else { return Ok(None) };
-    let fetched =
-        super::stripe::get(key, &format!("subscriptions/{id}"), &[("expand[]", "discounts".to_string())]).await?;
+    let expand = [("expand[]", "discounts.source.coupon".to_string())];
+    let fetched = super::stripe::get(key, &format!("subscriptions/{id}"), &expand).await?;
     let mut object = object.clone();
     object["discounts"] = fetched["discounts"].clone();
     Ok(Some(object))
@@ -203,7 +209,8 @@ impl State {
             status: object["status"].as_str().map(str::to_string),
             cancel_at_period_end: object["cancel_at_period_end"].as_bool().unwrap_or(false)
                 || object["cancel_at"].is_i64(),
-            period_end: object["current_period_end"].as_i64().or_else(|| item["current_period_end"].as_i64()),
+            // Each item has its own billing period: the plan's is the subscription's renewal
+            period_end: item["current_period_end"].as_i64(),
             customer: object["customer"].as_str().map(str::to_string),
         })
     }
