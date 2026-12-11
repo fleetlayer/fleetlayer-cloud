@@ -252,6 +252,7 @@ export async function finishCheckout(id, outcome) {
   if (outcome === 'cancel') return { redirect: s.cancel_url }
   if (outcome === 'decline') return { status: 200, html: checkoutPage(s, 'Your card was declined.') }
   s.done = true
+  s.status = 'complete'
   if (s.mode === 'setup') {
     card(s.customer, '1881')
     return { redirect: s.success_url }
@@ -355,6 +356,30 @@ export async function payOpenInvoice(customer) {
 
 /** A hosted invoice page's invoice (`/stripe/invoices/<n>`). */
 export const invoiceAt = (n) => invoices[n - 1]
+
+/** Stripe's hosted invoice page (`GET /stripe/invoices/<n>`): its number, amount and state, and a Pay button while
+ * it's open. */
+export function invoicePage(n, message = '') {
+  const inv = invoiceAt(n)
+  if (!inv) return { status: 404, html: '<p>No such invoice.</p>' }
+  const amount = `$${(inv.total / 100).toFixed(2)}`
+  const pay =
+    inv.status === 'open'
+      ? `<form method="post" action="/stripe/invoices/${n}"><button type="submit">Pay ${amount} with card 4242</button></form>`
+      : `<p>Invoice ${inv.status}.</p>`
+  return {
+    status: 200,
+    html: `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Fake Stripe invoice</title></head>
+<body><h1>Invoice ${inv.number}</h1><p>${amount}</p>${message ? `<p role="alert">${message}</p>` : ''}${pay}</body></html>`,
+  }
+}
+
+/** `POST /stripe/invoices/<n>`: the person pays it on that page; the page again, saying how it went. */
+export async function payInvoicePage(n) {
+  const inv = invoiceAt(n)
+  if (!inv || inv.status !== 'open') return invoicePage(n)
+  return invoicePage(n, (await payInvoice(inv)) ? '' : 'Your card was declined.')
+}
 
 export { payInvoice }
 

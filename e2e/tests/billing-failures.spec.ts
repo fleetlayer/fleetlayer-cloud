@@ -109,12 +109,16 @@ test('when Stripe gives up on a payment there is no plan, and when the subscript
   await emailTo(owner, "We couldn't take payment for petra on Fleetlayer")
   await billing()
   await expect(panel().getByText('No plan', { exact: true })).toBeVisible()
-  await expect(panel()).toContainText(/failed\. Update the card in Manage billing\./)
+  // The subscription is still live in Stripe: paying its open invoice brings the plan back, and a second isn't offered
+  await expect(panel()).toContainText('A payment wasn’t made in time, so the plan has stopped.')
+  await expect(panel().getByRole('link', { name: 'Invoices' })).toBeVisible()
+  await expect(subscribeButton()).toHaveCount(0)
   await shot(page, 'billing-unpaid')
 
   await end(ids.subscription)
   await emailTo(owner, "petra's Fleetlayer subscription has ended")
   await billing()
   await expect(panel().getByText('No plan', { exact: true })).toBeVisible()
+  await expect(panel()).toContainText('The subscription has ended. Subscribe to keep going.')
   await expect(subscribeButton()).toBeEnabled()
 })

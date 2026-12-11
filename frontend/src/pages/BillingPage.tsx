@@ -2,6 +2,7 @@
 // (sc-9503); no credits, credit packs, usage tab or rates.
 import { useState } from 'react'
 import { Link, useParams } from '@tanstack/react-router'
+import { Lapsed } from '../components/Lapsed'
 import {
   useAddPaymentMethod,
   useBillingPortal,
@@ -117,15 +118,8 @@ function StandingPanel({ org, canPay }: { org: Org; canPay: boolean }) {
           </div>
         </>
       )}
-      {b.standing === 'lapsed' && (
-        <>
-          <div className="balance-big">No plan</div>
-          <p className="notice" data-tone="changed">
-            The trial is over. Subscribe to keep going.
-          </p>
-        </>
-      )}
-      {!subscribed && b.billing_problem && (
+      {b.standing === 'lapsed' && <Lapsed org={org.slug} billing={b} canPay={canPay} />}
+      {!subscribed && b.lapsed !== 'unpaid' && b.billing_problem && (
         <p className="notice" data-tone="removed">
           {b.billing_problem}
         </p>

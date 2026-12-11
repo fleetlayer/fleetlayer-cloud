@@ -25,7 +25,11 @@ interface Invoice {
 
 /** A Checkout session as the fake Stripe holds it. */
 interface Checkout {
+  id: string
+  customer: string
   mode: string
+  /** open, complete or expired */
+  status: string
   metadata?: Record<string, string>
   discounts: { coupon: string }[]
 }
@@ -35,6 +39,9 @@ interface State {
   checkouts: Checkout[]
   subscriptions: Subscription[]
   invoices: Invoice[]
+  /** Subscriptions ended at once (DELETE), with what the app asked for. */
+  cancellations: { subscription: string; prorate: string | null; invoice_now: string | null; comment: string | null }[]
+  refunds: { payment_intent: string }[]
 }
 
 /** Everything the fake Stripe holds now. */
@@ -47,6 +54,11 @@ export async function stripe(): Promise<State> {
 /** The subscriptions of the organization with the database ID `orgId`, as their metadata names it. */
 export async function subscriptionsOf(orgId: number): Promise<Subscription[]> {
   return (await stripe()).subscriptions.filter((s) => s.metadata.organization_id === String(orgId))
+}
+
+/** The Checkout sessions of a Stripe customer. */
+export async function checkoutsFor(customer: string): Promise<Checkout[]> {
+  return (await stripe()).checkouts.filter((c) => c.customer === customer)
 }
 
 /** The Checkout sessions the app made for the organization with the database ID `orgId`. */

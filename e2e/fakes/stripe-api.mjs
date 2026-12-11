@@ -197,7 +197,12 @@ export async function route(method, [a, b, c, d], f) {
       if (sub.status === 'canceled') return error(400, `This subscription has already been canceled: '${b}'`)
       sub.status = 'canceled'
       sub.cancellation_details = { comment: f.cancellation_details?.comment ?? null, reason: 'cancellation_requested' }
-      cancellations.push({ subscription: b, prorate: f.prorate ?? null, invoice_now: f.invoice_now ?? null })
+      cancellations.push({
+        subscription: b,
+        prorate: f.prorate ?? null,
+        invoice_now: f.invoice_now ?? null,
+        comment: sub.cancellation_details.comment,
+      })
       await send('customer.subscription.deleted', view(sub))
       return ok(view(sub))
     }

@@ -251,6 +251,13 @@ pub async fn summary(org: &Organization) -> laravel::Result<Value> {
     Ok(json!({
         "plan": plan.map(|p| json!({ "id": p.id, "name": p.name })),
         "standing": standing.as_str(),
+        // Why a lapsed organization has no plan: its trial ended (`trial`), its subscription ended (`ended`), or a
+        // payment wasn't made in time and the subscription, still live in Stripe, waits for it (`unpaid`)
+        "lapsed": (standing == Standing::Lapsed).then(|| match (&org.stripe_subscription_id, org.subscription_status.as_deref()) {
+            (Some(_), status) if live_status(status) => "unpaid",
+            (Some(_), _) => "ended",
+            (None, _) => "trial",
+        }),
         "people": people,
         // The quantity Stripe bills, once the subscription's events report it, and its discount while it lasts
         "seats": org.seats,

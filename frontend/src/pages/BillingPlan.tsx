@@ -51,7 +51,7 @@ export function PlanOffer({ org, plans, canPay }: { org: Org; plans: PlansData; 
             )}
           </div>
           <div className="plan-action">
-            {!subscribed && (
+            {!subscribed && b.lapsed !== 'unpaid' && (
               <Button
                 variant="primary"
                 size="sm"
@@ -72,7 +72,7 @@ export function PlanOffer({ org, plans, canPay }: { org: Org; plans: PlansData; 
           the rest of the month, and someone removed is credited there.
         </p>
       )}
-      {price !== null && plans.beta && !subscribed && (
+      {price !== null && plans.beta && !subscribed && b.lapsed !== 'unpaid' && (
         <p className="muted hint">
           In the beta: {plans.beta.percent_off}% off for the first {plans.beta.months} months, so{' '}
           {money((price * (100 - plans.beta.percent_off)) / 100)} per person a month.
