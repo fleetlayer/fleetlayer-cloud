@@ -90,20 +90,22 @@ export function PlaneCard({
         </p>
       )}
       {plane.state === 'ready' && plane.setup?.plane_id && (
-        <PlaneLink address={plane.address} id={plane.setup.plane_id} />
+        <PlaneLink url={planeUrl(plane)} id={plane.setup.plane_id} />
       )}
     </section>
   )
 }
 
-/** The running plane's address and ID as a QR code, for a phone to scan: `https://<address>/#plane=<id>`. Only those
- * two, never a setup code: anyone who sees the card may see them. */
-function planeLink(address: string, id: string): string {
-  return `https://${address}/#plane=${encodeURIComponent(id)}`
+/** The plane's own https address, as its cell publishes it (sc-10918); only a cluster without TLS publishes none, and
+ * then its host stands in. */
+function planeUrl(plane: Plane): string {
+  return (plane.api_url ?? `https://${plane.address}`).replace(/\/+$/, '')
 }
 
-function PlaneLink({ address, id }: { address: string; id: string }) {
-  const link = planeLink(address, id)
+/** The running plane's address and ID as a QR code, for a phone to scan: `<api_url>/#plane=<id>`. Only those two,
+ * never a setup code: anyone who sees the card may see them. */
+function PlaneLink({ url, id }: { url: string; id: string }) {
+  const link = `${url}/#plane=${encodeURIComponent(id)}`
   return (
     <div className="plane-setup plane-qr">
       <h3>On your phone</h3>
@@ -163,8 +165,7 @@ function Lapse({ lapse, org }: { lapse: NonNullable<Plane['lapse']>; org?: strin
 }
 
 /** The command line's way to set a plane up: it asks for the setup code and writes the recovery kit. */
-const rootInit = (address: string) =>
-  `fleetlayer plane root init --url https://${address} --kit-out fleetlayer-recovery-kit.txt`
+const rootInit = (url: string) => `fleetlayer plane root init --url ${url} --kit-out fleetlayer-recovery-kit.txt`
 
 function SetUp({ plane, org, isAdmin }: { plane: Plane; org?: string; isAdmin: boolean }) {
   const mutation = useSetupCode(org ?? '', plane.id)
@@ -197,7 +198,7 @@ function SetUp({ plane, org, isAdmin }: { plane: Plane; org?: string; isAdmin: b
         enters the code first sets the plane up, so keep it to yourself.
       </p>
       <p className="plane-hooks">
-        <span className="mono">{rootInit(plane.address)}</span> <CopyButton text={rootInit(plane.address)} />
+        <span className="mono">{rootInit(planeUrl(plane))}</span> <CopyButton text={rootInit(planeUrl(plane))} />
       </p>
       {code ? (
         <>

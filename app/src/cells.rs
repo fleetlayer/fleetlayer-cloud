@@ -45,8 +45,12 @@ use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
 
 use crate::config::Cells;
+
+mod cell;
 use crate::heartbeat;
 use crate::notify::{self, Kind, To};
+pub use cell::{Cell, SetupCode, Suspension};
+use cell::{GOING, is_setup_code};
 
 /// The signature's header.
 pub const SIGNATURE_HEADER: &str = "Fleetlayer-Signature";
@@ -56,16 +60,6 @@ pub const REQUESTED_LIMIT_MINUTES: i64 = 10;
 
 /// How long a cell may take to start before the heartbeat fails.
 pub const CREATING_LIMIT_MINUTES: i64 = 30;
-
-/// The states a plane's row can take from the provisioner's answer.
-const STATES: &[&str] = &["creating", "ready", "failed", "suspended"];
-
-/// The states of a cell that's going: deleted, or past that, being purged (hosted cells' sc-10772). Neither is a
-/// plane row's state: under a live plane, each is a problem for the heartbeat.
-const GOING: &[&str] = &["deleted", "purging"];
-
-/// The longest cell address the app records.
-const MAX_ADDRESS: usize = 255;
 
 /// The most of one problem, and of all of them, that goes to the heartbeat (in its URL).
 const MAX_PROBLEM: usize = 200;
@@ -78,117 +72,6 @@ pub struct Provisioner {
     host: String,
     key_id: String,
     key: SigningKey,
-}
-
-/// A cell, as the provisioner reports it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Cell {
-    pub state: String,
-    pub address: Option<String>,
-    /// The plane's ID, once its owner's app has set it up.
-    pub plane_id: Option<String>,
-    /// The cell runs and waits for its owner's app.
-    pub waiting_for_owner: bool,
-    /// The owner has made the plane's root.
-    pub has_root: bool,
-    /// Where services send the plane's webhooks, publicly (`https://…`).
-    pub hooks_url: Option<String>,
-    /// The cell's view-only dashboard, publicly (`https://…`).
-    pub dashboard_url: Option<String>,
-}
-
-/// A cell's suspensions, as the provisioner answered a suspend or resume.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Suspension {
-    /// Why it's suspended, sorted; empty when it runs.
-    pub reasons: Vec<String>,
-    /// When the provisioner may delete its data (RFC 3339), while it's suspended.
-    pub purge_at: Option<String>,
-}
-
-/// What the provisioner said to a request for a new setup code.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum SetupCode {
-    /// The new code, which the cell takes within about a minute.
-    New(String),
-    /// The plane is set up: a new code would make nothing (409).
-    SetUp,
-    /// The provisioner doesn't know the cell (404).
-    Unknown,
-}
-
-/// A public address as the provisioner reports them: `https://`, a lowercase host (and port), and an optional path of
-/// plain characters, at most [`MAX_ADDRESS`] long. Nothing that could be markup or another scheme.
-fn is_public_url(s: &str) -> bool {
-    let Some(rest) = s.strip_prefix("https://") else { return false };
-    let (host, path) = rest.split_once('/').map_or((rest, ""), |(h, p)| (h, p));
-    s.len() <= MAX_ADDRESS
-        && !host.is_empty()
-        && !host.starts_with(['.', '-', ':'])
-        && host.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"-.:".contains(&b))
-        && path.bytes().all(|b| b.is_ascii_alphanumeric() || b"-._~/".contains(&b))
-}
-
-/// A plane ID as the plane makes them: `fk_` (a plane its owner's app set up, which every hosted one is: the kit mode
-/// is bound into the ID, fleetlayer sc-10929) or `fp_` (set up by hand), then 26 base32 letters.
-fn is_plane_id(s: &str) -> bool {
-    s.len() == 29
-        && (s.starts_with("fk_") || s.starts_with("fp_"))
-        && s[3..].bytes().all(|b| b.is_ascii_lowercase() || (b'2'..=b'7').contains(&b))
-}
-
-/// A setup code as the provisioner makes them: `frs_h_` (hosted, sc-10901) or, before that, `frs_`, then 32 base32
-/// letters (20 bytes).
-fn is_setup_code(s: &str) -> bool {
-    let rest = s.strip_prefix("frs_h_").or_else(|| s.strip_prefix("frs_")).unwrap_or_default();
-    rest.len() == 32 && rest.bytes().all(|b| b.is_ascii_lowercase() || (b'2'..=b'7').contains(&b))
-}
-
-impl Cell {
-    /// The cell in the provisioner's answer about cell `name`, checked: the right name, a known state, and an address
-    /// that's a bounded host and port.
-    fn of(name: &str, body: &Value) -> laravel::Result<Self> {
-        if body["name"].as_str() != Some(name) {
-            return Err(laravel::Error::msg(format!("the provisioner answered about another cell than {name}")));
-        }
-        let state = body["state"].as_str().unwrap_or_default();
-        if !GOING.contains(&state) && !STATES.contains(&state) {
-            return Err(laravel::Error::msg(format!("the provisioner gave cell {name} an unknown state")));
-        }
-        let address = body["address"].as_str();
-        let valid = |a: &str| {
-            !a.is_empty()
-                && a.len() <= MAX_ADDRESS
-                && a.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"-.:".contains(&b))
-        };
-        if address.is_some_and(|a| !valid(a)) {
-            return Err(laravel::Error::msg(format!("the provisioner gave cell {name} an address that isn't one")));
-        }
-        let plane_id = match &body["plane_id"] {
-            Value::Null => None,
-            Value::String(id) if is_plane_id(id) => Some(id.clone()),
-            _ => {
-                return Err(laravel::Error::msg(format!("the provisioner gave cell {name} a plane ID that isn't one")));
-            }
-        };
-        let url = |field: &str| match &body[field] {
-            Value::Null => Ok(None),
-            Value::String(u) if is_public_url(u) => Ok(Some(u.clone())),
-            _ => Err(laravel::Error::msg(format!(
-                "the provisioner gave cell {name} a {field} that isn't an https address"
-            ))),
-        };
-        let (hooks_url, dashboard_url) = (url("hooks_url")?, url("dashboard_url")?);
-        Ok(Self {
-            state: state.to_string(),
-            address: address.map(str::to_string),
-            plane_id,
-            waiting_for_owner: body["waiting_for"].as_str() == Some("owner"),
-            has_root: body["plane_root"].as_bool() == Some(true),
-            hooks_url,
-            dashboard_url,
-        })
-    }
 }
 
 impl Provisioner {
@@ -376,7 +259,7 @@ pub fn summary(problems: &[String]) -> String {
 pub async fn sync(provisioner: &Provisioner) -> laravel::Result<Vec<String>> {
     let rows = db::query!(
         "SELECT id, pid::text AS pid, organization_id, name, region, state, address, plane_id, waiting_for_owner, \
-           has_root, hooks_url, dashboard_url, problem, \
+           has_root, api_url, hooks_url, dashboard_url, problem, \
            extract(epoch FROM now() - updated_at)::bigint / 60 AS minutes \
          FROM planes WHERE deleted_at IS NULL ORDER BY id"
     )
@@ -389,7 +272,8 @@ pub async fn sync(provisioner: &Provisioner) -> laravel::Result<Vec<String>> {
         let (state, address): (String, Option<String>) = (row.try_get("state")?, row.try_get("address")?);
         let setup: (Option<String>, bool, bool) =
             (row.try_get("plane_id")?, row.try_get("waiting_for_owner")?, row.try_get("has_root")?);
-        let urls: (Option<String>, Option<String>) = (row.try_get("hooks_url")?, row.try_get("dashboard_url")?);
+        let urls: (Option<String>, Option<String>, Option<String>) =
+            (row.try_get("api_url")?, row.try_get("hooks_url")?, row.try_get("dashboard_url")?);
         let minutes: i64 = row.try_get::<Option<i64>>("minutes")?.unwrap_or(0);
         let recorded: Option<String> = row.try_get("problem")?;
         let cell = if state == "requested" {
@@ -450,11 +334,14 @@ pub async fn sync(provisioner: &Provisioner) -> laravel::Result<Vec<String>> {
                 .await?;
             }
         }
-        if (&cell.hooks_url, &cell.dashboard_url) != (&urls.0, &urls.1) {
-            let (hooks, dashboard) = (cell.hooks_url.as_deref(), cell.dashboard_url.as_deref());
-            db::query!("UPDATE planes SET hooks_url = {hooks}, dashboard_url = {dashboard} WHERE id = {id}")
-                .update()
-                .await?;
+        if (&cell.api_url, &cell.hooks_url, &cell.dashboard_url) != (&urls.0, &urls.1, &urls.2) {
+            let (api, hooks, dashboard) =
+                (cell.api_url.as_deref(), cell.hooks_url.as_deref(), cell.dashboard_url.as_deref());
+            db::query!(
+                "UPDATE planes SET api_url = {api}, hooks_url = {hooks}, dashboard_url = {dashboard} WHERE id = {id}"
+            )
+            .update()
+            .await?;
         }
         if cell.state != state || cell.address != address {
             let (new_state, new_address) = (cell.state.as_str(), cell.address.as_deref());
@@ -469,7 +356,7 @@ pub async fn sync(provisioner: &Provisioner) -> laravel::Result<Vec<String>> {
             tracing::info!(plane = %pid, name, from = state, to = new_state, "plane's cell changed");
             if cell.state == "failed" {
                 // Its admins hear once per failure; the heartbeat below alerts the team
-                let kind = Kind::PlaneFailed { address: format!("{name}.{}", crate::planes::DOMAIN) };
+                let kind = Kind::PlaneFailed { address: crate::planes::address(&name, urls.0.as_deref()) };
                 let key = format!("plane_failed:{id}:{}", laravel::now().timestamp().as_second());
                 notify::queue(&kind, To::Admins(row.try_get("organization_id")?), None, &key).await?;
             }

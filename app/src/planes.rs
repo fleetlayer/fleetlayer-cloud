@@ -48,8 +48,19 @@ pub fn routes(route: &mut Router) {
     crate::support_staff::routes(route);
 }
 
-/// The domain planes live under.
+/// The domain plane names are kept under, before their cells run.
 pub const DOMAIN: &str = "fleetlayer.cloud";
+
+/// A plane's address as people see it (sc-10918): the host of the address its cell publishes (`api_url`) once it runs,
+/// and before that the name it's kept under, where it starts (`<name>.fleetlayer.cloud`). Once a cell runs, the zone
+/// comes from the cells' settings alone.
+pub(crate) fn address(name: &str, api_url: Option<&str>) -> String {
+    api_url
+        .and_then(|u| u.strip_prefix("https://"))
+        .and_then(|rest| rest.split('/').next())
+        .filter(|host| !host.is_empty())
+        .map_or_else(|| format!("{name}.{DOMAIN}"), str::to_string)
+}
 
 /// Regions a plane can run in, as `(key, label)`.
 pub const REGIONS: &[(&str, &str)] = &[("eu", "EU (Germany)")];
@@ -155,7 +166,7 @@ pub(crate) async fn planes_json(org_id: i64, pid: Option<&str>, viewer: i64) -> 
     let suspend_days = crate::billing::lapse::SUSPEND_DAYS;
     db::query!(
         "SELECT p.pid::text AS id, p.name, p.region, p.state, p.plane_id, p.waiting_for_owner, p.has_root, \
-           p.hooks_url, p.dashboard_url, c.name AS codes_by, c.id = {viewer} AS codes_yours, \
+           p.api_url, p.hooks_url, p.dashboard_url, c.name AS codes_by, c.id = {viewer} AS codes_yours, \
            to_char(p.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS created_at, \
            p.unpaid_suspended_at IS NOT NULL AS unpaid, p.problem, \
            to_char(p.purge_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS purge_at, \
@@ -172,9 +183,12 @@ pub(crate) async fn planes_json(org_id: i64, pid: Option<&str>, viewer: i64) -> 
     .iter()
     .map(|r| {
         let name: String = r.try_get("name")?;
+        let api_url: Option<String> = r.try_get("api_url")?;
         Ok(json!({
             "id": r.try_get::<String>("id")?,
-            "address": format!("{name}.{DOMAIN}"),
+            "address": address(&name, api_url.as_deref()),
+            // Its own https address, once it runs: what its setup commands and phone link use
+            "api_url": api_url,
             "name": name,
             "region": r.try_get::<String>("region")?,
             "state": r.try_get::<String>("state")?,

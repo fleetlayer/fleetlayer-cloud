@@ -423,15 +423,21 @@ async fn an_admin_gets_a_setup_code_for_a_running_plane_until_its_set_up(app: Ap
     );
     assert_eq!(page.json()["planes"][0]["hooks_url"], serde_json::Value::Null);
     assert_eq!(page.json()["planes"][0]["dashboard_url"], serde_json::Value::Null);
+    // Before its cell publishes an address, it's shown at the name it's kept under (sc-10918)
+    assert_eq!(page.json()["planes"][0]["api_url"], serde_json::Value::Null);
+    assert_eq!(page.json()["planes"][0]["address"], "acme.fleetlayer.cloud");
     db::query!(
-        "UPDATE planes SET hooks_url = 'https://hooks-acme.fleetlayer.cloud', \
-           dashboard_url = 'https://dash-acme.fleetlayer.cloud'"
+        "UPDATE planes SET api_url = 'https://acme.eu.cells.example', \
+           hooks_url = 'https://hooks-acme.fleetlayer.cloud', dashboard_url = 'https://dash-acme.fleetlayer.cloud'"
     )
     .update()
     .await?;
     let page = app.get("/api/ui/orgs/acme/planes").acting_as(&bob).await;
     assert_eq!(page.json()["planes"][0]["hooks_url"], "https://hooks-acme.fleetlayer.cloud");
     assert_eq!(page.json()["planes"][0]["dashboard_url"], "https://dash-acme.fleetlayer.cloud");
+    // Once it does, that's the address, never one built from the name
+    assert_eq!(page.json()["planes"][0]["api_url"], "https://acme.eu.cells.example");
+    assert_eq!(page.json()["planes"][0]["address"], "acme.eu.cells.example");
 
     ask(&bob).await.assert_status(403);
     let answer = ask(&ada).await;

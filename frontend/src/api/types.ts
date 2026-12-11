@@ -262,8 +262,11 @@ export type PlaneState = 'requested' | 'creating' | 'ready' | 'failed' | 'suspen
 export interface Plane {
   id: string
   name: string
-  /** `<name>.fleetlayer.cloud` */
+  /** Its host: the one its cell publishes once it runs (`api_url`'s), and before that the name it's kept under. */
   address: string
+  /** Its own https address once it runs, as its cell publishes it (`https://<name>.<zone>`): what nodes join and the
+   * owner's apps open. Null before then, and on a cluster without TLS. */
+  api_url?: string | null
   region: string
   state: PlaneState
   created_at: string

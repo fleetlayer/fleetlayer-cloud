@@ -29,8 +29,9 @@ async fn lapsed_org() -> laravel::Result<i64> {
         .update()
         .await?;
     db::query!(
-        "INSERT INTO planes (pid, organization_id, name, region, state, sent_at) \
-         VALUES (gen_random_uuid(), {org_id}, 'acme', 'eu', 'ready', now() - interval '20 days')"
+        "INSERT INTO planes (pid, organization_id, name, region, state, sent_at, api_url) \
+         VALUES (gen_random_uuid(), {org_id}, 'acme', 'eu', 'ready', now() - interval '20 days', \
+           'https://acme.eu.cells.example')"
     )
     .insert()
     .await?;
@@ -67,6 +68,10 @@ async fn a_lapsed_plane_is_warned_suspended_and_resumed_on_payment(app: Applicat
     assert_eq!(sent_to(&fake, "suspend"), 0);
     assert!(run(Some(&p), true).await?.is_empty());
     assert_eq!(emails("plane_lapsing").await?, 1, "once");
+    // It names the address the cell publishes, not one built from the name (sc-10918)
+    let data: Option<String> =
+        db::query!("SELECT data::text FROM emails WHERE kind = 'plane_lapsing'").scalar().await?;
+    assert!(data.as_deref().is_some_and(|d| d.contains("\"acme.eu.cells.example\"")), "{data:?}");
     // The card says when it stops
     let ada = User::first_where(User::email.eq("ada@example.com")).await?.expect("Ada");
     let page = app.get("/api/ui/orgs/acme/planes").acting_as(&ada).await;

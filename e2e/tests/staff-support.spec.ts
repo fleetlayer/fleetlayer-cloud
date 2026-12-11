@@ -56,8 +56,9 @@ test.beforeAll(async ({ browser }) => {
 
 test('staff reach a sent plane’s support page from the sign-ups list, with the command to sign an ask', async () => {
   await staff.goto('/staff')
-  await staff.getByRole('row').filter({ hasText: `${plane}.fleetlayer.cloud` }).getByRole('link', { name: 'Support' }).click()
-  await expect(staff.getByRole('heading', { name: `Support for ${plane}.fleetlayer.cloud` })).toBeVisible()
+  // A running plane shows at the address its cell publishes (sc-10918)
+  await staff.getByRole('row').filter({ hasText: `${plane}.example.com` }).getByRole('link', { name: 'Support' }).click()
+  await expect(staff.getByRole('heading', { name: `Support for ${plane}.example.com` })).toBeVisible()
   await expect(staff.getByText(`fleetlayer support ask --cell ${plane} --plane fp_abcdefghijklmnopqrstuvwxyz`)).toBeVisible()
   await expect(staff.getByText('No windows asked for on this plane')).toBeVisible()
 })
