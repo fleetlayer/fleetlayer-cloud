@@ -155,7 +155,9 @@ pub struct Stripe {
     /// without billing (as it does while only the waitlist is open).
     #[env("FLEETLAYER_STRIPE_SECRET_KEY", secret)]
     pub secret_key: Option<String>,
-    /// The webhook's signing secret. Stripe's endpoint is `/webhooks/stripe` on the API host.
+    /// The webhook's signing secret. Stripe's endpoint is `/webhooks/stripe` on the API host, made with the API version
+    /// billing reads (`API_VERSION` in `app/src/billing/stripe.rs`): events in any other are refused, and `stripe:setup`
+    /// checks it.
     #[env("FLEETLAYER_STRIPE_WEBHOOK_SECRET", secret)]
     pub webhook_secret: Option<String>,
     /// Days a subscription whose payment failed (Stripe's `past_due`, while it retries) still counts as paid up, from
