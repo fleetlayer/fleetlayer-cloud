@@ -342,3 +342,19 @@ impl PlaneLapses {
         Ok(())
     }
 }
+
+/// `billing:trial-notices`: run the hourly trial emails job now (`crate::billing::notices`): tell organizations with
+/// no plan that their trial ends soon, or is over. Each email still goes once per organization and trial end. For the
+/// end-to-end tests, and for a run that shouldn't wait for the hour.
+#[derive(clap::Parser)]
+#[command(name = "billing:trial-notices")]
+pub struct TrialNotices;
+
+#[command]
+impl TrialNotices {
+    async fn handle(self, console: &mut Console) -> laravel::Result<()> {
+        crate::billing::notices::scheduled().await?;
+        console.line("Ran the trial notices");
+        Ok(())
+    }
+}

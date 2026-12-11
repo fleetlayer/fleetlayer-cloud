@@ -1,8 +1,9 @@
 // Organizations and invitations (app/src/auth/orgs.rs, invitations.rs, beta.rs; the members table and the invitations
 // banner): staff inviting the owner into the beta from the waitlist, making an organization, inviting someone without
-// an account who signs in by the emailed link and accepts, withdrawing, an expired invitation sent again, the daily
-// limit, declining, staff revoking, changing a role, removing a member; and the refusals: a taken or reserved slug, an
-// invitee that's neither an address nor a login, a member who isn't an admin, the last admin. Sign-ups are closed
+// an account who signs in by the emailed link, accepts and is told, withdrawing, an expired invitation sent again, the
+// daily limit, an invitation withdrawn while its invitee has it open, declining, staff revoking, changing a role,
+// removing a member; and the refusals: a taken or reserved slug, an invitee that's neither an address nor a login, a
+// member who isn't an admin, the last admin. Sign-ups are closed
 // (FLEETLAYER_WAITLIST=true): an organization's invitation lets a new person in only when its sender came in by a
 // staff beta invitation, as the owner does here (sc-10757).
 import { type Page, expect, test } from '@playwright/test'
@@ -138,6 +139,9 @@ test('someone without an account is invited, signs in by the emailed link, and a
   await expect(invitee).toHaveURL(new RegExp(`/${org.slug}$`))
   await expect(invitee.getByRole('heading', { name: org.name, level: 1 })).toBeVisible()
   await expect(banner).toBeHidden()
+  const joined = await emailTo(pat, `You joined ${org.name} on Fleetlayer`)
+  expect(joined.text).toContain(`You're now a member of ${org.name} on Fleetlayer.`)
+  expect(linkTo(joined, `/${org.slug}`)).toBe(`/${org.slug}`)
   // A member sees the members, and can't invite or manage them
   await expect(invitee.getByLabel('Email address or GitHub login')).toBeHidden()
   await expect(invitee.getByRole('button', { name: 'Remove' })).toHaveCount(0)
@@ -179,6 +183,34 @@ test('an invitation is withdrawn, sent again once expired, and refused past the 
   await expect(page.getByText('that person has been invited too often in the last 24 hours')).toBeVisible()
   await shot(page, 'org-invitation-limit')
   expect(await emailsTo(quinn, 'invited you')).toHaveLength(3)
+})
+
+test('an invitation withdrawn while its invitee has it open says so when they answer', async ({ browser }) => {
+  const sol = 'sol@e2e.test'
+  const invitee = await signedIn(browser, sol)
+  const page = await signedIn(browser, owner)
+  await members(page)
+  await invite(page, sol)
+  await emailTo(sol, 'invited you')
+
+  await invitee.goto('/')
+  const banner = invitee.getByRole('region', { name: 'Invitations' })
+  await expect(banner).toContainText(`invited you to join ${org.name} as a member.`)
+  await row(page, sol).getByRole('button', { name: 'Withdraw' }).click()
+  await expect(row(page, sol)).toHaveCount(0)
+
+  await banner.getByRole('button', { name: 'Accept' }).click()
+  await expect(banner).toContainText('That invitation was withdrawn, or it expired.')
+  await expect(banner.getByRole('button', { name: 'Accept' })).toHaveCount(0)
+  await shot(invitee, 'invitation-gone')
+  await expect(invitee).not.toHaveURL(new RegExp(`/${org.slug}$`))
+  // Once it has expired, it isn't offered at all
+  await invite(page, sol)
+  await emailTo(sol, 'invited you', 2)
+  await expireInvitations(sol)
+  await invitee.reload()
+  await expect(invitee.getByRole('heading', { level: 1 })).toBeVisible()
+  await expect(banner).toBeHidden()
 })
 
 test('someone with an account declines', async ({ browser }) => {

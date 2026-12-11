@@ -1,6 +1,9 @@
 // The CLI's sign-in (`fleetlayer login`), end to end: the approval page leads with the server's own label and
-// warning, and shows the name the request chose only as a quoted detail (sc-10759), then approving and denying.
+// warning, and shows the name the request chose only as a quoted detail (sc-10759), then approving (and the email that
+// tells the account's owner), denying, and a code that expired.
 import { expect, test, type APIRequestContext } from '@playwright/test'
+import { emailTo, linkTo } from './mail'
+import { sql } from './seed'
 import { shot } from './shots'
 
 /** A sign-in the way the CLI starts one, naming itself as an attacker might. */
@@ -47,5 +50,38 @@ test.describe('signed in, approving the CLI', () => {
     await expect(page.getByRole('heading', { name: 'Signed in.' })).toBeVisible()
     const token = await page.request.post('/api/v1/device/token', { data: { device_code } })
     expect((await token.json()).status).toBe('approved')
+
+    // The account's owner hears of it, with where to revoke it
+    const email = await emailTo('device@e2e.test', 'The Fleetlayer CLI signed in as you')
+    expect(email.text).toContain('fleetlayer CLI on e2e signed in to your Fleetlayer account at')
+    expect(linkTo(email, '/account')).toBe('/account')
+
+    // The code gives its token once
+    expect(await tokenStatus(page.request, device_code)).toBe('expired')
+  })
+
+  test('a denied sign-in tells the CLI so, and an expired code is no longer offered', async ({ page }) => {
+    const denied = await startSignIn(page.request, 'fleetlayer CLI on e2e')
+    await page.goto(`/device?code=${denied.user_code}`)
+    await page.getByRole('button', { name: 'Deny' }).click()
+    await expect(page.getByRole('heading', { name: 'Denied.' })).toBeVisible()
+    expect(await tokenStatus(page.request, denied.device_code)).toBe('denied')
+
+    const late = await startSignIn(page.request, 'fleetlayer CLI on e2e')
+    expect(await tokenStatus(page.request, late.device_code)).toBe('pending')
+    // Its ten minutes pass, the one step set by hand (the newest code is this one)
+    await sql("UPDATE device_logins SET expires_at = now() - interval '1 minute' WHERE id = (SELECT max(id) FROM device_logins)")
+    await page.goto(`/device?code=${late.user_code}`)
+    await expect(page.getByText('No sign-in is waiting for that code. It may have expired: run fleetlayer login again.')).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Approve' })).toHaveCount(0)
+    expect(await tokenStatus(page.request, late.device_code)).toBe('expired')
   })
 })
+
+/** What the CLI hears when it asks for its token, its three seconds since the last time having passed (set by hand:
+ * asking sooner is answered slow_down). */
+async function tokenStatus(request: APIRequestContext, device_code: string): Promise<string> {
+  await sql("UPDATE device_logins SET last_polled_at = now() - interval '1 minute' WHERE last_polled_at IS NOT NULL")
+  const res = await request.post('/api/v1/device/token', { data: { device_code } })
+  return ((await res.json()) as { status: string }).status
+}
