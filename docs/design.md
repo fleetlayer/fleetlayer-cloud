@@ -188,7 +188,7 @@ Carried over from VisualCI and kept working, though only staff use them while th
   The billing contact is emailed when the subscription ends and once when Stripe gives up on a payment (`unpaid`);
   with one plan there's no plan change to announce, and no email can be turned off; Stripe emails each failed payment itself. While the
   plans can be bought, an organization with no plan hears three days before its trial ends and once it's over
-  (`app/src/billing/notices.rs`, hourly, once per trial end); one made after its person's trial ended hears nothing. Prices show only in the signed-in app
+  (`app/src/billing/notices.rs`, hourly, once per trial end; `billing:trial-notices` runs it at once); one made after its person's trial ended hears nothing. Prices show only in the signed-in app
   (`GET /api/ui/billing/plans` needs a session), never on the waitlist or fleetlayer.ai; `billing::PRICES_DECIDED`
   is set since Nathan decided them (sc-9579). Stripe is optional: without its keys the app runs without billing. Renting a hosted machine will need a card
   whatever the standing.

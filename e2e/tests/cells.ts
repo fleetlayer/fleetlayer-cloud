@@ -53,3 +53,6 @@ export const runLapses = () => app('planes:lapses')
 
 /** Every scheduled job due this minute, as the scheduler would run it: the cells sync and the seats among them. */
 export const runScheduled = () => app('schedule:run')
+
+/** The hourly trial emails job now: "ends in N days" and "is over", each once per organization and trial end. */
+export const runTrialNotices = () => app('billing:trial-notices')

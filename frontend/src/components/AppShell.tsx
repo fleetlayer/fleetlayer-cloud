@@ -13,7 +13,7 @@ import {
   SunIcon,
   UsersIcon,
 } from '@phosphor-icons/react'
-import { useInvitationAnswer, useLogout, useMe } from '../api/hooks'
+import { invitationGone, useInvitationAnswer, useLogout, useMe } from '../api/hooks'
 import { errorMessage } from '../api/client'
 import { useTheme, type ThemePref } from '../lib/theme'
 import { Avatar, Button, ErrorBox, Spinner } from './ui'
@@ -172,7 +172,8 @@ function InvitationsBanner() {
   const answer = useInvitationAnswer()
   const navigate = useNavigate()
   const invitations = me?.invitations ?? []
-  if (!invitations.length) return null
+  const gone = answer.isError && invitationGone(answer.error)
+  if (!invitations.length && !gone) return null
   return (
     <div className="invitations-banner" role="region" aria-label="Invitations">
       {invitations.map((i) => {
@@ -210,7 +211,12 @@ function InvitationsBanner() {
           </div>
         )
       })}
-      {answer.isError && <span className="field-error">{errorMessage(answer.error)}</span>}
+      {gone && (
+        <p className="notice" role="status" data-tone="changed">
+          That invitation was withdrawn, or it expired.
+        </p>
+      )}
+      {answer.isError && !gone && <span className="field-error">{errorMessage(answer.error)}</span>}
     </div>
   )
 }

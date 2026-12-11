@@ -108,15 +108,22 @@ export function useLogout() {
   })
 }
 
-/** Accept or decline an invitation for the signed-in person; either way it leaves their list. */
+/** Accept or decline an invitation for the signed-in person; either way it leaves their list. A 404 means it was
+ * withdrawn or expired while the page was open (`invitationGone`): the list is fetched again, which drops it. */
 export function useInvitationAnswer() {
   const qc = useQueryClient()
   return useMutation({
     mutationFn: (v: { id: string; answer: 'accept' | 'decline' }) =>
       post<{ slug?: string }>(`/api/ui/invitations/${enc(v.id)}/${v.answer}`, {}),
     onSuccess: () => qc.invalidateQueries({ queryKey: keys.me }),
+    onError: (e) => {
+      if (invitationGone(e)) void qc.invalidateQueries({ queryKey: keys.me })
+    },
   })
 }
+
+/** Whether answering an invitation failed because it's no longer open to the person. */
+export const invitationGone = (e: unknown) => e instanceof ApiError && e.status === 404
 
 export function useCreateOrg() {
   const qc = useQueryClient()
