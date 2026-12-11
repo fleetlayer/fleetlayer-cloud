@@ -248,7 +248,8 @@ impl OrgDelete {
 }
 
 /// `stripe:setup`: create or update Fleetlayer's Stripe products, prices (each plan's monthly price) and customer
-/// portal configuration. The app does the same the first time it needs them, so this is for checking a new Stripe
+/// portal configuration, then check the webhook endpoint sends its events in the API version billing reads
+/// (`stripe::API_VERSION`). The app makes the catalog the first time it needs it, so this is for checking a new Stripe
 /// account, or applying a price change before anyone pays.
 #[derive(clap::Parser)]
 #[command(name = "stripe:setup")]
@@ -263,6 +264,29 @@ impl StripeSetup {
             console.line(format!("{plan}: price {price}"));
         }
         console.line(format!("Portal configuration {}", catalog.portal_configuration));
+        // The webhook endpoint is made in Stripe's dashboard: it must send its events in the version billing reads
+        let endpoints = stripe::app_endpoints(&key).await?;
+        let make = format!(
+            "add an endpoint for https://<API host>/webhooks/stripe with API version {}, put its signing secret in \
+             FLEETLAYER_STRIPE_WEBHOOK_SECRET, then delete any other",
+            stripe::API_VERSION
+        );
+        if endpoints.is_empty() {
+            return Err(refuse(format!("No webhook endpoint sends to /webhooks/stripe: {make}")));
+        }
+        for e in &endpoints {
+            let version = e.api_version.as_deref().unwrap_or("the account's default");
+            console.line(format!("Webhook endpoint {} ({}): API version {version}", e.id, e.url));
+        }
+        if let Some(e) = endpoints.iter().find(|e| !e.pinned()) {
+            return Err(refuse(format!(
+                "Webhook endpoint {} sends events in {}, and billing reads {}. Stripe can't change an endpoint's \
+                 version: {make}",
+                e.id,
+                e.api_version.as_deref().unwrap_or("the account's default version"),
+                stripe::API_VERSION
+            )));
+        }
         Ok(())
     }
 }

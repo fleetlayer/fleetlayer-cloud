@@ -40,6 +40,10 @@ async fn post(app: &Application, mut event: serde_json::Value) -> TestResponse {
     if event.get("livemode").is_none() {
         event["livemode"] = json!(false);
     }
+    // In the API version billing reads, unless the test says otherwise
+    if event.get("api_version").is_none() {
+        event["api_version"] = json!(app::billing::stripe::API_VERSION);
+    }
     let body = event.to_string();
     let now = laravel::now().timestamp().as_second();
     app.post("/webhooks/stripe")
@@ -61,6 +65,22 @@ fn signatures_are_checked_with_their_time() {
 #[laravel::test(app = stripe)]
 async fn an_unsigned_event_is_refused(app: Application) {
     app.post("/webhooks/stripe").header("stripe-signature", "t=1,v1=00").body("{}").await.assert_status(401);
+}
+
+/// Billing reads the pinned API version's shapes: an event from an endpoint made in another version (or in the
+/// account's default) changes nothing, and Stripe sends it again once the endpoint is made again.
+#[laravel::test(app = stripe)]
+async fn an_event_in_another_api_version_is_refused(app: Application) -> laravel::Result<()> {
+    let org = org().await?;
+    for version in [json!("2025-02-24.acacia"), json!(null)] {
+        let mut event = subscription("created", org, "sub_1", "active", "cloud", 100);
+        event["api_version"] = version;
+        post(&app, event).await.assert_status(400);
+    }
+    let plan: Option<String> =
+        db::query!("SELECT stripe_subscription_id FROM organizations WHERE id = {org}").scalar().await?.flatten();
+    assert_eq!(plan, None, "nothing applied");
+    Ok(())
 }
 
 type Row = (String, Option<String>, bool, Option<i64>, Option<String>, Option<String>);
@@ -681,7 +701,8 @@ async fn the_webhook_reads_the_storage_packs(app: Application) -> laravel::Resul
         &app,
         json!({ "type": "customer.subscription.updated", "created": 100, "data": { "object": {
         "id": "sub_1", "customer": "cus_1", "status": "active", "metadata": { "organization_id": org.to_string() },
-        "discount": { "coupon": { "id": "fleetlayer_beta", "percent_off": 50.0 }, "end": 1_930_000_000 },
+        "discounts": [ { "object": "discount", "source": { "type": "coupon",
+            "coupon": { "id": "fleetlayer_beta", "percent_off": 50.0 } }, "end": 1_930_000_000 } ],
         "items": { "data": [
             { "quantity": 2, "price": { "lookup_key": "fleetlayer_storage_monthly" } },
             { "quantity": 1, "price": { "lookup_key": "fleetlayer_cloud_monthly" }, "current_period_end": 1_900_000_000 }
@@ -771,16 +792,16 @@ async fn a_subscription_for_a_deleted_organization_is_cancelled_and_refunded(app
             "api.stripe.com/v1/subscriptions/sub_9*",
             client::sequence()
                 .push(json!({ "id": "sub_9", "customer": "cus_1", "status": "active", "items": ours(),
-                    "latest_invoice": { "id": "in_9", "amount_paid": 2000, "payment_intent": "pi_9" } }))
+                    "latest_invoice": { "id": "in_9", "amount_paid": 2000, "payments": { "data": [ { "payment": { "type": "payment_intent", "payment_intent": "pi_9" } } ] } } }))
                 .push(json!({ "id": "sub_9", "status": "canceled" }))
                 .push(json!({ "id": "sub_9", "customer": "cus_1", "status": "canceled", "items": ours(),
-                    "latest_invoice": { "id": "in_9", "amount_paid": 2000, "payment_intent": "pi_9" } })),
+                    "latest_invoice": { "id": "in_9", "amount_paid": 2000, "payments": { "data": [ { "payment": { "type": "payment_intent", "payment_intent": "pi_9" } } ] } } })),
         )
         .with(
             "api.stripe.com/v1/subscriptions/sub_other*",
             json!({ "id": "sub_other", "customer": "cus_2", "status": "active",
                 "items": { "data": [ { "price": { "lookup_key": "another_product_monthly" } } ] },
-                "latest_invoice": { "id": "in_o", "amount_paid": 500, "payment_intent": "pi_o" } }),
+                "latest_invoice": { "id": "in_o", "amount_paid": 500, "payments": { "data": [ { "payment": { "type": "payment_intent", "payment_intent": "pi_o" } } ] } } }),
         )
         .with(
             "api.stripe.com/v1/refunds*",
@@ -807,6 +828,18 @@ async fn a_subscription_for_a_deleted_organization_is_cancelled_and_refunded(app
     };
     assert_eq!(sent("DELETE", "/v1/subscriptions/sub_9"), 1, "cancelled once");
     assert_eq!(sent("POST", "/v1/refunds"), 1, "refunded once");
+    // The invoice's payments, which Stripe returns only when asked, name the intent refunded; every call asks for the
+    // pinned API version
+    stripe.assert_sent(|r| {
+        let url = r.url();
+        r.method().as_str() == "GET"
+            && (url.contains("expand%5B%5D=latest_invoice.payments")
+                || url.contains("expand[]=latest_invoice.payments"))
+    });
+    assert!(
+        stripe.sent().iter().all(|r| r.header("stripe-version") == Some(app::billing::stripe::API_VERSION)),
+        "every call pins the API version"
+    );
     // Another product's subscription, on a shared Stripe account, is left alone
     post(&app, checkout_completed(gone, "sub_other", "cloud", 102)).await.assert_ok();
     assert_eq!(sent("DELETE", "/v1/subscriptions/sub_other"), 0);
@@ -827,9 +860,30 @@ async fn a_subscription_ended_with_its_organization_is_not_refunded(app: Applica
         "api.stripe.com/v1/subscriptions/sub_8*",
         json!({ "id": "sub_8", "customer": "cus_1", "status": "canceled", "items": ours(),
             "cancellation_details": { "comment": app::billing::orphans::DELETED_WITH_ORG },
-            "latest_invoice": { "id": "in_8", "amount_paid": 2000, "payment_intent": "pi_8" } }),
+            "latest_invoice": { "id": "in_8", "amount_paid": 2000, "payments": { "data": [ { "payment": { "type": "payment_intent", "payment_intent": "pi_8" } } ] } } }),
     );
     post(&app, subscription("deleted", gone, "sub_8", "canceled", "cloud", 200)).await.assert_ok();
     assert!(!stripe.sent().iter().any(|r| r.url().contains("/v1/refunds")), "nothing refunded");
+    Ok(())
+}
+
+/// `stripe:setup`'s check: the endpoints that send to the app, and whether each sends the pinned API version. One
+/// made without a version (the account's default) or in another counts as wrong.
+#[laravel::test(app = stripe_and_key)]
+async fn the_apps_webhook_endpoints_and_their_versions(_app: Application) -> laravel::Result<()> {
+    use app::billing::stripe::{API_VERSION, app_endpoints};
+    let stripe = client::fake().with(
+        "api.stripe.com/v1/webhook_endpoints*",
+        json!({ "data": [
+            { "id": "we_1", "url": "https://api.example.test/webhooks/stripe", "api_version": API_VERSION },
+            { "id": "we_2", "url": "https://api.example.test/webhooks/stripe/", "api_version": null },
+            { "id": "we_3", "url": "https://other.example.test/hooks", "api_version": "2025-02-24.acacia" },
+            { "id": "we_4", "url": "https://api.example.test/webhooks/stripe", "api_version": "2025-02-24.acacia" }
+        ] }),
+    );
+    let found = app_endpoints("sk_test_x").await?;
+    let pinned: Vec<(&str, bool)> = found.iter().map(|e| (e.id.as_str(), e.pinned())).collect();
+    assert_eq!(pinned, [("we_1", true), ("we_2", false), ("we_4", false)], "another app's endpoint isn't listed");
+    stripe.assert_sent(|r| r.header("stripe-version") == Some(API_VERSION));
     Ok(())
 }

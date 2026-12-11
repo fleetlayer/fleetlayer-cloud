@@ -86,7 +86,9 @@ pub async fn end_with_org(key: &str, subscription: &str) -> laravel::Result<()> 
 /// When Stripe can't be reached or refuses: the webhook answers an error, and Stripe sends the event again.
 pub async fn cancel(key: &str, subscription: &str) -> laravel::Result<()> {
     let sub =
-        stripe::get(key, &format!("subscriptions/{subscription}"), &[("expand[]", "latest_invoice".into())]).await?;
+        // An invoice's payments come only when asked for
+        stripe::get(key, &format!("subscriptions/{subscription}"), &[("expand[]", "latest_invoice.payments".into())])
+            .await?;
     let customer = sub["customer"].as_str().unwrap_or_default().to_string();
     if !ours(&sub) {
         tracing::warn!(subscription, customer, "a subscription for a missing organization sells no plan: left alone");
@@ -100,10 +102,8 @@ pub async fn cancel(key: &str, subscription: &str) -> laravel::Result<()> {
         stripe::request(key, Method::Delete, &format!("subscriptions/{subscription}"), &[], None).await?;
     }
     let invoice = &sub["latest_invoice"];
-    // The payment's intent: on the invoice in older API versions, under its payments in newer ones
-    let intent = invoice["payment_intent"]
-        .as_str()
-        .or_else(|| invoice["payments"]["data"][0]["payment"]["payment_intent"].as_str());
+    // The payment's intent, under the invoice's payments
+    let intent = invoice["payments"]["data"][0]["payment"]["payment_intent"].as_str();
     let paid = invoice["amount_paid"].as_i64().unwrap_or(0) > 0;
     let refunded = match (intent, paid) {
         (Some(intent), true) => {

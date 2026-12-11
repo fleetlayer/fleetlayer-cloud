@@ -91,7 +91,7 @@ Run in a web pod (`fleetlayer-cloud <command>`), each safe to run again (`app/sr
 - `org:set-plan --org <slug> --plan <staff|none>`: DocSpring's own organizations; the other plans come only from a
   Stripe subscription.
 - `org:delete --org <slug>`: an organization with no subscription or invoices.
-- `stripe:setup`: the Stripe products, each plan's monthly price and the portal, once Stripe is configured.
+- `stripe:setup`: the Stripe products, each plan's monthly price and the portal, once Stripe is configured. It then checks the webhook endpoint for `/webhooks/stripe` sends its events in the API version billing reads (`API_VERSION` in `app/src/billing/stripe.rs`), and says how to make it again when it doesn't: Stripe can't change an endpoint's version.
 
 ## Runbooks
 

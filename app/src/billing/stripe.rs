@@ -17,6 +17,12 @@ const TAX_CODE: &str = "txcd_10103001";
 /// Marks the customer portal configuration this code manages.
 const PORTAL_MARKER: &str = "fleetlayer";
 
+/// The Stripe API version every call asks for, and the one the webhook endpoint must send its events in: the shapes
+/// billing reads are this version's, whatever the account's default. A newer one is taken by hand, at least 7 days
+/// after its release, after checking every field billing reads against Stripe's changelog (the e2e tests' fake Stripe
+/// answers in this version's shapes and refuses a call that asks for another).
+pub const API_VERSION: &str = "2026-11-18.endive";
+
 /// A Stripe API call: GET with a query, POST with a form, or DELETE.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Method {
@@ -44,7 +50,7 @@ pub async fn request(
         Method::Post => client::post(url).form(form),
         Method::Delete => client::delete(url).query(form),
     };
-    let mut pending = pending.basic_auth(key, "").accept_json();
+    let mut pending = pending.basic_auth(key, "").accept_json().header("Stripe-Version", API_VERSION);
     if let Some(k) = idempotency_key {
         pending = pending.header("Idempotency-Key", k);
     }
@@ -308,4 +314,44 @@ pub fn checkout_tax_fields() -> Vec<(&'static str, String)> {
         ("customer_update[address]", "auto".to_string()),
         ("customer_update[name]", "auto".to_string()),
     ]
+}
+
+/// A webhook endpoint that sends to the app (its URL ends in `/webhooks/stripe`): its ID, URL and the API version
+/// its events come in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Endpoint {
+    pub id: String,
+    pub url: String,
+    pub api_version: Option<String>,
+}
+
+impl Endpoint {
+    /// Whether its events come in [`API_VERSION`]. One made without a version sends the account's default, which
+    /// can change under it; Stripe can't change an endpoint's version afterwards, so a wrong one is made again.
+    #[must_use]
+    pub fn pinned(&self) -> bool {
+        self.api_version.as_deref() == Some(API_VERSION)
+    }
+}
+
+/// The account's webhook endpoints that send to the app.
+///
+/// # Errors
+/// When Stripe can't be reached or refuses the request.
+pub async fn app_endpoints(key: &str) -> laravel::Result<Vec<Endpoint>> {
+    let listed = get(key, "webhook_endpoints", &[("limit", "100".into())]).await?;
+    Ok(listed["data"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|e| {
+            let url = e["url"].as_str()?;
+            url.trim_end_matches('/').ends_with("/webhooks/stripe").then(|| Endpoint {
+                id: e["id"].as_str().unwrap_or_default().to_string(),
+                url: url.to_string(),
+                api_version: e["api_version"].as_str().map(str::to_string),
+            })
+        })
+        .collect())
 }
