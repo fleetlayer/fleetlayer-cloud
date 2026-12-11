@@ -6,7 +6,7 @@
 // hosted plane is per person.
 import { type Browser, type Page, expect, test } from '@playwright/test'
 import { cell, cells, runLapses, syncCells } from './cells'
-import { emailTo, emailsTo } from './mail'
+import { emailTo, emailsTo, linkTo } from './mail'
 import { endTrial, sql } from './seed'
 import { signedIn } from './session'
 import { shot } from './shots'
@@ -116,7 +116,7 @@ test('a cell lost while it started is asked for again; one lost after it ran is 
   expect(await creates()).toBe(2)
 })
 
-test('a lapsed organization’s plane is suspended through the provisioner, and resumed in good standing', async () => {
+test('a lapsed organization’s plane is suspended through the provisioner, warned before its data goes, and resumed once it pays', async () => {
   await endTrial('rhea')
   await runLapses()
   await emailTo('rhea@e2e.test', 'hosted plane stops on')
@@ -133,10 +133,26 @@ test('a lapsed organization’s plane is suspended through the provisioner, and 
   await synced(rhea, 'rhea', 'Stopped')
   await expect(card(rhea)).toContainText('It’s stopped because the organization has no paid plan.')
 
-  // In its trial again, as after paying: the lapse job lifts the suspension, and the cell runs
-  await sql("UPDATE organizations SET trial_ends_at = now() + interval '7 days' WHERE slug = 'rhea'")
+  // Its data goes in five days: the admins hear once, and the email leads back to the plan
+  await sql("UPDATE planes SET purge_at = now() + interval '5 days' WHERE name = 'rhea-hq'")
+  await runLapses()
+  await runLapses()
+  const soon = await emailTo('rhea@e2e.test', 'hosted plane will be deleted on')
+  // A suspended cell publishes no address of its own, so the plane goes by the name it's kept under
+  expect(soon.text).toContain('rhea-hq.fleetlayer.cloud')
+  expect(soon.text).toContain("that can't be undone")
+  expect(await emailsTo('rhea@e2e.test', 'hosted plane will be deleted on')).toHaveLength(1)
+
+  // It pays through Checkout from that link: the lapse job lifts the suspension, and the cell runs
+  await rhea.goto(linkTo(soon, '/rhea/billing'))
+  await rhea.locator('.plans').getByRole('button', { name: 'Subscribe' }).click()
+  await rhea.getByRole('button', { name: 'Pay with card 4242' }).click()
+  await expect(rhea).toHaveURL(/\/rhea\/billing\?checkout=success$/)
+  await expect(rhea.locator('.usage-panel').getByText('Fleetlayer Cloud', { exact: true })).toBeVisible()
   await runLapses()
   expect((await cells()).cells['rhea-hq']).toMatchObject({ state: 'ready', reasons: [] })
+  const resumes = (await cells()).requests.filter((r) => r.path === '/v1/cells/rhea-hq/resume')
+  expect(resumes.map((r) => r.body)).toEqual([{ reason: 'unpaid' }])
   await synced(rhea, 'rhea', 'Running')
   await expect(card(rhea).getByRole('alert')).toHaveCount(0)
 })
