@@ -41,6 +41,10 @@ export function PlaneRules({ url }: { url: string }) {
         <a href="https://fleetlayer.ai/docs/access-control/#the-policy-file">how to write rules</a>) and run these on
         the computer that set the plane up. Each asks for its passphrase.
       </p>
+      <p className="muted">
+        They need Fleetlayer 0.4.32 or later. An older one asks for an admin token:{' '}
+        <a href="https://fleetlayer.ai/docs/getting-started/#1-install-it-and-start-it">install it again</a> to update.
+      </p>
       <ol className="plane-steps">
         <li>
           <p>Check the plane’s key log, so you sign against its real fleet key:</p>
