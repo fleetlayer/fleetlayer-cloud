@@ -32,6 +32,8 @@ pub fn routes(route: &mut Router) {
 struct Plane {
     pid: String,
     name: String,
+    /// Its own https address once it runs (`crate::planes::address`).
+    api_url: Option<String>,
     plane_id: Option<String>,
     organization: Value,
 }
@@ -49,7 +51,7 @@ async fn plane(
     }
     let pid = laravel::str::Uuid::parse_str(id).map_err(|_| laravel::abort(404))?.to_string();
     let row = db::query!(
-        "SELECT p.name, p.plane_id, p.sent_at IS NOT NULL AS sent, o.slug, o.name AS org_name \
+        "SELECT p.name, p.api_url, p.plane_id, p.sent_at IS NOT NULL AS sent, o.slug, o.name AS org_name \
          FROM planes p JOIN organizations o ON o.id = p.organization_id \
          WHERE p.pid = {pid}::uuid AND p.deleted_at IS NULL"
     )
@@ -65,7 +67,8 @@ async fn plane(
         .flatten()
         .ok_or_else(|| laravel::abort_with(503, "the cell provisioner isn't configured"))?;
     let organization = json!({ "slug": row.try_get::<String>("slug")?, "name": row.try_get::<String>("org_name")? });
-    Ok((Plane { pid, name: row.try_get("name")?, plane_id: row.try_get("plane_id")?, organization }, provisioner))
+    let (name, api_url) = (row.try_get("name")?, row.try_get("api_url")?);
+    Ok((Plane { pid, name, api_url, plane_id: row.try_get("plane_id")?, organization }, provisioner))
 }
 
 /// The answer as the console gives it: the value, or the plane's refusal with a status staff can act on.
@@ -104,7 +107,7 @@ pub async fn list(
         "plane": {
             "id": plane.pid,
             "name": plane.name,
-            "address": format!("{}.{}", plane.name, crate::planes::DOMAIN),
+            "address": crate::planes::address(&plane.name, plane.api_url.as_deref()),
             "plane_id": plane.plane_id,
             "organization": plane.organization,
         },

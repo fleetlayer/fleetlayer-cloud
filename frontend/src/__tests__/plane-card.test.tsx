@@ -193,4 +193,21 @@ describe('the plane card', () => {
     const stopped = render(<PlaneCard plane={plane('suspended', { plane_id: 'pl_7f3a' })} org="acme" />)
     expect(stopped.container.querySelector('svg title')).toBeNull()
   })
+
+  it('hands out the address the cell publishes, never one built from the name (sc-10918)', () => {
+    const published = { address: 'acme.eu.cells.example', api_url: 'https://acme.eu.cells.example' }
+    const running = { ...plane('ready', { plane_id: 'pl_7f3a', has_root: true }), ...published }
+    const { container } = render(<PlaneCard plane={running} org="acme" isAdmin />)
+    expect(container.querySelector('svg title')?.textContent).toBe(
+      'QR code for https://acme.eu.cells.example/#plane=pl_7f3a',
+    )
+    expect(container.textContent).not.toContain('fleetlayer.cloud')
+    cleanup()
+    const waiting = { ...plane('ready', { waiting_for_owner: true }), ...published }
+    const setup = render(<PlaneCard plane={waiting} org="acme" isAdmin />)
+    expect(setup.container.textContent).toContain(
+      'fleetlayer plane root init --url https://acme.eu.cells.example --kit-out fleetlayer-recovery-kit.txt',
+    )
+    expect(setup.container.textContent).not.toContain('fleetlayer.cloud')
+  })
 })

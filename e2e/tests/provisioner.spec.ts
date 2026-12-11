@@ -53,8 +53,10 @@ test('a plane asked for is sent to the provisioner, starts, waits for its owner,
 
   await cell('rhea-hq', { state: 'waiting' })
   await synced(rhea, 'rhea', 'Waiting for you')
-  await expect(card(rhea)).toContainText('fleetlayer plane root init --url https://rhea-hq.fleetlayer.cloud')
-  await expect(card(rhea)).toContainText('https://hooks-rhea-hq.example.com')
+  // Once it runs, the card shows and hands out the address its cell publishes, not one built from its name (sc-10918)
+  await expect(card(rhea).locator('.plane-host')).toHaveText('rhea-hq.example.com')
+  await expect(card(rhea)).toContainText('fleetlayer plane root init --url https://rhea-hq.example.com --kit-out')
+  await expect(card(rhea)).toContainText('https://rhea-hq.hooks.example.com')
   await rhea.getByRole('button', { name: 'Get a setup code' }).click()
   const code = card(rhea).locator('.setup-code .mono')
   await expect(code).toHaveText(/^frs_h_[a-z2-7]{32}$/)
@@ -66,6 +68,9 @@ test('a plane asked for is sent to the provisioner, starts, waits for its owner,
   await cell('rhea-hq', { state: 'ready' })
   await synced(rhea, 'rhea', 'Running')
   await expect(card(rhea)).toContainText('Plane ID fp_abcdefghijklmnopqrstuvwxyz')
+  await expect(card(rhea).locator('svg title')).toHaveText(
+    'QR code for https://rhea-hq.example.com/#plane=fp_abcdefghijklmnopqrstuvwxyz',
+  )
   await expect(card(rhea).getByRole('link', { name: 'https://rhea-hq.dash.example.com' })).toBeVisible()
   await expect(card(rhea).getByRole('link', { name: 'Pair a browser' })).toHaveAttribute(
     'href',

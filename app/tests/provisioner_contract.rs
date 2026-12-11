@@ -55,6 +55,7 @@ fn cell(body: &Value) -> Cell {
         plane_id: text(&body["plane_id"]),
         waiting_for_owner: body["waiting_for"] == "owner",
         has_root: body["plane_root"] == true,
+        api_url: text(&body["api_url"]),
         hooks_url: text(&body["hooks_url"]),
         dashboard_url: text(&body["dashboard_url"]),
     }

@@ -72,13 +72,14 @@ fn date(t: Timestamp) -> String {
 struct Plane {
     id: i64,
     name: String,
+    api_url: Option<String>,
     suspended_at: Option<Timestamp>,
     purge_at: Option<Timestamp>,
 }
 
 impl Plane {
     fn address(&self) -> String {
-        format!("{}.{}", self.name, crate::planes::DOMAIN)
+        crate::planes::address(&self.name, self.api_url.as_deref())
     }
 }
 
@@ -111,7 +112,7 @@ pub async fn run(provisioner: Option<&Provisioner>, sellable: bool) -> laravel::
 
 async fn planes_of(org_id: i64) -> laravel::Result<Vec<Plane>> {
     db::query!(
-        "SELECT id, name, unpaid_suspended_at, purge_at FROM planes \
+        "SELECT id, name, api_url, unpaid_suspended_at, purge_at FROM planes \
          WHERE organization_id = {org_id} AND deleted_at IS NULL AND sent_at IS NOT NULL ORDER BY id"
     )
     .select()
@@ -121,6 +122,7 @@ async fn planes_of(org_id: i64) -> laravel::Result<Vec<Plane>> {
         Ok(Plane {
             id: r.try_get("id")?,
             name: r.try_get("name")?,
+            api_url: r.try_get("api_url")?,
             suspended_at: r.try_get("unpaid_suspended_at")?,
             purge_at: r.try_get("purge_at")?,
         })

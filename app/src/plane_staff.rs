@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 
 use crate::config::{Onboarding, Support};
 use crate::models::User;
-use crate::planes::{DOMAIN, enabled};
+use crate::planes::enabled;
 
 fn staff_only(user: &User) -> laravel::Result<()> {
     if user.staff { Ok(()) } else { Err(laravel::abort(404)) }
@@ -26,7 +26,7 @@ pub async fn staff_list(
     enabled(&onboarding)?;
     staff_only(&user)?;
     let list = db::query!(
-        "SELECT p.pid::text AS id, p.name, p.state, o.slug AS org_slug, o.name AS org_name, u.name AS created_by, \
+        "SELECT p.pid::text AS id, p.name, p.api_url, p.state, o.slug AS org_slug, o.name AS org_name, u.name AS created_by, \
            to_char(p.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS created_at, \
            to_char(p.deleted_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS deleted_at, \
            p.sent_at IS NOT NULL AS sent \
@@ -38,12 +38,13 @@ pub async fn staff_list(
     .iter()
     .map(|r| {
         let name: String = r.try_get("name")?;
+        let api_url: Option<String> = r.try_get("api_url")?;
         let state: String = r.try_get("state")?;
         let deleted_at: Option<String> = r.try_get("deleted_at")?;
         let sent: bool = r.try_get("sent")?;
         Ok(json!({
             "id": r.try_get::<String>("id")?,
-            "address": format!("{name}.{DOMAIN}"),
+            "address": crate::planes::address(&name, api_url.as_deref()),
             "name": name,
             "releasable": deleted_at.is_none() && releasable(&state, sent),
             "sent": sent,
