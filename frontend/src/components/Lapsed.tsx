@@ -34,3 +34,11 @@ export function Lapsed({ org, billing, canPay }: { org: string; billing: Billing
     </>
   )
 }
+
+/** A lapsed organization has no storage. An unpaid subscription keeps its packs in Stripe, so they come back with the
+ * plan once its invoice is paid; a trial or subscription that ended has none. */
+export function lapsedStorage(lapsed: BillingSummary['lapsed'], packs: number) {
+  if (lapsed !== 'unpaid') return '(none until it subscribes)'
+  if (packs === 0) return '(none until the open invoice is paid)'
+  return `(none until the open invoice is paid, when its ${packs} storage ${packs === 1 ? 'pack comes' : 'packs come'} back)`
+}

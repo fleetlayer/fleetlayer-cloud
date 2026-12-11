@@ -2,7 +2,7 @@
 // (sc-9503); no credits, credit packs, usage tab or rates.
 import { useState } from 'react'
 import { Link, useParams } from '@tanstack/react-router'
-import { Lapsed } from '../components/Lapsed'
+import { Lapsed, lapsedStorage } from '../components/Lapsed'
 import {
   useAddPaymentMethod,
   useBillingPortal,
@@ -211,10 +211,10 @@ export function Storage({ org, plans, canPay }: { org: Org; plans: PlansData | u
       <p>
         <strong className="mono">{st.total_gb} GB</strong>{' '}
         <span className="muted">
-          {st.packs > 0
-            ? `(${st.included_gb} GB for its people and ${st.packs} storage ${st.packs === 1 ? 'pack' : 'packs'})`
-            : org.billing.standing === 'lapsed'
-              ? '(none until it subscribes)'
+          {org.billing.standing === 'lapsed'
+            ? lapsedStorage(org.billing.lapsed, st.packs)
+            : st.packs > 0
+              ? `(${st.included_gb} GB for its people and ${st.packs} storage ${st.packs === 1 ? 'pack' : 'packs'})`
               : org.billing.people === 1
                 ? `(${st.per_person_gb} GB for its one person)`
                 : `(${st.per_person_gb} GB for each of its ${org.billing.people} people)`}
@@ -255,7 +255,7 @@ export function Storage({ org, plans, canPay }: { org: Org; plans: PlansData | u
           </p>
         </>
       )}
-      {canPay && !subscribed && (
+      {canPay && !subscribed && org.billing.lapsed !== 'unpaid' && (
         <p className="muted hint">Storage packs can be added once the organization subscribes.</p>
       )}
       {set.isError && <p className="field-error">{errorMessage(set.error)}</p>}
