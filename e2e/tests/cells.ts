@@ -50,3 +50,6 @@ export const syncCells = () => app('schedule:run')
 
 /** The hourly lapse job now: warn, suspend, warn before the data goes, resume. */
 export const runLapses = () => app('planes:lapses')
+
+/** Every scheduled job due this minute, as the scheduler would run it: the cells sync and the seats among them. */
+export const runScheduled = () => app('schedule:run')

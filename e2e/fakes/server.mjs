@@ -54,7 +54,8 @@ function html(res, status, page) {
 async function stripeRoute(req, res, url) {
   const path = url.pathname.slice('/stripe/'.length)
   if (path.startsWith('v1/')) {
-    const form = stripe.parseForm(req.method === 'GET' ? url.search.slice(1) : await text(req))
+    // A GET's and a DELETE's parameters come in the query (as Stripe's libraries send them), a POST's in its body
+    const form = stripe.parseForm(req.method === 'POST' ? await text(req) : url.search.slice(1))
     const { status, body: answer } = await stripe.api(req.method, path.slice(3), form, req.headers)
     return json(res, status, answer)
   }
@@ -77,7 +78,12 @@ async function stripeRoute(req, res, url) {
     return html(res, 200, `<!doctype html><title>Fake Stripe portal</title><h1>Fake Stripe customer portal</h1>
 <p><a href="${back.replace(/"/g, '&quot;')}">Return to Fleetlayer</a></p>`)
   }
-  if (path.startsWith('invoices/')) return html(res, 200, '<!doctype html><title>Invoice</title><h1>Fake invoice</h1>')
+  const invoice = path.match(/^invoices\/(\d+)$/)
+  if (invoice) {
+    const page = req.method === 'POST' ? await stripe.payInvoicePage(Number(invoice[1])) : stripe.invoicePage(Number(invoice[1]))
+    return html(res, page.status, page.html)
+  }
+  if (path.startsWith('invoices/')) return html(res, 200, '<!doctype html><title>Invoice</title><h1>Fake invoice PDF</h1>')
   return json(res, 404, { error: `the fake Stripe has no ${req.method} ${url.pathname}` })
 }
 

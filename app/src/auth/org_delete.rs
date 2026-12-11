@@ -63,6 +63,14 @@ pub async fn blocked_for(
     let subscribed = row.try_get::<bool>("subscribed")?;
     Ok(if row.try_get::<bool>("personal")? && !with_account {
         Some("it's someone's own organization, which goes with their account".into())
+    } else if subscribed && with_account && row.try_get::<bool>("personal")? {
+        // Their own organization can't be deleted on its page (it goes with the account), so the way out is to let
+        // the subscription end
+        Some(
+            "its subscription is still running. Stop its renewal on its billing page, then delete your account once \
+             the subscription has ended"
+                .into(),
+        )
     } else if subscribed && with_account {
         Some("it has a subscription: delete it on its own page first".into())
     } else if subscribed && row.try_get::<Option<i64>>("owner")? != Some(by) {

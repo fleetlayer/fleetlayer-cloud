@@ -74,6 +74,9 @@ export type BillingSummary = {
   /** The plan it pays for (or Staff); null in the trial or lapsed. */
   plan: { id: string; name: string } | null
   standing: Standing
+  /** Why a lapsed organization has no plan: its trial ended, its subscription ended, or a payment wasn't made in time
+   * (`unpaid`: the subscription is still live in Stripe, and paying its open invoice brings the plan back). */
+  lapsed?: 'trial' | 'ended' | 'unpaid' | null
   /** Everyone in the organization, read-only members too: each counts as a person. */
   people: number
   /** The people the subscription bills for, once Stripe reports it; it follows `people` within a minute or so. */
