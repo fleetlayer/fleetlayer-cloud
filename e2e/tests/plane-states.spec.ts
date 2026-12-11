@@ -31,9 +31,11 @@ async function plane(set: string) {
 
 const card = () => page.getByRole('region', { name: 'Control plane' })
 
-async function open() {
+/** The organization's page, its card showing the plane at `host`: the name it's kept under until its cell publishes
+ * an address of its own (sc-10918). */
+async function open(host = 'pia-plane.fleetlayer.cloud') {
   await page.goto(`/${org}`)
-  await expect(card()).toContainText('pia-plane.fleetlayer.cloud')
+  await expect(card().locator('.plane-host')).toHaveText(host)
 }
 
 test('a plane that failed to start says so, and that the team is on it', async () => {
@@ -96,17 +98,21 @@ test('once it pays and the plane is resumed, the card says it is running', async
 
 test('a plane its owner made the fleet key for, still on the default rules, asks for rules of its own (sc-11257)', async () => {
   const id = `fk_${'a'.repeat(26)}`
-  await plane(`state = 'ready', plane_id = '${id}', waiting_for_owner = false, has_root = true, own_policy = false`)
-  await open()
+  // Its cell publishes its address (sc-10918): the commands use that one
+  await plane(
+    `state = 'ready', plane_id = '${id}', waiting_for_owner = false, has_root = true, own_policy = false, ` +
+      `api_url = 'https://pia-plane.example.com'`,
+  )
+  await open('pia-plane.example.com')
   const rules = card().getByRole('region', { name: 'Your rules' })
   await expect(rules).toContainText('Your plane uses the default rules')
-  await expect(rules).toContainText('key-log check --url https://pia-plane.fleetlayer.cloud --no-witnesses')
-  await expect(rules).toContainText('sign-policy --url https://pia-plane.fleetlayer.cloud --policy policy.yaml')
+  await expect(rules).toContainText('key-log check --url https://pia-plane.example.com --no-witnesses')
+  await expect(rules).toContainText('sign-policy --url https://pia-plane.example.com --policy policy.yaml')
   await expect(rules).toContainText('without witnesses')
   await shot(page, 'plane-default-rules')
   // Once the sync records the owner's signed rules, the card asks nothing more
   await plane('own_policy = true')
-  await open()
+  await open('pia-plane.example.com')
   await expect(card().getByText('Running', { exact: true })).toBeVisible()
   await expect(card().getByRole('region', { name: 'Your rules' })).toHaveCount(0)
 })

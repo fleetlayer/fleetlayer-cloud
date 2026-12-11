@@ -12,11 +12,10 @@ const DEFAULT_RULES =
   'shared tool or reaching another machine, and every time they read your browser’s cookies.'
 
 /** The key log monitor's first check, which `sign-policy` waits for. */
-const keyLogCheck = (address: string) => `fleetlayer plane root key-log check --url https://${address} --no-witnesses`
+const keyLogCheck = (url: string) => `fleetlayer plane root key-log check --url ${url} --no-witnesses`
 
 /** Signing the owner's policy file as the plane's first version. */
-const signPolicy = (address: string) =>
-  `fleetlayer plane root sign-policy --url https://${address} --policy policy.yaml`
+const signPolicy = (url: string) => `fleetlayer plane root sign-policy --url ${url} --policy policy.yaml`
 
 /** Shown while the plane runs, its owner made its fleet key, and it has no rules of its own yet. */
 export function needsRules(plane: Plane): boolean {
@@ -31,7 +30,8 @@ function Command({ text }: { text: string }) {
   )
 }
 
-export function PlaneRules({ address }: { address: string }) {
+/** `url`: the plane's own https address (`planeUrl`). */
+export function PlaneRules({ url }: { url: string }) {
   return (
     <section className="plane-setup" aria-labelledby="plane-rules-title">
       <h3 id="plane-rules-title">Your rules</h3>
@@ -44,7 +44,7 @@ export function PlaneRules({ address }: { address: string }) {
       <ol className="plane-steps">
         <li>
           <p>Check the plane’s key log, so you sign against its real fleet key:</p>
-          <Command text={keyLogCheck(address)} />
+          <Command text={keyLogCheck(url)} />
           <p className="muted">
             It runs without witnesses for now: it checks the log as this plane shows it to you, with no one else
             vouching for it.
@@ -52,7 +52,7 @@ export function PlaneRules({ address }: { address: string }) {
         </li>
         <li>
           <p>Sign your rules:</p>
-          <Command text={signPolicy(address)} />
+          <Command text={signPolicy(url)} />
         </li>
       </ol>
     </section>

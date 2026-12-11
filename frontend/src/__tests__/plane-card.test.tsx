@@ -48,6 +48,12 @@ describe('the plane card', () => {
     expect(text).toContain('without witnesses')
     expect(text).not.toMatch(/witnessed by|cosigned by/i)
     cleanup()
+    // Its cell's published address, when there is one (sc-10918), with the path it may carry
+    const published = { ...plane('ready', made), api_url: 'https://acme.eu.cells.example/p/' }
+    const atUrl = render(<PlaneCard plane={published} />).container.textContent ?? ''
+    expect(atUrl).toContain('key-log check --url https://acme.eu.cells.example/p --no-witnesses')
+    expect(atUrl).toContain('sign-policy --url https://acme.eu.cells.example/p --policy policy.yaml')
+    cleanup()
     const own = render(<PlaneCard plane={plane('ready', { ...made, own_policy: true })} />)
     expect(own.container.textContent).not.toContain('Your rules')
     cleanup()
