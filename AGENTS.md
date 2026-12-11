@@ -50,6 +50,9 @@ it may go private again later, so nothing in it may depend on its being public.
   `e2e` job runs it before the image is built, and sends each `shot()` to VisualCI (project `docspring/fleetlayer-cloud`,
   build `e2e`). No retries: a flaky test fails. A new page worth guarding gets a test and a `shot()`; keep screenshots
   free of the clock and random data (fresh database, fixed addresses), so two runs give the same pixels.
+  `VisualCI: e2e` is a required check on main, so a pull request with new or changed shots doesn't merge until
+  they're approved. Nobody else reviews them: the author looks at each one (`get_pr_changeset`, then `get_snapshot`
+  with `crop: changed`) and approves only the changes they meant, before or right after `gh pr merge --auto`.
 - Files stay short enough to read whole: code up to 500 lines, tests up to 1,000 (`scripts/ci/check-file-length`).
   Split a file that reaches its cap. The files that were already longer are listed in
   `scripts/ci/file-length-exceptions` and may only shrink; never add a line there or raise a number.
