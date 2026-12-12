@@ -21,7 +21,7 @@ path = "src/main.rs"
 
 [dependencies]
 # Pinned exactly: each 0.x minor of Laravel Rust may break, and upgrades are deliberate.
-laravel-rust = { version = "=0.1.4", features = ["database-postgres", "minijinja"] }
+laravel-rust = { version = "=0.2.0", features = ["database-postgres", "minijinja"] }
 # The same axum Laravel Rust runs on, for extractors (auth::Principal)
 axum = "0.8"
 base64 = "0.23"
