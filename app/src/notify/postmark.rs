@@ -38,10 +38,35 @@ impl Postmark {
     }
 }
 
+/// Postmark's `ErrorCode` for a recipient it has marked inactive: a hard bounce, a spam complaint or a manual
+/// suppression. It refuses every email to that address until the mark is lifted, so trying again can't help.
+pub const INACTIVE_RECIPIENT: i64 = 406;
+
+/// Why an email wasn't sent.
+#[derive(Debug)]
+pub enum Refused {
+    /// Postmark has marked the recipient inactive (HTTP 422, `ErrorCode` 406): no retry can deliver it.
+    InactiveRecipient(String),
+    /// Anything else: Postmark unreachable, or refusing for another reason. Worth trying again.
+    Other(laravel::Error),
+}
+
+impl std::fmt::Display for Refused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::InactiveRecipient(message) => {
+                write!(f, "Postmark: inactive recipient (ErrorCode {INACTIVE_RECIPIENT}): {message}")
+            }
+            Self::Other(e) => write!(f, "{e}"),
+        }
+    }
+}
+
 /// Send one email with its text and HTML bodies.
 ///
 /// # Errors
-/// When Postmark can't be reached or refuses the message.
+/// When Postmark can't be reached or refuses the message, saying whether it refused because the recipient is
+/// inactive.
 pub async fn send(
     config: &Postmark,
     token: &str,
@@ -50,7 +75,7 @@ pub async fn send(
     text: &str,
     html: &str,
     reply_to: Option<&str>,
-) -> laravel::Result<()> {
+) -> Result<(), Refused> {
     let body = json!({
         "From": config.from,
         "To": to,
@@ -66,10 +91,17 @@ pub async fn send(
         .accept_json()
         .timeout(std::time::Duration::from_secs(10))
         .json(&body)
-        .await?;
+        .await
+        .map_err(|e| Refused::Other(e.into()))?;
     if !response.successful() {
         let detail: serde_json::Value = response.json().unwrap_or_default();
-        return Err(laravel::Error::msg(format!("Postmark: HTTP {}: {}", response.status(), detail["Message"])));
+        if response.status() == 422 && detail["ErrorCode"].as_i64() == Some(INACTIVE_RECIPIENT) {
+            return Err(Refused::InactiveRecipient(detail["Message"].as_str().unwrap_or_default().to_string()));
+        }
+        let (status, code, message) = (response.status(), &detail["ErrorCode"], &detail["Message"]);
+        return Err(Refused::Other(laravel::Error::msg(format!(
+            "Postmark: HTTP {status}: ErrorCode {code}: {message}"
+        ))));
     }
     Ok(())
 }

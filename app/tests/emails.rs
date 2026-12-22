@@ -147,6 +147,61 @@ async fn a_failed_send_stays_pending_for_the_next_run(_app: Application) -> lara
     Ok(())
 }
 
+/// A recipient Postmark has marked inactive (HTTP 422, ErrorCode 406) is final at once: failed and dismissed, never
+/// retried, and `/status` doesn't count it.
+#[laravel::test(app = postmark)]
+async fn an_inactive_recipient_is_not_retried_or_counted(app: Application) -> laravel::Result<()> {
+    let inactive = "You tried to send to recipient(s) that have been marked as inactive.";
+    let postmark = client::fake().with(
+        "api.postmarkapp.com/*",
+        client::response().status(422).json(json!({ "ErrorCode": 406, "Message": inactive })),
+    );
+    notify::queue(&Kind::RemovedFromOrg, To::Address("gone@example.com".into()), None, "removed:inactive").await?;
+    postmark.assert_sent_count(1);
+    let r = db::query!("SELECT state, attempts, last_error, dismissed_at IS NOT NULL AS dismissed FROM emails")
+        .select_one()
+        .await?
+        .expect("the email");
+    assert_eq!(r.try_get::<String>("state")?, "failed");
+    assert_eq!(r.try_get::<i32>("attempts")?, 1);
+    assert!(r.try_get::<bool>("dismissed")?);
+    let error = r.try_get::<String>("last_error")?;
+    assert!(error.contains("inactive recipient (ErrorCode 406)") && error.contains(inactive), "{error}");
+    // The next run sends nothing more.
+    outbox::DeliverEmails.dispatch().await?;
+    postmark.assert_sent_count(1);
+    assert_eq!(outbox::failed_unresolved_count().await?, 0);
+    app.get("/status").await.assert_json_path("emails_failed", 0);
+    Ok(())
+}
+
+/// Any other refusal from Postmark, a 422 with another ErrorCode included, is retried and fails after five attempts,
+/// counting in `/status`.
+#[laravel::test(app = postmark)]
+async fn another_refusal_still_counts_as_failed(app: Application) -> laravel::Result<()> {
+    let _postmark = client::fake().with(
+        "api.postmarkapp.com/*",
+        client::response().status(422).json(json!({ "ErrorCode": 300, "Message": "Invalid 'To' address" })),
+    );
+    db::query!(
+        "INSERT INTO emails (kind, dedupe_key, recipient, data, attempts) \
+         VALUES ('removed_from_org', 'last-try', 'ada@example.com', '\"RemovedFromOrg\"', 4)"
+    )
+    .insert()
+    .await?;
+    outbox::DeliverEmails.dispatch().await?;
+    let r = db::query!("SELECT state, last_error, dismissed_at IS NULL AS open FROM emails")
+        .select_one()
+        .await?
+        .expect("it");
+    assert_eq!(r.try_get::<String>("state")?, "failed");
+    assert!(r.try_get::<bool>("open")?);
+    assert!(r.try_get::<String>("last_error")?.contains("ErrorCode 300"));
+    assert_eq!(outbox::failed_unresolved_count().await?, 1);
+    app.get("/status").await.assert_json_path("emails_failed", 1);
+    Ok(())
+}
+
 #[laravel::test(app = postmark)]
 async fn claims_are_per_email_and_attempts_end_at_five(_app: Application) -> laravel::Result<()> {
     let postmark = client::fake().with("api.postmarkapp.com/*", json!({ "MessageID": "x" }));

@@ -64,7 +64,8 @@ async fn numbers() -> laravel::Result<Json<Value>> {
         // minutes, so past fifteen minutes Postmark is refusing or delivery has stopped.
         "emails_pending": get("emails_pending")?,
         "oldest_pending_email_seconds": get("oldest_pending_email_seconds")?,
-        // Emails that failed five times, for staff to retry or dismiss: always 0.
+        // Emails that failed five times, for staff to retry or dismiss: always 0. A recipient Postmark has marked
+        // inactive doesn't count: that email is dismissed as it fails, as no retry can deliver it.
         "emails_failed": get("emails_failed")?,
         "waitlist": get("waitlist")?,
         "waitlist_confirmed": get("waitlist_confirmed")?,

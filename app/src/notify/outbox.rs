@@ -88,7 +88,8 @@ pub async fn queue(kind: &Kind, to: To, org_id: Option<i64>, dedupe_key: &str) -
 }
 
 /// Send pending emails, up to 50 a run. Each is claimed just before it's sent, so two runs never send one twice; a
-/// failure leaves it pending for the next run, and after five attempts it's marked failed. Without a Postmark token nothing is sent.
+/// failure leaves it pending for the next run, and after five attempts it's marked failed. A recipient Postmark has
+/// marked inactive is final at once: marked failed and dismissed, so `/status` doesn't count it. Without a Postmark token nothing is sent.
 #[derive(Queueable, Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct DeliverEmails;
 
@@ -201,7 +202,19 @@ pub async fn deliver(config: &Postmark, app_url: &str) -> laravel::Result<usize>
                 .await?;
                 sent += 1;
             }
-            Err(e) => {
+            Err(postmark::Refused::InactiveRecipient(message)) => {
+                // Postmark won't deliver to this address again, so it isn't retried. Dismissed at once: it's recorded
+                // as failed, but `/status` doesn't count it, as nobody can do anything about it.
+                let error = postmark::Refused::InactiveRecipient(message).to_string();
+                db::query!(
+                    "UPDATE emails SET state = 'failed', last_error = {error}, claimed_at = NULL, \
+                     dismissed_at = now(), updated_at = now() WHERE id = {id}"
+                )
+                .update()
+                .await?;
+                tracing::info!(email_id = id, error = %error, "an email's recipient is inactive at Postmark");
+            }
+            Err(postmark::Refused::Other(e)) => {
                 let state = if attempts >= 5 { "failed" } else { "pending" };
                 let error = e.to_string();
                 // Its claim lapses in RETRY_MINUTES, so the next run tries again, never this one.
