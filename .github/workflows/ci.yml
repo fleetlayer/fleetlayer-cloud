@@ -35,7 +35,7 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           install_args: actionlint zizmor typos betterleaks hadolint cargo-deny shellcheck aqua:oxc-project/oxc/oxlint github:Boshen/cargo-shear node npm:jscpd github:sbdchd/squawk
       # The list is scripts/ci/checks, which `mise run checks` runs locally too.
@@ -77,7 +77,7 @@ jobs:
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: rustup show active-toolchain || rustup toolchain install
-      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           install_args: aqua:taiki-e/cargo-llvm-cov
       # The tests, measured: fails when line coverage drops below the floor, which sits just under main's. Raise it
@@ -101,7 +101,7 @@ jobs:
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           package_json_file: frontend/package.json
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24.21.0"
           cache: pnpm
@@ -141,7 +141,7 @@ jobs:
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           package_json_file: frontend/package.json
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24.21.0"
           cache: pnpm
@@ -156,7 +156,7 @@ jobs:
         env:
           DATABASE_URL: postgres://fleetlayer:fleetlayer@127.0.0.1:55433/fleetlayer_cloud_e2e
       # The screenshots go up even when a test failed: the last one shows where it stopped.
-      - uses: DocSpring/visualci/clients/github-action@c337eeafa6b1f044349251988a4dbc382db30628 # v0.2.29
+      - uses: DocSpring/visualci/clients/github-action@eff7b8faf99503421d87c21aee530bbb3d7e5421 # v0.2.103
         if: ${{ !cancelled() }}
         with:
           token: ${{ secrets.VISUALCI_TOKEN }}
@@ -206,7 +206,7 @@ jobs:
           cache-to: type=gha,mode=max,scope=app
       # The image as it will run: fixable HIGH or CRITICAL vulnerabilities fail the job, so nothing deploys. An exception
       # goes in .trivyignore.yaml with a statement and an expiry of six months at most.
-      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           install_args: trivy
           # No cache in the job that publishes the image: a pull request could have written it.
