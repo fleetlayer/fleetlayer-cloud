@@ -3,14 +3,14 @@
 //! forge's answer. A `5xx` is logged at `ERROR`, so Sentry got an issue for each, titled with whatever text the visitor
 //! put in the URL: on 24 Dec 2026 a probe opened four, one titled `<script>alert(1)</script>`. Anyone can visit the
 //! callback with any `error`, and anyone can send a made-up code. Both are the visitor's outcome, not a server fault:
-//! they're logged as a warning with no text from the request, and the visitor gets the `400` page.
+//! they're logged as a warning with no text from the request, and the visitor gets the sign-in page again (a `400`) saying it didn't finish.
 //!
 //! A forge refusing the exchange for another reason (this app's client secret wrong, the forge down) is still a server
 //! fault and still reported.
 
 use laravel::auth::social;
 
-/// The page a visitor sees when the forge sent them back without an account.
+/// What the sign-in page (a 400) says when the forge sent them back without an account.
 pub const SIGN_IN_DIDNT_FINISH: &str = "The sign-in didn't finish. Please try again.";
 
 /// OAuth's error codes a callback can carry (RFC 6749, section 4.1.2.1), the only ones a warning names.

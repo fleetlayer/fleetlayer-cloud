@@ -178,6 +178,7 @@ pub async fn callback(
     auth: Auth<User>,
     sign_ups: laravel::config::Section<SignUps>,
     hosts: laravel::config::Section<crate::config::HostUrls>,
+    social_config: laravel::config::Section<Social>,
     session: Session,
 ) -> laravel::Result<laravel::http::Response> {
     let provider = provider(&forge)?;
@@ -190,7 +191,15 @@ pub async fn callback(
         // The visitor's outcome, not a server fault: no Sentry issue, no text from the request (sc-13418)
         Err(e) if let Some(r) = super::forge_refusal::of(&e) => {
             super::forge_refusal::warn(&forge, &r);
-            return Err(laravel::abort_with(400, super::forge_refusal::SIGN_IN_DIDNT_FINISH));
+            let page = sign_in_page(
+                &session,
+                &social_config,
+                "Sign in",
+                super::forge_refusal::SIGN_IN_DIDNT_FINISH,
+                None,
+                false,
+            );
+            return Ok(page.with_status(400));
         }
         Err(e) => return Err(e.into()),
     };
