@@ -187,6 +187,11 @@ pub async fn callback(
         Err(social::Error::Denied) => {
             return Ok(laravel::http::Response::new(Redirect::to(return_to.as_deref().unwrap_or("/"))));
         }
+        // The visitor's outcome, not a server fault: no Sentry issue, no text from the request (sc-13418)
+        Err(e) if let Some(r) = super::forge_refusal::of(&e) => {
+            super::forge_refusal::warn(&forge, &r);
+            return Err(laravel::abort_with(400, super::forge_refusal::SIGN_IN_DIDNT_FINISH));
+        }
         Err(e) => return Err(e.into()),
     };
     let sign_in = match ForgeKind::parse(&forge) {
