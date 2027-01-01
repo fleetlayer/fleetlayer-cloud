@@ -12,6 +12,7 @@ pub mod beta;
 pub mod billing_owner;
 pub mod device;
 pub mod email_login;
+pub mod forge_refusal;
 pub mod identities;
 pub mod invitation_admin;
 pub mod invitations;

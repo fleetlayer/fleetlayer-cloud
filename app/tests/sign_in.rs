@@ -369,3 +369,29 @@ async fn signing_in_never_returns_to_an_api_path(app: Application) -> laravel::R
     app.get("/").header("host", host).with_cookies_from(&done).await.assert_ok();
     Ok(())
 }
+
+fn github_configured() -> Application {
+    app::testing::configure()
+        .with_env("GITHUB_CLIENT_ID", "test-id")
+        .with_env("GITHUB_CLIENT_SECRET", "test-secret")
+        .create()
+}
+
+/// The probe of 24 Dec 2026 (sc-13418): anyone can visit the callback with an `error` of their choosing. It's the
+/// visitor's outcome, so they get the 400 page, which never repeats their text, and the server reports nothing (a 5xx
+/// is what reaches Sentry).
+#[laravel::test(app = github_configured)]
+async fn a_callback_error_anyone_can_send_is_refused_without_a_report(app: Application) -> laravel::Result<()> {
+    for query in
+        ["error=bad_thing&error_description=%3Cscript%3Ealert(1)%3C%2Fscript%3E", "error=foo", "error=server_error"]
+    {
+        let r = app.get(format!("/auth/github/callback?{query}")).await;
+        r.assert_status(400)
+            .assert_see("The sign-in didn't finish")
+            .assert_dont_see("alert(1)")
+            .assert_dont_see("bad_thing");
+    }
+    // Cancelled at GitHub: back where they started, as before
+    app.get("/auth/github/callback?error=access_denied").await.assert_redirect_to("/");
+    Ok(())
+}
