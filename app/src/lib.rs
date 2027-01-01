@@ -82,6 +82,8 @@ pub fn configure() -> ApplicationBuilder {
             middleware.replace(laravel::http::middleware::PreventRequestForgery::new().except(["auth/dev-login"]));
             // Outermost, so every response gets the security headers, the host check's 404s included
             middleware.prepend(http::security::security_headers);
+            // Outside even that, so everything a request reports carries its own trace (sc-13509)
+            middleware.prepend(http::request_trace::request_trace);
         })
         .with_routing(|routing, config| {
             // The development sign-in exists only in local and testing, with FLEETLAYER_DEV_LOGIN on

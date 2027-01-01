@@ -3,6 +3,7 @@
 pub mod api;
 pub mod app_shell;
 pub mod hosts;
+pub mod request_trace;
 pub mod status;
 
 /// Whether a request failed because every pooled database connection was in use for `FLEETLAYER_DB_ACQUIRE_TIMEOUT`: the
