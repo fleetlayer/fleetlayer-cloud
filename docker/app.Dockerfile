@@ -36,7 +36,7 @@ ARG BUILD_SHA=dev
 ENV BUILD_SHA=${BUILD_SHA}
 RUN cargo build --release --locked -p fleetlayer-cloud --bin fleetlayer-cloud
 
-FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
+FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979
 # Debian's security fixes land before the base image is rebuilt, so upgrade at build time (Trivy scans the result).
 # APT_DAY changes daily (CI passes the date), so the build cache can't keep an upgrade from an earlier day.
 ARG APT_DAY=unset
